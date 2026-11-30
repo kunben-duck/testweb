@@ -110,7 +110,7 @@ class ChatSessionOperationsHistoryTest {
         when(runs.findOwnedRunsByIds(any(), any())).thenAnswer(ignored -> Map.of("run-a",
                 new ChatRun("run-a", session.tenantId(), session.userId(), "session", ChatRunStatus.COMPLETED,
                         "DOMAIN_AGENT", "skill-a", "domain-agent", "downstream-session", 1L, 9L,
-                        null, Instant.EPOCH, Instant.EPOCH, Map.of(), Instant.EPOCH, Instant.EPOCH)));
+                        null, Instant.EPOCH, Instant.EPOCH, traceMetadata(), Instant.EPOCH, Instant.EPOCH)));
         when(intentFeedbacks.find(any(), anyString(), any())).thenAnswer(ignored -> Map.of("run-a",
                 new IntentFeedback("intent-feedback", session.tenantId(), session.userId(), "session",
                         "run-a", "assistant", "entry", "CORRECT", null, null, "skill-a",
@@ -147,6 +147,8 @@ class ChatSessionOperationsHistoryTest {
         assertThat(assistant.path("channel").asText()).isEqualTo("mobile");
         assertThat(assistant.path("parts").get(0).path("payload").path("mobileCardUrl").asText()).isEqualTo(MOBILE);
         assertThat(assistant.path("assistantSource").asText()).isEqualTo("domain-agent");
+        assertThat(assistant.path("turnTraceId").textValue()).isEqualTo("turn_0123456789abcdef0123456789abcdef");
+        assertThat(assistant.toString()).doesNotContain("_turnObservation");
         assertThat(assistant.path("feedback").path("commentText").asText()).isEqualTo("owner feedback");
         assertThat(assistant.path("intentFeedback").isObject()).isTrue();
         assertThat(assistant.path("versionInfo").isObject()).isTrue();
@@ -155,6 +157,23 @@ class ChatSessionOperationsHistoryTest {
         assertThat(session.status()).isEqualTo(status);
         verifyHistoryReads(true);
         assertThat(auth.resolve()).isSameAs(operator);
+    }
+
+    @Test
+    void traceIsAttachedOnlyToAssistantRowsWithTheirOwnRun() throws Exception {
+        var question = new ChatMessage("question", session.tenantId(), session.userId(), session.id(),
+                null, 1L, 0, 0, "user", "question", null, "run-a", "NORMAL", false, null, null, null, null,
+                null, Instant.EPOCH);
+        var branchCopy = new ChatMessage("copy", session.tenantId(), session.userId(), session.id(),
+                "question", 3L, 1, 1, "assistant", "copy", null, null, "BRANCH_SNAPSHOT", true, "source-session",
+                "source-assistant", null, null, null, Instant.EPOCH);
+        when(messages.pageMessages(any())).thenReturn(new ChatMessagePage(List.of(question, message, branchCopy), null));
+        var items = response(get(OPERATIONS), 200).required("items");
+        assertThat(items.get(0).has("turnTraceId")).isFalse();
+        assertThat(items.get(1).required("turnTraceId").textValue()).isEqualTo("turn_0123456789abcdef0123456789abcdef");
+        assertThat(items.get(2).has("turnTraceId")).isFalse();
+        verify(runs).findOwnedRunsByIds(argThat(this::targetOwner), eq(List.of("run-a")));
+        verifyNoMoreInteractions(runs);
     }
 
     @Test
@@ -279,6 +298,12 @@ class ChatSessionOperationsHistoryTest {
                 "{\"skillId\":\"skill-a\"}", List.of(card), Instant.EPOCH).withChannel("mobile")
                 .withAttachments(List.of(new ChatMessageAttachment("attachment", tenant, user, "session",
                         "assistant", "doc", 1, "file.pdf", "application/pdf", 10L, null, Instant.EPOCH)));
+    }
+
+    private Map<String, Object> traceMetadata() {
+        return Map.of("_turnObservation", Map.of("traceId", "turn_0123456789abcdef0123456789abcdef",
+                "tenantId", session.tenantId(), "userId", session.userId(), "sessionId", session.id(),
+                "runId", "run-a", "rootRunId", "run-root", "runOrdinal", 2, "startedAt", Instant.EPOCH.toString()));
     }
 
     private void verifyHistoryReads(boolean operations) {

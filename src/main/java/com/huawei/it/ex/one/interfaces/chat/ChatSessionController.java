@@ -29,6 +29,7 @@ import com.huawei.it.ex.one.domain.chat.ChatSession;
 import com.huawei.it.ex.one.domain.chat.ChatSessionNumberPage;
 import com.huawei.it.ex.one.domain.chat.ChatSessionPage;
 import com.huawei.it.ex.one.domain.chat.ChatStreamTopics;
+import com.huawei.it.ex.one.domain.observation.ObservationMetadata;
 import com.huawei.it.ex.one.interfaces.chat.dto.BatchDeleteChatSessionsDto;
 import com.huawei.it.ex.one.interfaces.chat.dto.BatchDeleteChatSessionsRequest;
 import com.huawei.it.ex.one.interfaces.chat.dto.ChatMessageAttachmentDto;
@@ -594,10 +595,10 @@ public class ChatSessionController {
         }
     }
 
-    private ChatMessageDto toMessageDto(ChatMessage message, ChatMessageFeedback feedback,
-                                        String assistantSource,
+    private ChatMessageDto toMessageDto(UserContext owner, ChatMessage message, ChatMessageFeedback feedback,
+                                        ChatRun assistantRun,
                                         ChatMessageVersionInfoDto versionInfo) {
-        String resolvedAssistantSource = ASSISTANT_ROLE.equals(message.role()) ? assistantSource : null;
+        String source = assistantRun == null ? null : assistantRun.runtimeProvider();
         return new ChatMessageDto(
                 message.id(),
                 message.sessionId(),
@@ -609,7 +610,7 @@ public class ChatSessionController {
                 message.content(),
                 message.tokenCount(),
                 message.runId(),
-                resolvedAssistantSource,
+                source == null || source.isBlank() ? null : source,
                 message.originType(),
                 message.locked(),
                 message.sourceSessionId(),
@@ -621,7 +622,8 @@ public class ChatSessionController {
                 toAttachmentDtos(message.attachments()),
                 feedback == null ? null : toFeedbackDto(feedback),
                 versionInfo,
-                message.createdAt(), null, message.channel()
+                message.createdAt(), null, message.channel(),
+                ObservationMetadata.turnTraceId(assistantRun, owner, message.sessionId(), message.runId())
         );
     }
 
@@ -682,9 +684,9 @@ public class ChatSessionController {
         Map<String, ChatMessageFeedback> feedbacks = feedbackService.findActiveByMessages(user, session.id(), orderedMessages);
         Map<String, ChatMessageVersionInfoDto> versionInfos =
                 versionViewAssembler.assemble(orderedMessages, orderedMessages);
-        Map<String, String> assistantSources = assistantSources(user, orderedMessages);
+        Map<String, ChatRun> runs = assistantRuns(user, orderedMessages);
         Map<String, ChatMessageDto> views = enrichIntentFeedback(user, session.id(), orderedMessages.stream()
-                .map(message -> toMessageDto(message, feedbacks.get(message.id()), assistantSources.get(message.runId()),
+                .map(message -> toMessageDto(user, message, feedbacks.get(message.id()), assistantRun(runs, message),
                         versionInfos.get(message.id()))).toList()).stream()
                 .collect(Collectors.toMap(ChatMessageDto::messageId, message -> message));
         Map<String, List<String>> childrenByParent = orderedMessages.stream()
@@ -714,9 +716,9 @@ public class ChatSessionController {
     private List<ChatMessageDto> toMessageDtos(UserContext user, String sessionId, List<ChatMessage> messages,
                                                Map<String, ChatMessageVersionInfoDto> versionInfos) {
         Map<String, ChatMessageFeedback> feedbacks = feedbackService.findActiveByMessages(user, sessionId, messages);
-        Map<String, String> assistantSources = assistantSources(user, messages);
+        Map<String, ChatRun> runs = assistantRuns(user, messages);
         return enrichIntentFeedback(user, sessionId, messages.stream()
-                .map(message -> toMessageDto(message, feedbacks.get(message.id()), assistantSources.get(message.runId()),
+                .map(message -> toMessageDto(user, message, feedbacks.get(message.id()), assistantRun(runs, message),
                         versionInfos.get(message.id())))
                 .toList());
     }
@@ -727,7 +729,11 @@ public class ChatSessionController {
                 : intentFeedbackViewAssembler.enrich(user, sessionId, messages);
     }
 
-    private Map<String, String> assistantSources(UserContext user, List<ChatMessage> messages) {
+    private ChatRun assistantRun(Map<String, ChatRun> runs, ChatMessage message) {
+        return ASSISTANT_ROLE.equals(message.role()) && message.runId() != null ? runs.get(message.runId()) : null;
+    }
+
+    private Map<String, ChatRun> assistantRuns(UserContext user, List<ChatMessage> messages) {
         if (messages == null || messages.isEmpty()) {
             return Map.of();
         }
@@ -741,10 +747,7 @@ public class ChatSessionController {
             return Map.of();
         }
         try {
-            return chatRunService.findOwnedRunsByIds(user, runIds).values().stream()
-                    .filter(run -> run.runtimeProvider() != null && !run.runtimeProvider().isBlank())
-                    .collect(Collectors.toMap(ChatRun::id, ChatRun::runtimeProvider, (left, right) -> left,
-                            LinkedHashMap::new));
+            return chatRunService.findOwnedRunsByIds(user, runIds);
         } catch (RuntimeException ex) {
             log.warn(SystemErrorLogEntry.builder(SystemErrorCode.DATABASE_READ_FAILED,
                             "Assistant source lookup failed; returning history without source metadata")

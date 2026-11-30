@@ -48,6 +48,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -88,6 +89,7 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
             ChatInteractionRequest waiting = fixture.waiting(root.runId());
             TurnTraceContext original = fixture.context(waiting);
             assertThat(waiting.requestPayload()).containsEntry("optionalDetail", null);
+            assertThat(root.turnTraceId()).isEqualTo(original == null ? null : original.traceId());
             if (enabled) {
                 assertThat(original).isNotNull();
                 assertThat(original.rootRunId()).isEqualTo(root.runId());
@@ -125,6 +127,8 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
                 fixture.awaitFinishedSubscription(next.runId(),
                         completed ? ChatRunStatus.COMPLETED : ChatRunStatus.WAITING_USER, continuation);
                 assertThat(next.userMessageId()).isEqualTo(root.userMessageId());
+                assertThat(next.turnTraceId()).isEqualTo(root.turnTraceId());
+                assertStartedTrace(fixture.replay(next.runId()), root.turnTraceId());
                 assertThat(fixture.interactions.requests.get(waiting.id()).status())
                         .isEqualTo(ChatInteractionStatus.ANSWERED);
                 assertThat(fixture.interactions.requests.get(waiting.id()).responsePayload())
@@ -162,20 +166,58 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
             assertThat(fixture.events.events.toString()).doesNotContain(ObservationMetadata.KEY);
             assertThat(fixture.messages.messages.toString()).doesNotContain(ObservationMetadata.KEY);
             var replay = fixture.replay(root.runId());
+            assertStartedTrace(replay, root.turnTraceId());
             assertThat(replay).filteredOn(event -> "approval-request".equals(event.payload().get("sourceType")))
                     .singleElement().satisfies(event -> assertThat(event.payload()).containsEntry("optionalDetail", null));
             assertThat(replay.toString()).doesNotContain(ObservationMetadata.KEY);
             if (enabled) {
                 assertThat(first.traces).allSatisfy(trace -> assertThat(trace.traceId()).isEqualTo(original.traceId()));
                 assertThat(second.traces).allSatisfy(trace -> assertThat(trace.traceId()).isEqualTo(original.traceId()));
-                assertThat(fixture.events.events.toString()).doesNotContain(original.traceId());
                 assertThat(fixture.messages.messages.toString()).doesNotContain(original.traceId());
-                assertThat(replay.toString()).doesNotContain(original.traceId());
             } else {
                 assertThat(first.traces).isEmpty();
                 assertThat(first.calls).isEmpty();
             }
         }
+    }
+
+    @Test
+    void regeneratedAnswerHasANewTraceEvenWhenObservationWritesAreDropped() {
+        try (var observation = observation(true)) {
+            var f = new Fixture(0, false);
+            var service = f.service(observation, "instance");
+            observation.writer.close();
+            var original = service.startRun(f.user, new ChatCommand("first", null, null, null, null, "web", "question",
+                    List.of(), Map.of("turnTraceId", "client-value")), RuntimeForwardHeaders.empty()).block(Duration.ofSeconds(5));
+            f.awaitFinishedSubscription(original.runId(), ChatRunStatus.COMPLETED, observation);
+            var previous = f.runs.findById(original.runId()).orElseThrow();
+            var regenerate = new ChatCommand("retry", null, null, original.sessionId(), null, "web", null,
+                    List.of(), Map.of(), null, null, ChatRunMode.REGENERATE_ASSISTANT, null, null, previous.assistantMessageId());
+            var replacement = service.startRun(f.user, regenerate, RuntimeForwardHeaders.empty()).block(Duration.ofSeconds(5));
+            f.awaitFinishedSubscription(replacement.runId(), ChatRunStatus.COMPLETED, observation);
+            assertThat(replacement.userMessageId()).isEqualTo(original.userMessageId());
+            assertThat(original.turnTraceId()).matches("turn_[0-9a-f]{32}");
+            assertThat(replacement.turnTraceId()).matches("turn_[0-9a-f]{32}").isNotEqualTo(original.turnTraceId());
+            assertStartedTrace(f.replay(original.runId()), original.turnTraceId());
+            assertStartedTrace(f.replay(replacement.runId()), replacement.turnTraceId());
+            assertThat(observation.traces).isEmpty();
+        }
+    }
+
+    private static void assertStartedTrace(List<ChatEvent> replay, String traceId) {
+        assertThat(replay).filteredOn(event -> "run.started".equals(event.type()))
+                .singleElement().satisfies(event -> {
+                    if (traceId == null) {
+                        assertThat(event.payload()).doesNotContainKey("turnTraceId");
+                    } else {
+                        assertThat(event.payload()).containsEntry("turnTraceId", traceId);
+                    }
+                });
+        assertThat(replay).filteredOn(event -> !"run.started".equals(event.type()))
+                .allSatisfy(event -> {
+                    assertThat(event.payload()).doesNotContainKey("turnTraceId");
+                    if (traceId != null) { assertThat(event.payload().toString()).doesNotContain(traceId); }
+                });
     }
 
     private static ObservationTestFixture observation(boolean enabled) {
@@ -265,6 +307,7 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
                 @Override public Flux<ChatEvent> query(AgentRuntimeRequest request) {
                     return Flux.defer(() -> {
                         observation.advance(Duration.ofMillis(20));
+                        if (rounds == 0) { return Flux.just(MessageSnapshotEvent.of(request.runId(), request.sessionId(), "Done")); }
                         // 注入已有拒答采样，仅验证后续问卷不丢失累计事实，不模拟拒答路由。
                         if (priorRefusal) { observation.turns.sample(request.runId(), true, null); }
                         return Flux.just(questionnaire(request.runId(), request.sessionId(), "approval-1"));

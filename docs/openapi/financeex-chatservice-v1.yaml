@@ -2503,6 +2503,7 @@ components:
                 payload:
                   status: STARTED
                   userMessageId: msg_user
+                  turnTraceId: turn_0123456789abcdef0123456789abcdef
     WebSocketWaitingUser:
       summary: Relay 问卷等待；之后产生 done，回答改订阅新 Run topic
       value:
@@ -3404,6 +3405,8 @@ components:
       properties:
         runId:
           type: string
+        turnTraceId:
+          $ref: '#/components/schemas/TurnTraceId'
         sessionId:
           type: string
         userMessageId:
@@ -3684,6 +3687,8 @@ components:
           properties:
             runDurationMs:
               $ref: '#/components/schemas/RunDurationMs'
+            turnTraceId:
+              $ref: '#/components/schemas/TurnTraceId'
           anyOf:
             - $ref: '#/components/schemas/RunAsyncRunningPayload'
             - $ref: '#/components/schemas/RunWaitingUserPayload'
@@ -3698,10 +3703,18 @@ components:
         RunWaitingUserPayload、AmbiguousRouteCardPayload、RouteSwitchConfirmationPayload 和
         RelayQuestionnaireCardPayload。
         新生成的run.started包含payload.status=STARTED及可信payload.userMessageId，与正常启动响应一致。
+        有可信观测快照时仅在run.started的payload附加turnTraceId，不在正文帧上重复发送。
         FULL和ASSISTANT_PLACEHOLDER均持久化该开始事件；旧事件不回填该字段。
         前端优先保存启动响应中的ID；仅当Resume游标覆盖开始事件时，才能从run.started恢复该关联。
         run.completed/run.waiting_user/run.failed/run.cancelled可包含runDurationMs，表示当前Run从创建到
         终态提交准备阶段的毫秒数，不是跨Run累计耗时。缺少可信开始时间或旧事件时省略；不新增事件。
+
+    TurnTraceId:
+      type: string
+      pattern: '^turn_[0-9a-f]{32}$'
+      readOnly: true
+      example: turn_0123456789abcdef0123456789abcdef
+      description: ChatService 的整轮监测 ID。没有可信 Run 快照时省略，不是领域 Agent 自报的 traceId。
 
     RunDurationMs:
       type: integer
@@ -4391,6 +4404,8 @@ components:
         assistantSource:
           type: string
           nullable: true
+        turnTraceId:
+          $ref: '#/components/schemas/TurnTraceId'
         originType:
           type: string
           nullable: true

@@ -25,6 +25,7 @@ import com.huawei.it.ex.one.domain.chat.ChatMessage;
 import com.huawei.it.ex.one.domain.chat.ChatMessagePage;
 import com.huawei.it.ex.one.domain.chat.ChatMessagePart;
 import com.huawei.it.ex.one.domain.chat.ChatMessageVersionCandidate;
+import com.huawei.it.ex.one.domain.chat.ChatRun;
 import com.huawei.it.ex.one.domain.chat.ChatSession;
 import com.huawei.it.ex.one.interfaces.ApiExceptionHandler;
 
@@ -131,6 +132,23 @@ class ChatSessionMobileCardHistoryTest {
         when(failing.isHistoryMobileCardFallbackEnabled()).thenReturn(true);
         when(failing.getHistoryMobileCardUrls()).thenThrow(new IllegalStateException("injected"));
         assertThat(request(entry, new HistoryMobileCardViewAssembler(failing, mapper))).isEqualTo(original);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"page", "tree", "variants"})
+    void historyDerivesTraceFromTheSameBatchEvenWhenProviderIsUnknown(String entry) throws Exception {
+        assertThat(messageNode(entry, request(entry, null)).has("turnTraceId")).isFalse();
+        String id = "turn_0123456789abcdef0123456789abcdef";
+        var meta = Map.<String, Object>of("_turnObservation", Map.of("tenantId", "tenant", "userId", "user",
+                "sessionId", "session", "runId", "run-a", "traceId", id, "rootRunId", "run-root",
+                "runOrdinal", 2, "startedAt", Instant.EPOCH.toString()));
+        var run = new ChatRun("run-a", "tenant", "user", "session", null, null, null, null, null,
+                null, null, null, Instant.EPOCH, null, meta, Instant.EPOCH, Instant.EPOCH);
+        when(runs.findOwnedRunsByIds(USER, List.of("run-a"))).thenReturn(Map.of("run-a", run));
+        var view = messageNode(entry, request(entry, null));
+        assertThat(view.path("turnTraceId").textValue()).isEqualTo(id);
+        assertThat(view.path("assistantSource").textValue()).isNull();
+        assertThat(view.toString()).doesNotContain("_turnObservation");
     }
 
     private JsonNode request(String entry, HistoryMobileCardViewAssembler overlay) throws Exception {

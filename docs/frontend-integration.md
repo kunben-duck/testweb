@@ -172,6 +172,7 @@ WebSocket 错误不使用 HTTP body，而是 envelope：
 | `sessionId` | `POST /v1/chat/sessions`、`POST /v1/chat/runs`、会话列表 | 所有会话、消息、stream-status、Event Resume、文档上传关联 | 作为路由参数和会话状态 key 持久保存 |
 | `runId` | `POST /v1/chat/runs`、`stream-status.activeRunId` | stop、run 级 Event Resume、反馈可选关联、日志排障 | 当前 active run 保存到会话运行态，终态后可清空运行态但保留消息里的 `runId` |
 | `userMessageId` | Run及候选切换启动响应、`run.started.payload` | 候选查询、候选切换及本轮user消息定位 | 保存`runId → userMessageId`；复用消息时不要按新runId反查历史user消息 |
+| `turnTraceId`（可选） | Run及候选切换启动响应、`run.started.payload`、历史 assistant 消息 | 回答排障；不是请求参数、反馈主键或订阅游标 | 与对应回答一起保存，缺失时不推算 |
 | `streamTopicId` | `POST /v1/chat/runs`、`stream-status.activeStreamTopicId` | WebSocket `subscribe/unsubscribe` | 只用于实时订阅，不要手写；格式当前为 `chat-run-{runId}` |
 | `sequence` / `seq` | WebSocket `payload.sequence`、Event Resume 事件 | Event Resume `afterSeq`、本地去重 | 每个 session 保存已处理最大值；渲染事件前按 `sessionId + sequence` 去重 |
 | `firstSeq` | `POST /v1/chat/runs` | 新建 run 后首次 WebSocket subscribe 的 `afterSeq` | 创建 run 后立即保存；通常 `subscribe.afterSeq=firstSeq` |
@@ -618,11 +619,14 @@ WebSocket `message.payload` 和 Event Resume SSE `data` 都使用同一个 turn 
 | `runId` | 本轮后台 run 标识；stop、run 级事件恢复、排障使用。 |
 | `sessionId` | 本轮 run 所属会话；前端应以服务端返回值为准。 |
 | `userMessageId` | 本轮实际关联的user消息ID，启动时即可使用；缺少可信关联的兼容调用可为空。 |
+| `turnTraceId` | 可选。ChatService 整轮监测 ID，用于关联本次回答和排障；不要用下游的 `runtime.metadata.payload.traceId` 替代。 |
 | `firstSeq` | `run.started` 的事件序号；当前页面首次订阅该 run topic 时通常作为 `afterSeq`。 |
 | `createdAt` | run 创建时间。 |
 | `streamTopicId` | 本轮回答的 WebSocket run topic；必须来自服务端返回，不允许前端拼接或手写。 |
 
 启动响应和`run.started.payload.userMessageId`使用同一份准入消息关联，不需要等待Agent产生正文。
+新发起、续跑及候选切换都优先从启动响应读取 `turnTraceId`；首次订阅仍传 `afterSeq=firstSeq`，不必为了取 ID 回退游标。WS/Resume 覆盖开始事件时也能从 `run.started.payload.turnTraceId` 获取；后续正文帧不重复携带。
+刷新后从历史 assistant 消息顶层读取 `turnTraceId`（含消息树、候选版本及已授权的运营历史）。普通 Interaction 续跑可共享同一个整轮 ID，重新生成则以新回答的 ID 为准，不要按 user 消息 ID 覆盖旧回答。没有可信快照时字段省略；user 消息和无 Run 的分支快照不提供。
 `NEXT`、`EDIT_USER`及普通意图澄清返回本次新建user消息ID；`REGENERATE_ASSISTANT`、候选技能切换、
 `AMBIGUOUS_ROUTE`候选或OTHER、Relay问卷及路由确认等复用路径返回原user消息ID。
 复用的user消息自身可能仍记录旧runId，前端不得以此否定新Run返回的关联，也不要取最后一条消息推断。
@@ -632,7 +636,7 @@ WebSocket `message.payload` 和 Event Resume SSE `data` 都使用同一个 turn 
 ```json
 {
   "type": "run.started",
-  "payload": {"status": "STARTED", "userMessageId": "msg_user_xxx"}
+  "payload": {"status": "STARTED", "userMessageId": "msg_user_xxx", "turnTraceId": "turn_0123456789abcdef0123456789abcdef"}
 }
 ```
 
@@ -3113,7 +3117,7 @@ heartbeat 和 done 使用同一个 envelope，不携带 `encodedItem`，也不�
 
 | 事件类型 | 说明 | 前端处理 |
 | --- | --- | --- |
-| `run.started` | run 已创建，新增`payload.userMessageId` | 记录running及user消息关联；兼容旧事件缺少字段 |
+| `run.started` | Run 已创建，可含 `payload.userMessageId` 和 `payload.turnTraceId` | 记录运行态、消息关联和可选的整轮监测 ID；兼容旧事件缺少字段 |
 | `run.async_running` | DomainAgent已转入后台任务；包含`assistantMessageId/expiresAt` | 保持会话运行中、禁用新Query并保留stop；结束当前Run Resume但不要按终态处理 |
 | `run.async_result_started` | DomainAgent后台任务开始回填结果；包含`resultMode/assistantMessageId/messageReady` | `APPEND`保留当前展示，`REPLACE`先清空当前assistant正文及当前run的Parts，再消费后续标准事件 |
 | `run.async_finished` | DomainAgent后台任务完成或失败；包含`status/assistantMessageId/messageReady` | 清除异步运行展示，随后按`message.completed`和run终态关闭本轮 |

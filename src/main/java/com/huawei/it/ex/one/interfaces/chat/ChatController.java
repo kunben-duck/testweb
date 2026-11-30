@@ -295,7 +295,8 @@ public class ChatController {
                 runStart.firstSeq(),
                 runStart.createdAt(),
                 runStart.streamTopicId(),
-                runStart.userMessageId());
+                runStart.userMessageId(),
+                runStart.turnTraceId());
     }
 
     private ResponseEntity<Flux<ServerSentEvent<ConversationTurnStreamDto>>> sseResponse(

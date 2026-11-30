@@ -4,7 +4,9 @@
 
 package com.huawei.it.ex.one.domain.observation;
 
+import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatPayloadMaps;
+import com.huawei.it.ex.one.domain.chat.ChatRun;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -72,6 +74,16 @@ public final class ObservationMetadata {
                     !Boolean.FALSE.equals(value.get("retainText")), text(value, "clockInstanceId"),
                     value.get("startedNanos") instanceof Number number ? number.longValue() : null);
         } catch (RuntimeException ignored) { return null; }
+    }
+
+    /** Only the trace ID of this exact admitted run may cross the public API boundary. */
+    public static String turnTraceId(ChatRun run, UserContext owner, String sessionId, String runId) {
+        if (run == null || owner == null || sessionId == null || runId == null) { return null; }
+        if (!sessionId.equals(run.sessionId()) || !runId.equals(run.id())) { return null; }
+        TurnTraceContext context = read(run.metadata(), run.tenantId(), run.userId());
+        if (context == null || !context.tenantId().equals(owner.tenantId())
+                || !context.userId().equals(owner.ownerUserId())) { return null; }
+        return sessionId.equals(context.sessionId()) && runId.equals(context.runId()) ? context.traceId() : null;
     }
 
     private static String text(Map<?, ?> map, String key) {

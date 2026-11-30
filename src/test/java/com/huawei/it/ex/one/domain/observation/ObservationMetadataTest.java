@@ -7,6 +7,9 @@ package com.huawei.it.ex.one.domain.observation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.domain.chat.ChatRun;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -89,6 +92,29 @@ class ObservationMetadataTest {
         assertThatThrownBy(() -> ObservationMetadata.with(payload, context())).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> ObservationMetadata.remove(payload)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> ObservationMetadata.with(payload, null)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void publicIdIsBoundToTheCurrentRunSessionAndOwnerAndNeverTakenFromBusinessMetadata() {
+        var owner = new UserContext("t", "u", "Owner");
+        var original = context();
+        var metadata = ObservationMetadata.with(Map.of("turnTraceId", "client", "traceId", "downstream"), original);
+        var run = new ChatRun("run-a", "t", "u", "session", null, null, null, null, null, null, null,
+                null, Instant.EPOCH, null, metadata, Instant.EPOCH, Instant.EPOCH);
+        assertThat(ObservationMetadata.turnTraceId(run, owner, "session", "run-a")).isEqualTo(original.traceId());
+        assertThat(ObservationMetadata.turnTraceId(run, new UserContext("t", "other", "Other"), "session", "run-a")).isNull();
+        assertThat(ObservationMetadata.turnTraceId(run, new UserContext("other", "u", "Other"), "session", "run-a")).isNull();
+        assertThat(ObservationMetadata.turnTraceId(run, owner, "other", "run-a")).isNull();
+        assertThat(ObservationMetadata.turnTraceId(run, owner, "session", "run-b")).isNull();
+        assertThat(ObservationMetadata.turnTraceId(run.withMetadataSnapshot(ObservationMetadata.remove(metadata)),
+                owner, "session", "run-a")).isNull();
+
+        for (String key : new String[]{"runId", "sessionId", "tenantId", "userId", "traceId", "startedAt"}) {
+            Map<Object, Object> damaged = new LinkedHashMap<>((Map<?, ?>) metadata.get(ObservationMetadata.KEY));
+            damaged.put(key, "other");
+            var corrupt = run.withMetadataSnapshot(Map.of(ObservationMetadata.KEY, damaged));
+            assertThat(ObservationMetadata.turnTraceId(corrupt, owner, "session", "run-a")).as(key).isNull();
+        }
     }
 
     private TurnTraceContext context() {

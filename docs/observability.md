@@ -5,7 +5,7 @@
 本功能是独立的best-effort观测旁路，不参与路由、Binding、Interaction、Stop、计费或成功裁决。
 完整问答使用服务端生成的`turn_<32位UUID十六进制>`；每次实际Agent尝试使用`obs_<32位UUID十六进制>`。
 不读取或保存旧`TraceContext.traceId`，不改变原日志Trace、Relay业务报文Trace、Intent `latencyMs`和`runDurationMs`。
-不新增公开接口、前端字段或WebSocket事件；观测表不保存完整问题、回答、请求响应、Cookie或密钥。
+不新增公开接口或WebSocket事件。对前端只公开整轮标识 `turnTraceId`，不公开单次调用的 `observationId`；观测表不保存完整问题、回答、请求响应、Cookie或密钥。
 
 ## 开关与资源
 
@@ -47,7 +47,8 @@ WAIT和异步等待不结束Trace；最终完成、失败或取消结束Trace。
 可信快照仅合并到既有Run metadata和Interaction request payload中的`_turnObservation`私有命名空间；异步等待沿用Run快照。
 其中保存根时间、阶段、根消息、首次响应、累计拒答及本进程时钟标识等，不保存Cookie或正文。
 客户端提交的同名顶层字段会被剔除；内部请求上下文有`@JsonIgnore`，下游metadata及公开Interaction上下文另有过滤。
-公开消息、Parts、分享及Resume不新增观测信息。恢复从业务记录读取，不查询观测表。
+启动成功响应与已持久化的 `run.started.payload` 可带同一 `turnTraceId`；WS/Resume 只有消费到这个事件才会看到它。历史 assistant 消息按关联 Run 的可信快照返回同名顶层字段，包括停用观测前已有可信快照的回答。无关联或快照无效时省略，不补造或回填。Parts、分享、正文帧不追加该字段，内部命名空间不对外暴露。
+历史读取复用已有的按归属批量查 Run，不查询观测表；拿到 ID 不保证异步观测写入已成功。
 合并或移除私有命名空间时使用保留合法JSON null的不可变浅复制，不修改业务字段或输入Map，仍拒绝null key。
 例如问卷中的`optionalDetail:null`不会阻断Trace继承；内部观测字段继续省略未赋值项。已丢失上下文的历史Interaction不推测关联或回填，仍按Legacy规则恢复。
 编辑/重生成/候选切换的来源Trace尚未在内存中取得时，写入器在后台独立事务中查询可信来源Run并校验归属；该额外读取不在Run准入线程上。

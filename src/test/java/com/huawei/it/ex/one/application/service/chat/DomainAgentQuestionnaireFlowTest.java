@@ -490,7 +490,12 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
             assertThat(f.traces).filteredOn(trace -> "COMPLETED".equals(trace.status())).singleElement()
                     .satisfies(trace -> assertThat(trace.firstBusinessFrameLatencyMs())
                             .isEqualTo(priorContent ? context.firstBusinessFrameLatencyMs() : 5000L));
-            assertThat(events.events.toString()).doesNotContain("_turnObservation", context.traceId());
+            assertThat(startResult.turnTraceId()).isEqualTo(context.traceId());
+            assertThat(events.events.toString()).doesNotContain("_turnObservation");
+            assertThat(events.events).filteredOn(event -> "run.started".equals(event.type())).hasSize(2)
+                    .allSatisfy(event -> assertThat(event.payload()).containsEntry("turnTraceId", context.traceId()));
+            assertThat(events.events).filteredOn(event -> !"run.started".equals(event.type()))
+                    .allSatisfy(event -> assertThat(event.payload().toString()).doesNotContain(context.traceId()));
             assertThat(messages.messages.toString()).doesNotContain("_turnObservation", context.traceId());
         }
     }

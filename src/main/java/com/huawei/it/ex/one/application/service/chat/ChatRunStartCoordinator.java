@@ -21,6 +21,7 @@ import com.huawei.it.ex.one.domain.chat.ChatRunStartResult;
 import com.huawei.it.ex.one.domain.chat.ChatStreamTopics;
 import com.huawei.it.ex.one.domain.chat.MessageChannel;
 import com.huawei.it.ex.one.domain.chat.RunExecutionClaim;
+import com.huawei.it.ex.one.domain.observation.ObservationMetadata;
 
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -251,7 +252,8 @@ final class ChatRunStartCoordinator {
                             event.sequence(),
                             event.createdAt(),
                             ChatStreamTopics.runTopic(event.runId()),
-                            run == null ? null : run.userMessageId());
+                            run == null ? null : run.userMessageId(),
+                            ObservationMetadata.turnTraceId(run, state.attempt().user(), event.sessionId(), event.runId()));
                 });
     }
 

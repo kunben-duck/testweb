@@ -5,6 +5,7 @@
 package com.huawei.it.ex.one.domain.chat;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -28,10 +29,15 @@ public record RunStartedEvent(
     }
 
     public static RunStartedEvent of(String runId, String sessionId, String userMessageId) {
-        Map<String, Object> payload = userMessageId == null || userMessageId.isBlank()
-                ? Map.of("status", "STARTED")
-                : Map.of("status", "STARTED", "userMessageId", userMessageId);
-        return new RunStartedEvent(runId, sessionId, 0, Instant.now(), payload);
+        return of(runId, sessionId, userMessageId, null);
+    }
+
+    public static RunStartedEvent of(String runId, String sessionId, String userMessageId, String turnTraceId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", "STARTED");
+        if (userMessageId != null && !userMessageId.isBlank()) { payload.put("userMessageId", userMessageId); }
+        if (turnTraceId != null) { payload.put("turnTraceId", turnTraceId); }
+        return new RunStartedEvent(runId, sessionId, 0, Instant.now(), Map.copyOf(payload));
     }
     @Override public String type() { return "run.started"; }
 }

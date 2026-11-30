@@ -11,6 +11,7 @@ import com.huawei.it.ex.one.domain.chat.ChatEvent;
 import com.huawei.it.ex.one.domain.chat.RunCompletedEvent;
 import com.huawei.it.ex.one.domain.chat.RunExecutionClaim;
 import com.huawei.it.ex.one.domain.chat.RunStartedEvent;
+import com.huawei.it.ex.one.domain.observation.ObservationMetadata;
 import com.huawei.it.ex.one.domain.routing.RouteTarget;
 import com.huawei.it.ex.one.domain.runtime.RuntimeBinding;
 
@@ -112,8 +113,11 @@ final class ChatRunExecutionGateCoordinator {
             Function<ChatEvent, Mono<ChatEvent>> singleEventWriter) {
         String userMessageId = context.messagePlan() == null || context.messagePlan().userMessage() == null
                 ? null : context.messagePlan().userMessage().id();
+        String sessionId = context.session().id();
+        String turnTraceId = ObservationMetadata.turnTraceId(
+                context.startAttempt() == null ? null : context.startAttempt().run(), context.user(), sessionId, context.runId());
         return persistAndPublish(
-                        Flux.just(RunStartedEvent.of(context.runId(), context.session().id(), userMessageId)),
+                        Flux.just(RunStartedEvent.of(context.runId(), sessionId, userMessageId, turnTraceId)),
                         context,
                         singleEventWriter)
                 .singleOrEmpty()

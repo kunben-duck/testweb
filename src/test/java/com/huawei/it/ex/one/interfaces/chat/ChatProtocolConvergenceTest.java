@@ -616,6 +616,7 @@ class ChatProtocolConvergenceTest {
         assertThat(dto.userMessageId()).isNull();
         var json = new ObjectMapper().findAndRegisterModules().valueToTree(dto);
         assertThat(json.path("userMessageId").isNull()).isTrue();
+        assertThat(json.has("turnTraceId")).isFalse();
         assertThat(json.path("runId").asText()).isEqualTo("run1");
         assertThat(json.path("firstSeq").asLong()).isEqualTo(10L);
     }
@@ -634,7 +635,7 @@ class ChatProtocolConvergenceTest {
         };
         FinanceChatFacade chatFacade = new RunStartOnlyChatFacade(
                 new ChatRunStartResult("run1", "session1", 10L, Instant.parse("2026-05-16T00:00:00Z"),
-                        ChatStreamTopics.runTopic("run1"), "msg_user"),
+                        ChatStreamTopics.runTopic("run1"), "msg_user", "turn_0123456789abcdef0123456789abcdef"),
                 new ChatRunStopResult("run1", "session1", ChatRunStatus.CANCELLED, 12L,
                         Instant.parse("2026-05-16T00:00:01Z")),
                 startHeaders,
@@ -667,6 +668,7 @@ class ChatProtocolConvergenceTest {
         assertThat(runStart.runId()).isEqualTo("run1");
         assertThat(runStart.sessionId()).isEqualTo("session1");
         assertThat(runStart.userMessageId()).isEqualTo("msg_user");
+        assertThat(runStart.turnTraceId()).isEqualTo("turn_0123456789abcdef0123456789abcdef");
         assertThat(new ObjectMapper().findAndRegisterModules().valueToTree(runStart)
                 .path("userMessageId").asText()).isEqualTo("msg_user");
         assertThat(runStart.firstSeq()).isEqualTo(10L);
@@ -694,7 +696,7 @@ class ChatProtocolConvergenceTest {
                 mock(CandidateDomainAgentSwitchApplicationService.class);
         ChatRunStartResult started = new ChatRunStartResult(
                 "run_b", "session1", 20L, Instant.parse("2026-08-29T00:00:00Z"),
-                ChatStreamTopics.runTopic("run_b"), "msg_user");
+                ChatStreamTopics.runTopic("run_b"), "msg_user", "turn_0123456789abcdef0123456789abcdef");
         when(switchService.switchDomainAgent(
                 any(UserContext.class), any(TraceContext.class),
                 any(CandidateDomainAgentSwitchCommand.class), any(RuntimeForwardHeaders.class)))
@@ -725,6 +727,7 @@ class ChatProtocolConvergenceTest {
         assertThat(result).isNotNull();
         assertThat(result.runId()).isEqualTo("run_b");
         assertThat(result.userMessageId()).isEqualTo("msg_user");
+        assertThat(result.turnTraceId()).isEqualTo(started.turnTraceId());
         assertThat(result.streamTopicId()).isEqualTo("chat-run-run_b");
         verify(switchService).switchDomainAgent(
                 eq(user()), eq(TraceContext.empty()),

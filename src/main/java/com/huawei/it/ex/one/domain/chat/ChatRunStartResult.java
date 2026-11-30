@@ -18,6 +18,7 @@ import java.time.Instant;
  * @param createdAt run.started 创建时间。
  * @param streamTopicId 本轮回答的 WebSocket run 级订阅 topic。
  * @param userMessageId 本轮实际关联的 user 消息标识；缺少可信关联的兼容调用可为空。
+ * @param turnTraceId 从本次准入 Run 取得的整轮监测 ID，可为空。
  */
 public record ChatRunStartResult(
         String runId,
@@ -25,8 +26,14 @@ public record ChatRunStartResult(
         long firstSeq,
         Instant createdAt,
         String streamTopicId,
-        String userMessageId
+        String userMessageId,
+        String turnTraceId
 ) {
+    public ChatRunStartResult(String runId, String sessionId, long firstSeq, Instant createdAt,
+                              String streamTopicId, String userMessageId) {
+        this(runId, sessionId, firstSeq, createdAt, streamTopicId, userMessageId, null);
+    }
+
     public ChatRunStartResult(String runId, String sessionId, long firstSeq, Instant createdAt,
                               String streamTopicId) {
         this(runId, sessionId, firstSeq, createdAt, streamTopicId, null);
