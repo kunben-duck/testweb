@@ -1,0 +1,4963 @@
+{
+  "description": "月结账差 1,200 元；目标契约推演，非数据库实测。数据库序号为数字，工作台公开水位为十进制字符串。",
+  "tables": {
+    "fin_ex_wb_task_t": {
+      "label": "任务",
+      "primaryKey": [
+        "task_id"
+      ],
+      "columns": [
+        "task_id",
+        "tenant_id",
+        "owner_id",
+        "owner_name",
+        "creator_type",
+        "creator_id",
+        "creator_name",
+        "create_request_id",
+        "channel",
+        "locale",
+        "app_id",
+        "app_name",
+        "business_code",
+        "title",
+        "description",
+        "status",
+        "status_description",
+        "progress_summary",
+        "responsible_agent_id",
+        "responsible_agent_name",
+        "agent_execution_status",
+        "tags_json",
+        "executing_agents_json",
+        "collaborators_json",
+        "skills_json",
+        "context_json",
+        "extensions_json",
+        "schema_version",
+        "plan_start_at",
+        "plan_end_at",
+        "started_at",
+        "finished_at",
+        "deleted_at",
+        "task_version",
+        "assignment_version",
+        "last_feed_seq",
+        "last_task_output_seq",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_member_t": {
+      "label": "参与关系",
+      "primaryKey": [
+        "task_id",
+        "user_id"
+      ],
+      "columns": [
+        "task_id",
+        "tenant_id",
+        "user_id",
+        "display_name",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_group_t": {
+      "label": "分组",
+      "primaryKey": [
+        "task_id",
+        "group_id"
+      ],
+      "columns": [
+        "task_id",
+        "group_id",
+        "title",
+        "sort_order",
+        "removed_at",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_step_t": {
+      "label": "步骤",
+      "primaryKey": [
+        "task_id",
+        "step_id"
+      ],
+      "columns": [
+        "task_id",
+        "step_id",
+        "group_id",
+        "title",
+        "description",
+        "sort_order",
+        "status",
+        "status_description",
+        "summary",
+        "executing_agents_json",
+        "executor_assignment_version",
+        "plan_start_at",
+        "plan_end_at",
+        "started_at",
+        "finished_at",
+        "removed_at",
+        "step_version",
+        "last_output_seq",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_session_t": {
+      "label": "任务私聊关联",
+      "primaryKey": [
+        "session_id"
+      ],
+      "columns": [
+        "session_id",
+        "task_id",
+        "tenant_id",
+        "user_id",
+        "relation_type",
+        "open_request_id",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_event_t": {
+      "label": "业务事件",
+      "primaryKey": [
+        "task_id",
+        "task_version"
+      ],
+      "columns": [
+        "task_id",
+        "task_version",
+        "feed_seq",
+        "source_event_id",
+        "payload_hash",
+        "changes_json",
+        "ack_json",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_operation_t": {
+      "label": "一次执行操作",
+      "primaryKey": [
+        "task_id",
+        "operation_id"
+      ],
+      "columns": [
+        "task_id",
+        "operation_id",
+        "scope",
+        "step_id",
+        "agent_id",
+        "assignment_version",
+        "status",
+        "last_frame_no",
+        "content",
+        "checkpoint_json",
+        "input_bytes",
+        "started_at",
+        "finished_at",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_op_part_t": {
+      "label": "展示分段",
+      "primaryKey": [
+        "task_id",
+        "operation_id",
+        "part_order"
+      ],
+      "columns": [
+        "task_id",
+        "operation_id",
+        "part_order",
+        "part_type",
+        "source_type",
+        "content_text",
+        "title",
+        "status",
+        "channel",
+        "display_hint",
+        "visible",
+        "payload_json",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_output_frame_t": {
+      "label": "输出批回执与回放",
+      "primaryKey": [
+        "task_id",
+        "operation_id",
+        "first_frame_no"
+      ],
+      "columns": [
+        "task_id",
+        "operation_id",
+        "step_id",
+        "first_frame_no",
+        "last_frame_no",
+        "payload_hash",
+        "first_output_seq",
+        "last_output_seq",
+        "first_feed_seq",
+        "last_feed_seq",
+        "ack_json",
+        "events_json",
+        "expires_at",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_audit_t": {
+      "label": "操作审计",
+      "primaryKey": [
+        "audit_id"
+      ],
+      "columns": [
+        "audit_id",
+        "task_id",
+        "actor_type",
+        "actor_id",
+        "object_type",
+        "object_id",
+        "action",
+        "source_id",
+        "run_id",
+        "outcome",
+        "detail_json",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_schema_t": {
+      "label": "语义字典",
+      "primaryKey": [
+        "tenant_id",
+        "app_id",
+        "schema_version"
+      ],
+      "columns": [
+        "tenant_id",
+        "app_id",
+        "schema_version",
+        "definition_json",
+        "semantic_doc_ref",
+        "creation_date",
+        "last_update_date"
+      ]
+    },
+    "fin_ex_wb_task_ext_value_t": {
+      "label": "扩展索引投影",
+      "primaryKey": [
+        "task_id",
+        "field_key"
+      ],
+      "columns": [
+        "task_id",
+        "field_key",
+        "tenant_id",
+        "app_id",
+        "schema_version",
+        "text_value",
+        "number_value",
+        "time_value",
+        "bool_value",
+        "creation_date",
+        "last_update_date"
+      ]
+    }
+  },
+  "transactions": [
+    {
+      "id": "00",
+      "title": "产品接入：登记语义字典",
+      "caller": "财务产品管理员 → ChatService 运维发布流程",
+      "endpoint": "接入登记；不是第三个 Agent HTTP 接口",
+      "result": "登记结果（非 HTTP）",
+      "request": {
+        "tenantId": "demo",
+        "appId": "finance",
+        "schemaVersion": "1",
+        "definition": {
+          "currency": {
+            "type": "text",
+            "label": "币种",
+            "filter": true,
+            "search": false,
+            "sort": true
+          }
+        },
+        "semanticDocRef": "catalog:finance/1"
+      },
+      "response": {
+        "publishedVersion": "1"
+      },
+      "events": [],
+      "writes": [
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_schema_t",
+          "after": {
+            "tenant_id": "demo",
+            "app_id": "finance",
+            "schema_version": "1",
+            "definition_json": {
+              "currency": {
+                "type": "text",
+                "label": "币种",
+                "filter": true,
+                "search": false,
+                "sort": true
+              }
+            },
+            "semantic_doc_ref": "catalog:finance/1",
+            "creation_date": "2026-11-30T01:00:00Z",
+            "last_update_date": "2026-11-30T01:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "01",
+      "title": "A 建单：已给计划起止时间，尚无步骤或会话",
+      "caller": "Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks",
+      "result": "201",
+      "request": {
+        "requestId": "close-1130",
+        "channel": "AGENT",
+        "locale": "zh",
+        "appId": "finance",
+        "appName": "财务工作台",
+        "title": "十一月月结账差复核",
+        "status": "PENDING",
+        "owner": {
+          "id": "u-lin",
+          "name": "林会计"
+        },
+        "creator": {
+          "type": "PRODUCT",
+          "id": "finance",
+          "name": "财务工作台"
+        },
+        "responsibleAgent": {
+          "id": "close-lead",
+          "name": "月结主责"
+        },
+        "executingAgents": [],
+        "participants": [
+          {
+            "id": "u-zhou",
+            "name": "周复核"
+          }
+        ],
+        "collaboratingAgents": [
+          {
+            "id": "recon-agent",
+            "name": "对账助手"
+          }
+        ],
+        "agentExecutionStatus": "IDLE",
+        "extensions": {
+          "currency": "CNY"
+        },
+        "plannedStart": "2026-11-30T00:00",
+        "plannedEnd": "2026-11-30T23:59"
+      },
+      "response": {
+        "taskId": "task_0123456789abcdef0123456789abcdef",
+        "status": "PENDING",
+        "taskVersion": "1",
+        "assignmentVersion": "1",
+        "feedSeq": "1"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "1",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "1",
+              "changes": [
+                {
+                  "type": "task.created",
+                  "objectId": "task_0123456789abcdef0123456789abcdef"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "PENDING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "IDLE",
+            "tags_json": [],
+            "executing_agents_json": [],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": null,
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 1,
+            "assignment_version": 1,
+            "last_feed_seq": 1,
+            "last_task_output_seq": 0,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:01:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_member_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "user_id": "u-zhou",
+            "display_name": "周复核",
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:01:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_ext_value_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "field_key": "currency",
+            "tenant_id": "demo",
+            "app_id": "finance",
+            "schema_version": "1",
+            "text_value": "CNY",
+            "number_value": null,
+            "time_value": null,
+            "bool_value": null,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:01:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 1,
+            "feed_seq": 1,
+            "source_event_id": "create:close-1130",
+            "payload_hash": "c12a13694bdad8208652323d33f0916f475d27292499a2776431ccd775da02a6",
+            "changes_json": [
+              {
+                "type": "task.created",
+                "objectId": "task_0123456789abcdef0123456789abcdef"
+              }
+            ],
+            "ack_json": {
+              "taskId": "task_0123456789abcdef0123456789abcdef",
+              "status": "PENDING",
+              "taskVersion": "1",
+              "assignmentVersion": "1",
+              "feedSeq": "1"
+            },
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:01:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_001",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "close-lead",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "CREATE",
+            "source_id": "close-1130",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {},
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:01:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "title": "无步骤：A 先说明规划，不隐式启动整单",
+      "caller": "Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "OUTPUT_FRAMES",
+        "scope": "TASK",
+        "operationId": "op-plan",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "firstFrameNo": "1",
+        "frames": [
+          {
+            "content": "先核差，再登记。"
+          },
+          {
+            "endFlag": true
+          }
+        ]
+      },
+      "response": {
+        "lastAcceptedFrameNo": "2",
+        "lastOutputSeq": "2",
+        "lastFeedSeq": "3"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "2",
+          "details": {
+            "event": {
+              "kind": "TASK_OUTPUT",
+              "operationId": "op-plan",
+              "outputSeq": "1",
+              "type": "message.delta",
+              "payload": {
+                "sourceType": "domain-agent-content",
+                "delta": "先核差，再登记。"
+              }
+            }
+          }
+        },
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "3",
+          "details": {
+            "event": {
+              "kind": "TASK_OUTPUT",
+              "operationId": "op-plan",
+              "outputSeq": "2",
+              "type": "message.completed",
+              "payload": {
+                "status": "MESSAGE_COMPLETED",
+                "sourceType": "domain-agent-end"
+              }
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "last_feed_seq",
+            "last_task_output_seq",
+            "last_update_date"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "PENDING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "IDLE",
+            "tags_json": [],
+            "executing_agents_json": [],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": null,
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 1,
+            "assignment_version": 1,
+            "last_feed_seq": 1,
+            "last_task_output_seq": 0,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:01:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "PENDING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "IDLE",
+            "tags_json": [],
+            "executing_agents_json": [],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": null,
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 1,
+            "assignment_version": 1,
+            "last_feed_seq": 3,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:02:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_operation_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-plan",
+            "scope": "TASK",
+            "step_id": null,
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "COMPLETED",
+            "last_frame_no": 2,
+            "content": "先核差，再登记。",
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 1
+            },
+            "input_bytes": 54,
+            "started_at": "2026-11-30T01:02:00Z",
+            "finished_at": "2026-11-30T01:02:00Z",
+            "creation_date": "2026-11-30T01:02:00Z",
+            "last_update_date": "2026-11-30T01:02:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_op_part_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-plan",
+            "part_order": 1,
+            "part_type": "ANSWER",
+            "source_type": "message.snapshot",
+            "content_text": "先核差，再登记。",
+            "title": "最终回答",
+            "status": "COMPLETED",
+            "channel": "answer",
+            "display_hint": "hidden",
+            "visible": false,
+            "payload_json": {
+              "content": "先核差，再登记。",
+              "serverTimestampMs": 1796000520000
+            },
+            "creation_date": "2026-11-30T01:02:00Z",
+            "last_update_date": "2026-11-30T01:02:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_output_frame_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-plan",
+            "step_id": null,
+            "first_frame_no": 1,
+            "last_frame_no": 2,
+            "payload_hash": "f82125a006ac616bdd80bf8e6ec3f158fcdc23dde76aa5c096489792bedeebeb",
+            "first_output_seq": 1,
+            "last_output_seq": 2,
+            "first_feed_seq": 2,
+            "last_feed_seq": 3,
+            "ack_json": {
+              "lastAcceptedFrameNo": "2",
+              "lastOutputSeq": "2",
+              "lastFeedSeq": "3"
+            },
+            "events_json": [
+              {
+                "operationId": "op-plan",
+                "outputSeq": "1",
+                "type": "message.delta",
+                "payload": {
+                  "sourceType": "domain-agent-content",
+                  "delta": "先核差，再登记。"
+                }
+              },
+              {
+                "operationId": "op-plan",
+                "outputSeq": "2",
+                "type": "message.completed",
+                "payload": {
+                  "status": "MESSAGE_COMPLETED",
+                  "sourceType": "domain-agent-end"
+                }
+              }
+            ],
+            "expires_at": "2026-12-01T01:02:00Z",
+            "creation_date": "2026-11-30T01:02:00Z",
+            "last_update_date": "2026-11-30T01:02:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "title": "A 建立一个分组、同时启动核差与备款",
+      "caller": "Agent 月结主责（close-lead）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "plan-1",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "expectedTaskVersion": "1",
+        "changes": [
+          {
+            "type": "task.updated",
+            "data": {
+              "status": "RUNNING",
+              "executingAgents": [
+                {
+                  "id": "close-lead",
+                  "name": "月结主责"
+                }
+              ],
+              "agentExecutionStatus": "BUSY"
+            }
+          },
+          {
+            "type": "group.upsert",
+            "data": {
+              "groupId": "g1",
+              "title": "复核",
+              "sortOrder": 1
+            }
+          },
+          {
+            "type": "step.upsert",
+            "data": {
+              "stepId": "s1",
+              "groupId": "g1",
+              "title": "核差",
+              "sortOrder": 1,
+              "status": "RUNNING",
+              "executingAgents": [
+                {
+                  "id": "close-lead",
+                  "name": "月结主责"
+                }
+              ],
+              "plannedStart": "2026-11-30T09:03",
+              "plannedEnd": "2026-11-30T09:59"
+            }
+          },
+          {
+            "type": "step.upsert",
+            "data": {
+              "stepId": "s2",
+              "groupId": "g1",
+              "title": "备款",
+              "sortOrder": 2,
+              "status": "RUNNING",
+              "executingAgents": [
+                {
+                  "id": "close-lead",
+                  "name": "月结主责"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "plan-1",
+        "taskVersion": "2",
+        "assignmentVersion": "1",
+        "feedSeq": "4"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "4",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "2",
+              "changes": [
+                {
+                  "type": "task.updated",
+                  "objectId": "task_0123456789abcdef0123456789abcdef",
+                  "data": {
+                    "status": "RUNNING"
+                  },
+                  "refresh": true
+                },
+                {
+                  "type": "group.upsert",
+                  "objectId": "g1",
+                  "data": {
+                    "groupId": "g1",
+                    "title": "复核",
+                    "sortOrder": 1
+                  }
+                },
+                {
+                  "type": "step.upsert",
+                  "objectId": "s1",
+                  "data": {
+                    "groupId": "g1",
+                    "title": "核差",
+                    "sortOrder": 1,
+                    "status": "RUNNING"
+                  },
+                  "refresh": true
+                },
+                {
+                  "type": "step.upsert",
+                  "objectId": "s2",
+                  "data": {
+                    "groupId": "g1",
+                    "title": "备款",
+                    "sortOrder": 2,
+                    "status": "RUNNING"
+                  },
+                  "refresh": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_group_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "group_id": "g1",
+            "title": "复核",
+            "sort_order": 1,
+            "removed_at": null,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_step_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_step_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s2",
+            "group_id": "g1",
+            "title": "备款",
+            "description": null,
+            "sort_order": 2,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": null,
+            "plan_end_at": null,
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "agent_execution_status",
+            "executing_agents_json",
+            "last_feed_seq",
+            "last_update_date",
+            "started_at",
+            "status",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "PENDING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "IDLE",
+            "tags_json": [],
+            "executing_agents_json": [],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": null,
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 1,
+            "assignment_version": 1,
+            "last_feed_seq": 3,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:02:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 2,
+            "assignment_version": 1,
+            "last_feed_seq": 4,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 2,
+            "feed_seq": 4,
+            "source_event_id": "plan-1",
+            "payload_hash": "0683e820fc2d64cf9f468f2f6cade41eafb0bf0a84f75e4d1bc0a30b4d91104b",
+            "changes_json": [
+              {
+                "type": "task.updated",
+                "objectId": "task_0123456789abcdef0123456789abcdef",
+                "data": {
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              },
+              {
+                "type": "group.upsert",
+                "objectId": "g1",
+                "data": {
+                  "groupId": "g1",
+                  "title": "复核",
+                  "sortOrder": 1
+                }
+              },
+              {
+                "type": "step.upsert",
+                "objectId": "s1",
+                "data": {
+                  "groupId": "g1",
+                  "title": "核差",
+                  "sortOrder": 1,
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              },
+              {
+                "type": "step.upsert",
+                "objectId": "s2",
+                "data": {
+                  "groupId": "g1",
+                  "title": "备款",
+                  "sortOrder": 2,
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              }
+            ],
+            "ack_json": {
+              "eventId": "plan-1",
+              "taskVersion": "2",
+              "assignmentVersion": "1",
+              "feedSeq": "4"
+            },
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_003",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "close-lead",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "plan-1",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 4
+            },
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "title": "核差首批：心跳加可展示过程，仅推一个步骤事件",
+      "caller": "Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "OUTPUT_FRAMES",
+        "scope": "STEP",
+        "stepId": "s1",
+        "operationId": "op-check",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "firstFrameNo": "1",
+        "frames": [
+          {
+            "type": "heartbeat"
+          },
+          {
+            "type": "think",
+            "thinkTitle": "核对两份账表"
+          }
+        ]
+      },
+      "response": {
+        "lastAcceptedFrameNo": "2",
+        "lastOutputSeq": "1"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "1",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-check",
+              "outputSeq": "1",
+              "type": "runtime.thinking",
+              "payload": {
+                "source": "domain-agent",
+                "sourceType": "think",
+                "type": "think",
+                "thinkTitle": "核对两份账表"
+              }
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "last_output_seq",
+            "last_update_date"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 1,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:04:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_operation_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "scope": "STEP",
+            "step_id": "s1",
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "RUNNING",
+            "last_frame_no": 2,
+            "content": null,
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 1
+            },
+            "input_bytes": 70,
+            "started_at": "2026-11-30T01:04:00Z",
+            "finished_at": null,
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:04:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_op_part_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "part_order": 1,
+            "part_type": "THINKING",
+            "source_type": "think",
+            "content_text": "核对两份账表",
+            "title": "思考过程",
+            "status": "STREAMING",
+            "channel": "thinking",
+            "display_hint": "collapsible",
+            "visible": true,
+            "payload_json": {
+              "source": "domain-agent",
+              "sourceType": "think",
+              "type": "think",
+              "thinkTitle": "核对两份账表",
+              "serverTimestampMs": 1796000640000
+            },
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:04:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_output_frame_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "step_id": "s1",
+            "first_frame_no": 1,
+            "last_frame_no": 2,
+            "payload_hash": "056d3f295e00e1639be6ce90e7ad323179f6d4922e78a470a61694a120ff6ccc",
+            "first_output_seq": 1,
+            "last_output_seq": 1,
+            "first_feed_seq": null,
+            "last_feed_seq": null,
+            "ack_json": {
+              "lastAcceptedFrameNo": "2",
+              "lastOutputSeq": "1"
+            },
+            "events_json": [
+              {
+                "operationId": "op-check",
+                "outputSeq": "1",
+                "type": "runtime.thinking",
+                "payload": {
+                  "source": "domain-agent",
+                  "sourceType": "think",
+                  "type": "think",
+                  "thinkTitle": "核对两份账表"
+                }
+              }
+            ],
+            "expires_at": "2026-12-01T01:04:00Z",
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:04:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "title": "核差续批：正文、SaaS 与人工卡同属 s1 输出",
+      "caller": "Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "OUTPUT_FRAMES",
+        "scope": "STEP",
+        "stepId": "s1",
+        "operationId": "op-check",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "firstFrameNo": "3",
+        "frames": [
+          {
+            "content": "差额 1,200 元。"
+          },
+          {
+            "type": "workbench.step_card",
+            "cardId": "case-page",
+            "purpose": "SAAS",
+            "action": "UPSERT",
+            "appId": "finance",
+            "url": "https://finance.example.invalid/cases/17"
+          },
+          {
+            "type": "workbench.step_card",
+            "cardId": "transit-17",
+            "purpose": "HUMAN",
+            "action": "UPSERT",
+            "appId": "finance",
+            "cardType": "transit-review",
+            "data": {
+              "caseRef": "case-17"
+            },
+            "waitEventId": "wait-1",
+            "visibleUserIds": [
+              "u-zhou"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "lastAcceptedFrameNo": "5",
+        "lastOutputSeq": "4"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "2",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-check",
+              "outputSeq": "2",
+              "type": "message.delta",
+              "payload": {
+                "sourceType": "domain-agent-content",
+                "delta": "差额 1,200 元。"
+              }
+            }
+          }
+        },
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "3",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-check",
+              "outputSeq": "3",
+              "type": "runtime.card",
+              "payload": {
+                "source": "domain-agent",
+                "sourceType": "workbench.step_card",
+                "cardId": "case-page",
+                "purpose": "SAAS",
+                "action": "UPSERT",
+                "appId": "finance",
+                "url": "https://finance.example.invalid/cases/17"
+              }
+            }
+          }
+        },
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "4",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-check",
+              "outputSeq": "4",
+              "type": "runtime.card",
+              "payload": {
+                "source": "domain-agent",
+                "sourceType": "workbench.step_card",
+                "cardId": "transit-17",
+                "purpose": "HUMAN",
+                "action": "UPSERT",
+                "appId": "finance",
+                "cardType": "transit-review",
+                "data": {
+                  "caseRef": "case-17"
+                },
+                "waitEventId": "wait-1"
+              }
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "last_output_seq",
+            "last_update_date"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 1,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:04:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 4,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_operation_t",
+          "changed": [
+            "checkpoint_json",
+            "content",
+            "input_bytes",
+            "last_frame_no",
+            "last_update_date"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "scope": "STEP",
+            "step_id": "s1",
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "RUNNING",
+            "last_frame_no": 2,
+            "content": null,
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 1
+            },
+            "input_bytes": 70,
+            "started_at": "2026-11-30T01:04:00Z",
+            "finished_at": null,
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:04:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "scope": "STEP",
+            "step_id": "s1",
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "RUNNING",
+            "last_frame_no": 5,
+            "content": "差额 1,200 元。",
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 3
+            },
+            "input_bytes": 470,
+            "started_at": "2026-11-30T01:04:00Z",
+            "finished_at": null,
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_op_part_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "part_order": 2,
+            "part_type": "CARD",
+            "source_type": "workbench.step_card",
+            "content_text": null,
+            "title": "账差明细",
+            "status": "COMPLETED",
+            "channel": "card",
+            "display_hint": "card",
+            "visible": true,
+            "payload_json": {
+              "source": "domain-agent",
+              "sourceType": "workbench.step_card",
+              "cardId": "case-page",
+              "purpose": "SAAS",
+              "action": "UPSERT",
+              "appId": "finance",
+              "url": "https://finance.example.invalid/cases/17",
+              "outputSeq": "3"
+            },
+            "creation_date": "2026-11-30T01:05:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_op_part_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "part_order": 3,
+            "part_type": "CARD",
+            "source_type": "workbench.step_card",
+            "content_text": null,
+            "title": "在途款复核",
+            "status": "COMPLETED",
+            "channel": "card",
+            "display_hint": "card",
+            "visible": true,
+            "payload_json": {
+              "source": "domain-agent",
+              "sourceType": "workbench.step_card",
+              "cardId": "transit-17",
+              "purpose": "HUMAN",
+              "action": "UPSERT",
+              "appId": "finance",
+              "cardType": "transit-review",
+              "data": {
+                "caseRef": "case-17"
+              },
+              "waitEventId": "wait-1",
+              "visibleUserIds": [
+                "u-zhou"
+              ],
+              "outputSeq": "4"
+            },
+            "creation_date": "2026-11-30T01:05:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_output_frame_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "step_id": "s1",
+            "first_frame_no": 3,
+            "last_frame_no": 5,
+            "payload_hash": "d62306c0628736bd8e2d3f7250e25d1ae043ffd362c0dd624cce7832a02c82a1",
+            "first_output_seq": 2,
+            "last_output_seq": 4,
+            "first_feed_seq": null,
+            "last_feed_seq": null,
+            "ack_json": {
+              "lastAcceptedFrameNo": "5",
+              "lastOutputSeq": "4"
+            },
+            "events_json": [
+              {
+                "operationId": "op-check",
+                "outputSeq": "2",
+                "type": "message.delta",
+                "payload": {
+                  "sourceType": "domain-agent-content",
+                  "delta": "差额 1,200 元。"
+                }
+              },
+              {
+                "operationId": "op-check",
+                "outputSeq": "3",
+                "type": "runtime.card",
+                "payload": {
+                  "source": "domain-agent",
+                  "sourceType": "workbench.step_card",
+                  "cardId": "case-page",
+                  "purpose": "SAAS",
+                  "action": "UPSERT",
+                  "appId": "finance",
+                  "url": "https://finance.example.invalid/cases/17"
+                }
+              },
+              {
+                "operationId": "op-check",
+                "outputSeq": "4",
+                "type": "runtime.card",
+                "payload": {
+                  "source": "domain-agent",
+                  "sourceType": "workbench.step_card",
+                  "cardId": "transit-17",
+                  "purpose": "HUMAN",
+                  "action": "UPSERT",
+                  "appId": "finance",
+                  "cardType": "transit-review",
+                  "data": {
+                    "caseRef": "case-17"
+                  },
+                  "waitEventId": "wait-1",
+                  "visibleUserIds": [
+                    "u-zhou"
+                  ]
+                }
+              }
+            ],
+            "expires_at": "2026-12-01T01:05:00Z",
+            "creation_date": "2026-11-30T01:05:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "title": "核差尾批：操作完成，步骤仍 RUNNING",
+      "caller": "Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "OUTPUT_FRAMES",
+        "scope": "STEP",
+        "stepId": "s1",
+        "operationId": "op-check",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "firstFrameNo": "6",
+        "frames": [
+          {
+            "endFlag": true
+          }
+        ]
+      },
+      "response": {
+        "lastAcceptedFrameNo": "6",
+        "lastOutputSeq": "5"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "5",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-check",
+              "outputSeq": "5",
+              "type": "message.completed",
+              "payload": {
+                "status": "MESSAGE_COMPLETED",
+                "sourceType": "domain-agent-end"
+              }
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "last_output_seq",
+            "last_update_date"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 4,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 5,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:06:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_operation_t",
+          "changed": [
+            "checkpoint_json",
+            "finished_at",
+            "input_bytes",
+            "last_frame_no",
+            "last_update_date",
+            "status"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "scope": "STEP",
+            "step_id": "s1",
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "RUNNING",
+            "last_frame_no": 5,
+            "content": "差额 1,200 元。",
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 3
+            },
+            "input_bytes": 470,
+            "started_at": "2026-11-30T01:04:00Z",
+            "finished_at": null,
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "scope": "STEP",
+            "step_id": "s1",
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "COMPLETED",
+            "last_frame_no": 6,
+            "content": "差额 1,200 元。",
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 4
+            },
+            "input_bytes": 486,
+            "started_at": "2026-11-30T01:04:00Z",
+            "finished_at": "2026-11-30T01:06:00Z",
+            "creation_date": "2026-11-30T01:04:00Z",
+            "last_update_date": "2026-11-30T01:06:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_op_part_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "part_order": 4,
+            "part_type": "ANSWER",
+            "source_type": "message.snapshot",
+            "content_text": "差额 1,200 元。",
+            "title": "最终回答",
+            "status": "COMPLETED",
+            "channel": "answer",
+            "display_hint": "hidden",
+            "visible": false,
+            "payload_json": {
+              "content": "差额 1,200 元。",
+              "serverTimestampMs": 1796000760000
+            },
+            "creation_date": "2026-11-30T01:06:00Z",
+            "last_update_date": "2026-11-30T01:06:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_output_frame_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-check",
+            "step_id": "s1",
+            "first_frame_no": 6,
+            "last_frame_no": 6,
+            "payload_hash": "543c4c29d031512162b9ae3ba976a35b2681c08feb4a596d652cbb244721799f",
+            "first_output_seq": 5,
+            "last_output_seq": 5,
+            "first_feed_seq": null,
+            "last_feed_seq": null,
+            "ack_json": {
+              "lastAcceptedFrameNo": "6",
+              "lastOutputSeq": "5"
+            },
+            "events_json": [
+              {
+                "operationId": "op-check",
+                "outputSeq": "5",
+                "type": "message.completed",
+                "payload": {
+                  "status": "MESSAGE_COMPLETED",
+                  "sourceType": "domain-agent-end"
+                }
+              }
+            ],
+            "expires_at": "2026-12-01T01:06:00Z",
+            "creation_date": "2026-11-30T01:06:00Z",
+            "last_update_date": "2026-11-30T01:06:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "07",
+      "title": "A 要求周复核处理：只改变 s1；s2 和整单继续运行",
+      "caller": "Agent 月结主责（close-lead）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "wait-1",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "expectedTaskVersion": "2",
+        "changes": [
+          {
+            "type": "step.updated",
+            "data": {
+              "stepId": "s1",
+              "status": "WAITING_HUMAN"
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "wait-1",
+        "taskVersion": "3",
+        "assignmentVersion": "1",
+        "feedSeq": "5"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "5",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "3",
+              "changes": [
+                {
+                  "type": "step.updated",
+                  "objectId": "s1",
+                  "data": {
+                    "status": "WAITING_HUMAN",
+                    "waitEventId": "wait-1"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "last_update_date",
+            "status",
+            "step_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 5,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:06:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "WAITING_HUMAN",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 2,
+            "last_output_seq": 5,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:07:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "last_feed_seq",
+            "last_update_date",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 2,
+            "assignment_version": 1,
+            "last_feed_seq": 4,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 3,
+            "assignment_version": 1,
+            "last_feed_seq": 5,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:07:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 3,
+            "feed_seq": 5,
+            "source_event_id": "wait-1",
+            "payload_hash": "ea956fb0b1e92d0f06ed64d623a9a3ada964b9607b141f367176556a1db3c09e",
+            "changes_json": [
+              {
+                "type": "step.updated",
+                "objectId": "s1",
+                "data": {
+                  "status": "WAITING_HUMAN",
+                  "waitEventId": "wait-1"
+                }
+              }
+            ],
+            "ack_json": {
+              "eventId": "wait-1",
+              "taskVersion": "3",
+              "assignmentVersion": "1",
+              "feedSeq": "5"
+            },
+            "creation_date": "2026-11-30T01:07:00Z",
+            "last_update_date": "2026-11-30T01:07:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_007",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "close-lead",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "wait-1",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 1
+            },
+            "creation_date": "2026-11-30T01:07:00Z",
+            "last_update_date": "2026-11-30T01:07:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "08",
+      "title": "周复核打开自己的讨论会话",
+      "caller": "前端（周）→ ChatService",
+      "endpoint": "POST /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/sessions",
+      "result": "201",
+      "request": {
+        "requestId": "open-zhou-1"
+      },
+      "response": {
+        "sessionId": "session_00000000000000000000000000000031",
+        "taskId": "task_0123456789abcdef0123456789abcdef",
+        "relationType": "PERSONAL"
+      },
+      "events": [],
+      "writes": [
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_session_t",
+          "after": {
+            "session_id": "session_00000000000000000000000000000031",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "user_id": "u-zhou",
+            "relation_type": "PERSONAL",
+            "open_request_id": "open-zhou-1",
+            "creation_date": "2026-11-30T01:08:00Z",
+            "last_update_date": "2026-11-30T01:08:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_008",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "USER",
+            "actor_id": "u-zhou",
+            "object_type": "SESSION",
+            "object_id": "session_00000000000000000000000000000031",
+            "action": "OPEN_SESSION",
+            "source_id": "open-zhou-1",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {},
+            "creation_date": "2026-11-30T01:08:00Z",
+            "last_update_date": "2026-11-30T01:08:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "09",
+      "title": "周复核在产品卡片提交，业务系统核实在途款",
+      "caller": "业务前端 → 财务产品",
+      "endpoint": "接入方业务操作，不是 ChatService 接口",
+      "result": "产品示意回执，真实契约待联调",
+      "request": {
+        "caseRef": "case-17",
+        "decision": "REGISTER_IN_TRANSIT",
+        "requestId": "form-17"
+      },
+      "response": {
+        "receiptId": "J17",
+        "accepted": true
+      },
+      "events": [],
+      "writes": []
+    },
+    {
+      "id": "10",
+      "title": "A 同步恢复 RUNNING，本轮人工入口随之失效",
+      "caller": "Agent 月结主责（close-lead）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "resume-1",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "expectedTaskVersion": "3",
+        "changes": [
+          {
+            "type": "step.updated",
+            "data": {
+              "stepId": "s1",
+              "status": "RUNNING",
+              "statusDescription": "已确认，登记号 J17"
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "resume-1",
+        "taskVersion": "4",
+        "assignmentVersion": "1",
+        "feedSeq": "6"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "6",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "4",
+              "changes": [
+                {
+                  "type": "step.updated",
+                  "objectId": "s1",
+                  "data": {
+                    "status": "RUNNING"
+                  },
+                  "refresh": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "last_update_date",
+            "status",
+            "status_description",
+            "step_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "WAITING_HUMAN",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 2,
+            "last_output_seq": 5,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:07:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": "已确认，登记号 J17",
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 3,
+            "last_output_seq": 5,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:10:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "last_feed_seq",
+            "last_update_date",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 3,
+            "assignment_version": 1,
+            "last_feed_seq": 5,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:07:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 4,
+            "assignment_version": 1,
+            "last_feed_seq": 6,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:10:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 4,
+            "feed_seq": 6,
+            "source_event_id": "resume-1",
+            "payload_hash": "01860dcea5235daf88530aaa26a26592699d6b708c45475a2b0b51648e60fc2f",
+            "changes_json": [
+              {
+                "type": "step.updated",
+                "objectId": "s1",
+                "data": {
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              }
+            ],
+            "ack_json": {
+              "eventId": "resume-1",
+              "taskVersion": "4",
+              "assignmentVersion": "1",
+              "feedSeq": "6"
+            },
+            "creation_date": "2026-11-30T01:10:00Z",
+            "last_update_date": "2026-11-30T01:10:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_010",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "close-lead",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "resume-1",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 1
+            },
+            "creation_date": "2026-11-30T01:10:00Z",
+            "last_update_date": "2026-11-30T01:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "title": "s1 第二次操作：同一步、新 operationId；步骤输出序号不归零",
+      "caller": "Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "OUTPUT_FRAMES",
+        "scope": "STEP",
+        "stepId": "s1",
+        "operationId": "op-post",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "firstFrameNo": "1",
+        "frames": [
+          {
+            "content": "已登记在途款 J17。"
+          },
+          {
+            "endFlag": true
+          }
+        ]
+      },
+      "response": {
+        "lastAcceptedFrameNo": "2",
+        "lastOutputSeq": "7"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "6",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-post",
+              "outputSeq": "6",
+              "type": "message.delta",
+              "payload": {
+                "sourceType": "domain-agent-content",
+                "delta": "已登记在途款 J17。"
+              }
+            }
+          }
+        },
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+          "offset": "7",
+          "details": {
+            "event": {
+              "kind": "STEP_OUTPUT",
+              "operationId": "op-post",
+              "outputSeq": "7",
+              "type": "message.completed",
+              "payload": {
+                "status": "MESSAGE_COMPLETED",
+                "sourceType": "domain-agent-end"
+              }
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "last_output_seq",
+            "last_update_date"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": "已确认，登记号 J17",
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 3,
+            "last_output_seq": 5,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:10:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": "已确认，登记号 J17",
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 3,
+            "last_output_seq": 7,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:11:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_operation_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-post",
+            "scope": "STEP",
+            "step_id": "s1",
+            "agent_id": "close-lead",
+            "assignment_version": 1,
+            "status": "COMPLETED",
+            "last_frame_no": 2,
+            "content": "已登记在途款 J17。",
+            "checkpoint_json": {
+              "format": 1,
+              "inThink": false,
+              "pendingText": "",
+              "partCount": 1
+            },
+            "input_bytes": 55,
+            "started_at": "2026-11-30T01:11:00Z",
+            "finished_at": "2026-11-30T01:11:00Z",
+            "creation_date": "2026-11-30T01:11:00Z",
+            "last_update_date": "2026-11-30T01:11:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_op_part_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-post",
+            "part_order": 1,
+            "part_type": "ANSWER",
+            "source_type": "message.snapshot",
+            "content_text": "已登记在途款 J17。",
+            "title": "最终回答",
+            "status": "COMPLETED",
+            "channel": "answer",
+            "display_hint": "hidden",
+            "visible": false,
+            "payload_json": {
+              "content": "已登记在途款 J17。",
+              "serverTimestampMs": 1796001060000
+            },
+            "creation_date": "2026-11-30T01:11:00Z",
+            "last_update_date": "2026-11-30T01:11:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_output_frame_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "operation_id": "op-post",
+            "step_id": "s1",
+            "first_frame_no": 1,
+            "last_frame_no": 2,
+            "payload_hash": "15dbd563ca1289197bf99a439924bb74fcbf7a67b58ca1c125ae144516b912c3",
+            "first_output_seq": 6,
+            "last_output_seq": 7,
+            "first_feed_seq": null,
+            "last_feed_seq": null,
+            "ack_json": {
+              "lastAcceptedFrameNo": "2",
+              "lastOutputSeq": "7"
+            },
+            "events_json": [
+              {
+                "operationId": "op-post",
+                "outputSeq": "6",
+                "type": "message.delta",
+                "payload": {
+                  "sourceType": "domain-agent-content",
+                  "delta": "已登记在途款 J17。"
+                }
+              },
+              {
+                "operationId": "op-post",
+                "outputSeq": "7",
+                "type": "message.completed",
+                "payload": {
+                  "status": "MESSAGE_COMPLETED",
+                  "sourceType": "domain-agent-end"
+                }
+              }
+            ],
+            "expires_at": "2026-12-01T01:11:00Z",
+            "creation_date": "2026-11-30T01:11:00Z",
+            "last_update_date": "2026-11-30T01:11:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "title": "A 显式结束 s1，交接整单给 B",
+      "caller": "Agent 月结主责（close-lead）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "handoff-1",
+        "agentId": "close-lead",
+        "assignmentVersion": "1",
+        "expectedTaskVersion": "4",
+        "changes": [
+          {
+            "type": "step.updated",
+            "data": {
+              "stepId": "s1",
+              "status": "COMPLETED",
+              "summary": "1,200 元已按在途款登记 J17。"
+            }
+          },
+          {
+            "type": "task.assigned",
+            "data": {
+              "responsibleAgent": {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "handoff-1",
+        "taskVersion": "5",
+        "assignmentVersion": "2",
+        "feedSeq": "7"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "7",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "5",
+              "changes": [
+                {
+                  "type": "step.updated",
+                  "objectId": "s1",
+                  "data": {
+                    "status": "COMPLETED",
+                    "summary": "1,200 元已按在途款登记 J17。"
+                  }
+                },
+                {
+                  "type": "task.assigned",
+                  "objectId": "task_0123456789abcdef0123456789abcdef",
+                  "refresh": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "finished_at",
+            "last_update_date",
+            "status",
+            "step_version",
+            "summary"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "RUNNING",
+            "status_description": "已确认，登记号 J17",
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 3,
+            "last_output_seq": 7,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:11:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "group_id": "g1",
+            "title": "核差",
+            "description": null,
+            "sort_order": 1,
+            "status": "COMPLETED",
+            "status_description": "已确认，登记号 J17",
+            "summary": "1,200 元已按在途款登记 J17。",
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": "2026-11-30T01:03:00Z",
+            "plan_end_at": "2026-11-30T01:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": "2026-11-30T01:12:00Z",
+            "removed_at": null,
+            "step_version": 4,
+            "last_output_seq": 7,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:12:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "assignment_version",
+            "last_feed_seq",
+            "last_update_date",
+            "responsible_agent_id",
+            "responsible_agent_name",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 4,
+            "assignment_version": 1,
+            "last_feed_seq": 6,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:10:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 5,
+            "assignment_version": 2,
+            "last_feed_seq": 7,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:12:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 5,
+            "feed_seq": 7,
+            "source_event_id": "handoff-1",
+            "payload_hash": "18b073f31f79df78b4fa8d57142961e0d1ec437104be9323f3d563c4392cd315",
+            "changes_json": [
+              {
+                "type": "step.updated",
+                "objectId": "s1",
+                "data": {
+                  "status": "COMPLETED",
+                  "summary": "1,200 元已按在途款登记 J17。"
+                }
+              },
+              {
+                "type": "task.assigned",
+                "objectId": "task_0123456789abcdef0123456789abcdef",
+                "refresh": true
+              }
+            ],
+            "ack_json": {
+              "eventId": "handoff-1",
+              "taskVersion": "5",
+              "assignmentVersion": "2",
+              "feedSeq": "7"
+            },
+            "creation_date": "2026-11-30T01:12:00Z",
+            "last_update_date": "2026-11-30T01:12:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_012",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "close-lead",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "handoff-1",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 2
+            },
+            "creation_date": "2026-11-30T01:12:00Z",
+            "last_update_date": "2026-11-30T01:12:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "13",
+      "title": "B 显式接手 s2，更新执行方而非回写历史操作",
+      "caller": "Agent 对账助手（recon-agent）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "accept-2",
+        "agentId": "recon-agent",
+        "assignmentVersion": "2",
+        "expectedTaskVersion": "5",
+        "changes": [
+          {
+            "type": "step.updated",
+            "data": {
+              "stepId": "s2",
+              "executingAgents": [
+                {
+                  "id": "recon-agent",
+                  "name": "对账助手"
+                }
+              ]
+            }
+          },
+          {
+            "type": "task.updated",
+            "data": {
+              "executingAgents": [
+                {
+                  "id": "recon-agent",
+                  "name": "对账助手"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "accept-2",
+        "taskVersion": "6",
+        "assignmentVersion": "2",
+        "feedSeq": "8"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "8",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "6",
+              "changes": [
+                {
+                  "type": "step.updated",
+                  "objectId": "s2",
+                  "refresh": true,
+                  "executorsChanged": true
+                },
+                {
+                  "type": "task.updated",
+                  "objectId": "task_0123456789abcdef0123456789abcdef",
+                  "refresh": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "executing_agents_json",
+            "executor_assignment_version",
+            "last_update_date",
+            "step_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s2",
+            "group_id": "g1",
+            "title": "备款",
+            "description": null,
+            "sort_order": 2,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "executor_assignment_version": 1,
+            "plan_start_at": null,
+            "plan_end_at": null,
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 1,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:03:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s2",
+            "group_id": "g1",
+            "title": "备款",
+            "description": null,
+            "sort_order": 2,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "executor_assignment_version": 2,
+            "plan_start_at": null,
+            "plan_end_at": null,
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 2,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:13:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "executing_agents_json",
+            "last_feed_seq",
+            "last_update_date",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "close-lead",
+                "name": "月结主责"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 5,
+            "assignment_version": 2,
+            "last_feed_seq": 7,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:12:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 6,
+            "assignment_version": 2,
+            "last_feed_seq": 8,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:13:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 6,
+            "feed_seq": 8,
+            "source_event_id": "accept-2",
+            "payload_hash": "ed8299bc7026122251ce2d9d6387cec969ee20871e351f2f81326173bcf62c0e",
+            "changes_json": [
+              {
+                "type": "step.updated",
+                "objectId": "s2",
+                "refresh": true,
+                "executorsChanged": true
+              },
+              {
+                "type": "task.updated",
+                "objectId": "task_0123456789abcdef0123456789abcdef",
+                "refresh": true
+              }
+            ],
+            "ack_json": {
+              "eventId": "accept-2",
+              "taskVersion": "6",
+              "assignmentVersion": "2",
+              "feedSeq": "8"
+            },
+            "creation_date": "2026-11-30T01:13:00Z",
+            "last_update_date": "2026-11-30T01:13:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_013",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "recon-agent",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "accept-2",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 2
+            },
+            "creation_date": "2026-11-30T01:13:00Z",
+            "last_update_date": "2026-11-30T01:13:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "14",
+      "title": "B 报告 s2 完成；全部步骤已完成但整单仍 RUNNING",
+      "caller": "Agent 对账助手（recon-agent）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "done-s2",
+        "agentId": "recon-agent",
+        "assignmentVersion": "2",
+        "expectedTaskVersion": "6",
+        "changes": [
+          {
+            "type": "step.updated",
+            "data": {
+              "stepId": "s2",
+              "status": "COMPLETED",
+              "summary": "备款核对完成。"
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "done-s2",
+        "taskVersion": "7",
+        "assignmentVersion": "2",
+        "feedSeq": "9"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "9",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "7",
+              "changes": [
+                {
+                  "type": "step.updated",
+                  "objectId": "s2",
+                  "data": {
+                    "status": "COMPLETED",
+                    "summary": "备款核对完成。"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_step_t",
+          "changed": [
+            "finished_at",
+            "last_update_date",
+            "status",
+            "step_version",
+            "summary"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s2",
+            "group_id": "g1",
+            "title": "备款",
+            "description": null,
+            "sort_order": 2,
+            "status": "RUNNING",
+            "status_description": null,
+            "summary": null,
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "executor_assignment_version": 2,
+            "plan_start_at": null,
+            "plan_end_at": null,
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "removed_at": null,
+            "step_version": 2,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:13:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s2",
+            "group_id": "g1",
+            "title": "备款",
+            "description": null,
+            "sort_order": 2,
+            "status": "COMPLETED",
+            "status_description": null,
+            "summary": "备款核对完成。",
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "executor_assignment_version": 2,
+            "plan_start_at": null,
+            "plan_end_at": null,
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": "2026-11-30T01:14:00Z",
+            "removed_at": null,
+            "step_version": 3,
+            "last_output_seq": 0,
+            "creation_date": "2026-11-30T01:03:00Z",
+            "last_update_date": "2026-11-30T01:14:00Z"
+          }
+        },
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "last_feed_seq",
+            "last_update_date",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 6,
+            "assignment_version": 2,
+            "last_feed_seq": 8,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:13:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 7,
+            "assignment_version": 2,
+            "last_feed_seq": 9,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:14:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 7,
+            "feed_seq": 9,
+            "source_event_id": "done-s2",
+            "payload_hash": "75447c38b280ffd71918d7d55241b5c9f53fbc9295a8a3eb0ba73f7e4b261900",
+            "changes_json": [
+              {
+                "type": "step.updated",
+                "objectId": "s2",
+                "data": {
+                  "status": "COMPLETED",
+                  "summary": "备款核对完成。"
+                }
+              }
+            ],
+            "ack_json": {
+              "eventId": "done-s2",
+              "taskVersion": "7",
+              "assignmentVersion": "2",
+              "feedSeq": "9"
+            },
+            "creation_date": "2026-11-30T01:14:00Z",
+            "last_update_date": "2026-11-30T01:14:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_014",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "recon-agent",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "done-s2",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 1
+            },
+            "creation_date": "2026-11-30T01:14:00Z",
+            "last_update_date": "2026-11-30T01:14:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "15",
+      "title": "B 单独上报整单完成",
+      "caller": "Agent 对账助手（recon-agent）→ ChatService",
+      "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
+      "result": "200",
+      "request": {
+        "kind": "STATE_CHANGE",
+        "eventId": "done-task",
+        "agentId": "recon-agent",
+        "assignmentVersion": "2",
+        "expectedTaskVersion": "7",
+        "changes": [
+          {
+            "type": "task.updated",
+            "data": {
+              "status": "COMPLETED",
+              "progressSummary": "账差已处理，备款已复核。",
+              "executingAgents": [],
+              "agentExecutionStatus": "DONE"
+            }
+          }
+        ]
+      },
+      "response": {
+        "eventId": "done-task",
+        "taskVersion": "8",
+        "assignmentVersion": "2",
+        "feedSeq": "10"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "10",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "8",
+              "changes": [
+                {
+                  "type": "task.updated",
+                  "objectId": "task_0123456789abcdef0123456789abcdef",
+                  "data": {
+                    "status": "COMPLETED"
+                  },
+                  "refresh": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "UPDATE",
+          "table": "fin_ex_wb_task_t",
+          "changed": [
+            "agent_execution_status",
+            "executing_agents_json",
+            "finished_at",
+            "last_feed_seq",
+            "last_update_date",
+            "progress_summary",
+            "status",
+            "task_version"
+          ],
+          "before": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "RUNNING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "BUSY",
+            "tags_json": [],
+            "executing_agents_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 7,
+            "assignment_version": 2,
+            "last_feed_seq": 9,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:14:00Z"
+          },
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "PRODUCT",
+            "creator_id": "finance",
+            "creator_name": "财务工作台",
+            "create_request_id": "close-1130",
+            "channel": "AGENT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "COMPLETED",
+            "status_description": null,
+            "progress_summary": "账差已处理，备款已复核。",
+            "responsible_agent_id": "recon-agent",
+            "responsible_agent_name": "对账助手",
+            "agent_execution_status": "DONE",
+            "tags_json": [],
+            "executing_agents_json": [],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": "2026-11-29T16:00:00Z",
+            "plan_end_at": "2026-11-30T15:59:00Z",
+            "started_at": "2026-11-30T01:03:00Z",
+            "finished_at": "2026-11-30T01:15:00Z",
+            "deleted_at": null,
+            "task_version": 8,
+            "assignment_version": 2,
+            "last_feed_seq": 10,
+            "last_task_output_seq": 2,
+            "creation_date": "2026-11-30T01:01:00Z",
+            "last_update_date": "2026-11-30T01:15:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "task_version": 8,
+            "feed_seq": 10,
+            "source_event_id": "done-task",
+            "payload_hash": "eed135674d6865ac11dfdda56fce9d77b683a9509cb2be7abbbf31c1598614de",
+            "changes_json": [
+              {
+                "type": "task.updated",
+                "objectId": "task_0123456789abcdef0123456789abcdef",
+                "data": {
+                  "status": "COMPLETED"
+                },
+                "refresh": true
+              }
+            ],
+            "ack_json": {
+              "eventId": "done-task",
+              "taskVersion": "8",
+              "assignmentVersion": "2",
+              "feedSeq": "10"
+            },
+            "creation_date": "2026-11-30T01:15:00Z",
+            "last_update_date": "2026-11-30T01:15:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_015",
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "actor_type": "AGENT",
+            "actor_id": "recon-agent",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdef",
+            "action": "APPLY_CHANGES",
+            "source_id": "done-task",
+            "run_id": null,
+            "outcome": "APPLIED",
+            "detail_json": {
+              "count": 1
+            },
+            "creation_date": "2026-11-30T01:15:00Z",
+            "last_update_date": "2026-11-30T01:15:00Z"
+          }
+        }
+      ]
+    }
+  ],
+  "chatBranch": [
+    {
+      "id": "16",
+      "title": "独立分支：原对话创建另一份任务，并原子绑定来源会话",
+      "caller": "原 Run 的 Agent A → ChatService",
+      "endpoint": "POST /v1/internal/tasks",
+      "result": "201",
+      "request": {
+        "requestId": "chat-close-1",
+        "channel": "CHAT",
+        "locale": "zh",
+        "appId": "finance",
+        "appName": "财务工作台",
+        "title": "十一月月结账差复核",
+        "status": "PENDING",
+        "owner": {
+          "id": "u-lin",
+          "name": "林会计"
+        },
+        "creator": {
+          "type": "USER",
+          "id": "u-lin",
+          "name": "林会计"
+        },
+        "responsibleAgent": {
+          "id": "close-lead",
+          "name": "月结主责"
+        },
+        "executingAgents": [],
+        "participants": [
+          {
+            "id": "u-zhou",
+            "name": "周复核"
+          }
+        ],
+        "collaboratingAgents": [
+          {
+            "id": "recon-agent",
+            "name": "对账助手"
+          }
+        ],
+        "agentExecutionStatus": "IDLE",
+        "extensions": {
+          "currency": "CNY"
+        },
+        "taskCreationContext": "<原Run短期建单凭据>"
+      },
+      "response": {
+        "taskId": "task_0123456789abcdef0123456789abcdee",
+        "status": "PENDING",
+        "taskVersion": "1",
+        "assignmentVersion": "1",
+        "feedSeq": "1",
+        "referenceToken": "<原Run短期展示凭据>"
+      },
+      "events": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdee",
+          "offset": "1",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "1",
+              "changes": [
+                {
+                  "type": "task.created",
+                  "objectId": "task_0123456789abcdef0123456789abcdee"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "writes": [
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "tenant_id": "demo",
+            "owner_id": "u-lin",
+            "owner_name": "林会计",
+            "creator_type": "USER",
+            "creator_id": "u-lin",
+            "creator_name": "林会计",
+            "create_request_id": "chat-close-1",
+            "channel": "CHAT",
+            "locale": "zh",
+            "app_id": "finance",
+            "app_name": "财务工作台",
+            "business_code": null,
+            "title": "十一月月结账差复核",
+            "description": null,
+            "status": "PENDING",
+            "status_description": null,
+            "progress_summary": null,
+            "responsible_agent_id": "close-lead",
+            "responsible_agent_name": "月结主责",
+            "agent_execution_status": "IDLE",
+            "tags_json": [],
+            "executing_agents_json": [],
+            "collaborators_json": [
+              {
+                "id": "recon-agent",
+                "name": "对账助手"
+              }
+            ],
+            "skills_json": [],
+            "context_json": null,
+            "extensions_json": {
+              "currency": "CNY"
+            },
+            "schema_version": "1",
+            "plan_start_at": null,
+            "plan_end_at": null,
+            "started_at": null,
+            "finished_at": null,
+            "deleted_at": null,
+            "task_version": 1,
+            "assignment_version": 1,
+            "last_feed_seq": 1,
+            "last_task_output_seq": 0,
+            "creation_date": "2026-11-30T02:00:00Z",
+            "last_update_date": "2026-11-30T02:00:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_member_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "tenant_id": "demo",
+            "user_id": "u-zhou",
+            "display_name": "周复核",
+            "creation_date": "2026-11-30T02:00:00Z",
+            "last_update_date": "2026-11-30T02:00:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_session_t",
+          "after": {
+            "session_id": "session_00000000000000000000000000000051",
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "tenant_id": "demo",
+            "user_id": "u-lin",
+            "relation_type": "SOURCE",
+            "open_request_id": "chat-close-1",
+            "creation_date": "2026-11-30T02:00:00Z",
+            "last_update_date": "2026-11-30T02:00:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_ext_value_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "field_key": "currency",
+            "tenant_id": "demo",
+            "app_id": "finance",
+            "schema_version": "1",
+            "text_value": "CNY",
+            "number_value": null,
+            "time_value": null,
+            "bool_value": null,
+            "creation_date": "2026-11-30T02:00:00Z",
+            "last_update_date": "2026-11-30T02:00:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_event_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "task_version": 1,
+            "feed_seq": 1,
+            "source_event_id": "create:chat-close-1",
+            "payload_hash": "601ba79d1b78e6c03230c17679aba4991dd3006a53565561575cfae7af843af7",
+            "changes_json": [
+              {
+                "type": "task.created",
+                "objectId": "task_0123456789abcdef0123456789abcdee"
+              }
+            ],
+            "ack_json": {
+              "taskId": "task_0123456789abcdef0123456789abcdee",
+              "status": "PENDING",
+              "taskVersion": "1",
+              "assignmentVersion": "1",
+              "feedSeq": "1"
+            },
+            "creation_date": "2026-11-30T02:00:00Z",
+            "last_update_date": "2026-11-30T02:00:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_chat_001",
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "actor_type": "USER",
+            "actor_id": "u-lin",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdee",
+            "action": "CREATE",
+            "source_id": "chat-close-1",
+            "run_id": "run_00000000000000000000000000000051",
+            "outcome": "APPLIED",
+            "detail_json": {},
+            "creation_date": "2026-11-30T02:00:00Z",
+            "last_update_date": "2026-11-30T02:00:00Z"
+          }
+        }
+      ],
+      "relatedChatExamples": [
+        {
+          "type": "task.reference",
+          "taskId": "task_0123456789abcdef0123456789abcdee",
+          "referenceToken": "<原Run短期展示凭据>"
+        },
+        {
+          "source": "domain-agent",
+          "sourceType": "task.reference",
+          "cardType": "task.reference",
+          "taskId": "task_0123456789abcdef0123456789abcdee"
+        }
+      ]
+    },
+    {
+      "id": "17",
+      "title": "独立分支：责任人在来源会话点击启动；只是向 Agent 下达指令",
+      "caller": "前端（林）→ ChatService → Agent A",
+      "endpoint": "POST /v1/chat/runs",
+      "result": "200（Run 启动回执，不是任务状态回执）",
+      "request": {
+        "sessionId": "session_00000000000000000000000000000051",
+        "message": "请启动月结复核。",
+        "workbenchAction": {
+          "action": "START",
+          "requestId": "ctl-chat-01",
+          "expectedTaskVersion": "1"
+        }
+      },
+      "response": {
+        "runId": "run_00000000000000000000000000000052",
+        "sessionId": "session_00000000000000000000000000000051",
+        "userMessageId": "msg_user_00000000000000000000000000000052",
+        "firstSeq": 12002,
+        "createdAt": "2026-11-30T02:01:00Z",
+        "streamTopicId": "chat-run-run_00000000000000000000000000000052"
+      },
+      "events": [],
+      "writes": [
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_audit_t",
+          "after": {
+            "audit_id": "audit_chat_002",
+            "task_id": "task_0123456789abcdef0123456789abcdee",
+            "actor_type": "USER",
+            "actor_id": "u-lin",
+            "object_type": "TASK",
+            "object_id": "task_0123456789abcdef0123456789abcdee",
+            "action": "START",
+            "source_id": "ctl-chat-01",
+            "run_id": "run_00000000000000000000000000000052",
+            "outcome": "REQUESTED",
+            "detail_json": {
+              "expectedTaskVersion": "1",
+              "assignmentVersion": "1",
+              "agentId": "close-lead",
+              "skillId": "skill-close-001"
+            },
+            "creation_date": "2026-11-30T02:01:00Z",
+            "last_update_date": "2026-11-30T02:01:00Z"
+          }
+        }
+      ],
+      "relatedChatExamples": [
+        {
+          "skillId": "skill-close-001",
+          "sessionId": "domain_session_month_close_51",
+          "messageId": "msg_user_00000000000000000000000000000052",
+          "query": "请启动月结复核。",
+          "workbenchAction": {
+            "action": "START",
+            "requestId": "ctl-chat-01",
+            "taskId": "task_0123456789abcdef0123456789abcdee",
+            "actorUserId": "u-lin",
+            "expectedTaskVersion": "1",
+            "assignmentVersion": "1"
+          }
+        }
+      ]
+    }
+  ],
+  "reads": {
+    "list": {
+      "items": [
+        {
+          "taskId": "task_0123456789abcdef0123456789abcdef",
+          "title": "十一月月结账差复核",
+          "status": "RUNNING",
+          "owner": {
+            "id": "u-lin",
+            "name": "林会计"
+          },
+          "appId": "finance",
+          "appName": "财务工作台",
+          "progress": {
+            "completed": 0,
+            "total": 2
+          },
+          "responsibleAgent": {
+            "name": "月结主责"
+          },
+          "createdAt": "2026-11-30T01:01:00Z"
+        }
+      ],
+      "nextCursor": null
+    },
+    "detail": {
+      "taskId": "task_0123456789abcdef0123456789abcdef",
+      "title": "十一月月结账差复核",
+      "status": "RUNNING",
+      "owner": {
+        "id": "u-lin",
+        "name": "林会计"
+      },
+      "appId": "finance",
+      "appName": "财务工作台",
+      "progress": {
+        "completed": 0,
+        "total": 2
+      },
+      "responsibleAgent": {
+        "name": "月结主责"
+      },
+      "createdAt": "2026-11-30T01:01:00Z",
+      "locale": "zh",
+      "creator": {
+        "type": "PRODUCT",
+        "id": "finance",
+        "name": "财务工作台"
+      },
+      "participants": [
+        {
+          "id": "u-zhou",
+          "name": "周复核"
+        }
+      ],
+      "collaboratingAgents": [
+        {
+          "name": "对账助手"
+        }
+      ],
+      "executingAgents": [
+        {
+          "name": "月结主责"
+        }
+      ],
+      "recommendedSkills": [],
+      "tags": [],
+      "extensions": {
+        "currency": "CNY"
+      },
+      "startedAt": "2026-11-30T01:03:00Z",
+      "elapsedSeconds": 240,
+      "taskVersion": "3",
+      "assignmentVersion": "1",
+      "feedSeq": "5",
+      "lastTaskOutputSeq": "2",
+      "groups": [
+        {
+          "groupId": "g1",
+          "title": "复核",
+          "sortOrder": 1,
+          "progress": {
+            "completed": 0,
+            "total": 2
+          }
+        }
+      ],
+      "steps": [
+        {
+          "stepId": "s1",
+          "groupId": "g1",
+          "title": "核差",
+          "sortOrder": 1,
+          "status": "WAITING_HUMAN",
+          "waitEventId": "wait-1",
+          "stepVersion": "2",
+          "startedAt": "2026-11-30T01:03:00Z",
+          "lastOutputSeq": "5",
+          "plannedStart": "2026-11-30T09:03",
+          "plannedEnd": "2026-11-30T09:59",
+          "remainingSeconds": 3120
+        },
+        {
+          "stepId": "s2",
+          "groupId": "g1",
+          "title": "备款",
+          "sortOrder": 2,
+          "status": "RUNNING",
+          "stepVersion": "1",
+          "startedAt": "2026-11-30T01:03:00Z",
+          "lastOutputSeq": "0"
+        }
+      ],
+      "currentStepIds": [
+        "s1",
+        "s2"
+      ],
+      "allowedActions": [],
+      "plannedStart": "2026-11-30T00:00",
+      "plannedEnd": "2026-11-30T23:59",
+      "remainingSeconds": 53520
+    },
+    "taskProcess": {
+      "scope": "TASK",
+      "operations": [
+        {
+          "operationId": "op-plan",
+          "status": "COMPLETED",
+          "content": "先核差，再登记。",
+          "startedAt": "2026-11-30T01:02:00Z",
+          "finishedAt": "2026-11-30T01:02:00Z",
+          "parts": [
+            {
+              "partOrder": 1,
+              "partType": "ANSWER",
+              "sourceType": "message.snapshot",
+              "contentText": "先核差，再登记。",
+              "title": "最终回答",
+              "status": "COMPLETED",
+              "channel": "answer",
+              "displayHint": "hidden",
+              "visible": false,
+              "payload": {
+                "content": "先核差，再登记。",
+                "serverTimestampMs": 1796000520000
+              }
+            }
+          ]
+        }
+      ],
+      "lastOutputSeq": "2",
+      "nextCursor": null
+    },
+    "stepProcess": {
+      "scope": "STEP",
+      "stepId": "s1",
+      "summary": null,
+      "operations": [
+        {
+          "operationId": "op-check",
+          "status": "COMPLETED",
+          "content": "差额 1,200 元。",
+          "startedAt": "2026-11-30T01:04:00Z",
+          "finishedAt": "2026-11-30T01:06:00Z",
+          "parts": [
+            {
+              "partOrder": 1,
+              "partType": "THINKING",
+              "sourceType": "think",
+              "contentText": "核对两份账表",
+              "title": "思考过程",
+              "status": "STREAMING",
+              "channel": "thinking",
+              "displayHint": "collapsible",
+              "visible": true,
+              "payload": {
+                "source": "domain-agent",
+                "sourceType": "think",
+                "type": "think",
+                "thinkTitle": "核对两份账表",
+                "serverTimestampMs": 1796000640000
+              }
+            },
+            {
+              "partOrder": 2,
+              "partType": "CARD",
+              "sourceType": "workbench.step_card",
+              "contentText": null,
+              "title": "账差明细",
+              "status": "COMPLETED",
+              "channel": "card",
+              "displayHint": "card",
+              "visible": true,
+              "payload": {
+                "source": "domain-agent",
+                "sourceType": "workbench.step_card",
+                "cardId": "case-page",
+                "purpose": "SAAS",
+                "action": "UPSERT",
+                "appId": "finance",
+                "url": "https://finance.example.invalid/cases/17",
+                "outputSeq": "3"
+              }
+            },
+            {
+              "partOrder": 3,
+              "partType": "CARD",
+              "sourceType": "workbench.step_card",
+              "contentText": null,
+              "title": "在途款复核",
+              "status": "COMPLETED",
+              "channel": "card",
+              "displayHint": "card",
+              "visible": true,
+              "payload": {
+                "source": "domain-agent",
+                "sourceType": "workbench.step_card",
+                "cardId": "transit-17",
+                "purpose": "HUMAN",
+                "action": "UPSERT",
+                "appId": "finance",
+                "cardType": "transit-review",
+                "data": {
+                  "caseRef": "case-17"
+                },
+                "waitEventId": "wait-1",
+                "outputSeq": "4"
+              }
+            },
+            {
+              "partOrder": 4,
+              "partType": "ANSWER",
+              "sourceType": "message.snapshot",
+              "contentText": "差额 1,200 元。",
+              "title": "最终回答",
+              "status": "COMPLETED",
+              "channel": "answer",
+              "displayHint": "hidden",
+              "visible": false,
+              "payload": {
+                "content": "差额 1,200 元。",
+                "serverTimestampMs": 1796000760000
+              }
+            }
+          ]
+        }
+      ],
+      "lastOutputSeq": "5",
+      "nextCursor": null,
+      "status": "WAITING_HUMAN",
+      "stepVersion": "2",
+      "waitEventId": "wait-1"
+    },
+    "events": {
+      "items": [
+        {
+          "type": "task-event",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+          "offset": "5",
+          "details": {
+            "event": {
+              "kind": "STATE_CHANGE",
+              "taskVersion": "3",
+              "changes": [
+                {
+                  "type": "step.updated",
+                  "objectId": "s1",
+                  "data": {
+                    "status": "WAITING_HUMAN",
+                    "waitEventId": "wait-1"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "nextAfterFeedSeq": "5",
+      "hasMore": false
+    },
+    "logs": {
+      "items": [
+        {
+          "auditId": "audit_007",
+          "actorType": "AGENT",
+          "actorName": "月结主责",
+          "objectType": "TASK",
+          "objectId": "task_0123456789abcdef0123456789abcdef",
+          "action": "APPLY_CHANGES",
+          "outcome": "APPLIED",
+          "occurredAt": "2026-11-30T01:07:00Z"
+        }
+      ],
+      "nextCursor": "opaque-log-page-2"
+    },
+    "open": {
+      "requestId": "open-zhou-1"
+    },
+    "session": {
+      "sessionId": "session_00000000000000000000000000000031",
+      "taskId": "task_0123456789abcdef0123456789abcdef",
+      "relationType": "PERSONAL"
+    },
+    "sessions": {
+      "items": [
+        {
+          "sessionId": "session_00000000000000000000000000000031",
+          "taskId": "task_0123456789abcdef0123456789abcdef",
+          "relationType": "PERSONAL"
+        }
+      ],
+      "nextCursor": null
+    },
+    "question": {
+      "sessionId": "session_00000000000000000000000000000031",
+      "message": "为什么核差步骤要人工确认？"
+    },
+    "run": {
+      "runId": "run_00000000000000000000000000000041",
+      "sessionId": "session_00000000000000000000000000000031",
+      "userMessageId": "msg_user_00000000000000000000000000000041",
+      "firstSeq": 12001,
+      "createdAt": "2026-11-30T01:08:10Z",
+      "streamTopicId": "chat-run-run_00000000000000000000000000000041"
+    }
+  },
+  "executorPage": {
+    "items": [
+      {
+        "type": "task-event",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef",
+        "offset": "8",
+        "details": {
+          "event": {
+            "kind": "STATE_CHANGE",
+            "taskVersion": "6",
+            "changes": [
+              {
+                "type": "step.updated",
+                "objectId": "s2",
+                "refresh": true,
+                "executorsChanged": true
+              },
+              {
+                "type": "task.updated",
+                "objectId": "task_0123456789abcdef0123456789abcdef",
+                "refresh": true
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "nextAfterFeedSeq": "8",
+    "hasMore": false
+  },
+  "alternatives": {
+    "remove": {
+      "kind": "OUTPUT_FRAMES",
+      "agentId": "close-lead",
+      "assignmentVersion": "1",
+      "scope": "STEP",
+      "stepId": "s1",
+      "operationId": "op-check",
+      "firstFrameNo": "6",
+      "frames": [
+        {
+          "type": "workbench.step_card",
+          "cardId": "case-page",
+          "purpose": "SAAS",
+          "action": "REMOVE"
+        }
+      ]
+    },
+    "move": {
+      "kind": "STATE_CHANGE",
+      "agentId": "close-lead",
+      "assignmentVersion": "1",
+      "expectedTaskVersion": "2",
+      "eventId": "plan-move",
+      "changes": [
+        {
+          "type": "group.upsert",
+          "data": {
+            "groupId": "g2",
+            "title": "月结复核（二组）",
+            "sortOrder": 2
+          }
+        },
+        {
+          "type": "step.upsert",
+          "data": {
+            "stepId": "s1",
+            "groupId": "g2",
+            "sortOrder": 2
+          }
+        },
+        {
+          "type": "step.upsert",
+          "data": {
+            "stepId": "s2",
+            "groupId": "g2",
+            "sortOrder": 1
+          }
+        },
+        {
+          "type": "group.removed",
+          "data": {
+            "groupId": "g1"
+          }
+        }
+      ]
+    },
+    "heartbeat": {
+      "kind": "OUTPUT_FRAMES",
+      "agentId": "close-lead",
+      "assignmentVersion": "1",
+      "scope": "STEP",
+      "stepId": "s1",
+      "operationId": "heartbeat-example",
+      "firstFrameNo": "1",
+      "frames": [
+        {
+          "type": "heartbeat"
+        }
+      ]
+    }
+  },
+  "alternativeAcks": {
+    "remove": {
+      "lastAcceptedFrameNo": "6",
+      "lastOutputSeq": "5"
+    },
+    "move": {
+      "eventId": "plan-move",
+      "taskVersion": "3",
+      "assignmentVersion": "1",
+      "feedSeq": "5"
+    },
+    "heartbeat": {
+      "lastAcceptedFrameNo": "1",
+      "lastOutputSeq": "0"
+    }
+  },
+  "ws": [
+    {
+      "id": "sub-main",
+      "type": "subscribe",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef",
+      "afterSeq": "1"
+    },
+    {
+      "id": "sub-main",
+      "type": "reply",
+      "reply": {
+        "type": "subscribe",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef",
+      "offset": "2",
+      "details": {
+        "event": {
+          "kind": "TASK_OUTPUT",
+          "operationId": "op-plan",
+          "outputSeq": "1",
+          "type": "message.delta",
+          "payload": {
+            "sourceType": "domain-agent-content",
+            "delta": "先核差，再登记。"
+          }
+        }
+      }
+    },
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef",
+      "offset": "3",
+      "details": {
+        "event": {
+          "kind": "TASK_OUTPUT",
+          "operationId": "op-plan",
+          "outputSeq": "2",
+          "type": "message.completed",
+          "payload": {
+            "status": "MESSAGE_COMPLETED",
+            "sourceType": "domain-agent-end"
+          }
+        }
+      }
+    },
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef",
+      "offset": "4",
+      "details": {
+        "event": {
+          "kind": "STATE_CHANGE",
+          "taskVersion": "2",
+          "changes": [
+            {
+              "type": "task.updated",
+              "objectId": "task_0123456789abcdef0123456789abcdef",
+              "data": {
+                "status": "RUNNING"
+              },
+              "refresh": true
+            },
+            {
+              "type": "group.upsert",
+              "objectId": "g1",
+              "data": {
+                "groupId": "g1",
+                "title": "复核",
+                "sortOrder": 1
+              }
+            },
+            {
+              "type": "step.upsert",
+              "objectId": "s1",
+              "data": {
+                "groupId": "g1",
+                "title": "核差",
+                "sortOrder": 1,
+                "status": "RUNNING"
+              },
+              "refresh": true
+            },
+            {
+              "type": "step.upsert",
+              "objectId": "s2",
+              "data": {
+                "groupId": "g1",
+                "title": "备款",
+                "sortOrder": 2,
+                "status": "RUNNING"
+              },
+              "refresh": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sub-step",
+      "type": "subscribe",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+      "afterSeq": "0"
+    },
+    {
+      "id": "sub-step",
+      "type": "reply",
+      "reply": {
+        "type": "subscribe",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1"
+      }
+    },
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+      "offset": "1",
+      "details": {
+        "event": {
+          "kind": "STEP_OUTPUT",
+          "operationId": "op-check",
+          "outputSeq": "1",
+          "type": "runtime.thinking",
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "think",
+            "type": "think",
+            "thinkTitle": "核对两份账表"
+          }
+        }
+      }
+    },
+    {
+      "id": "unsub-step",
+      "type": "unsubscribe",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1"
+    },
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+      "offset": "4",
+      "details": {
+        "event": {
+          "kind": "STEP_OUTPUT",
+          "outputSeq": "4",
+          "refresh": true
+        }
+      }
+    }
+  ],
+  "confirmedRuns": [
+    {
+      "sessionId": "session_owner_close",
+      "message": "确认终止本任务",
+      "workbenchAction": {
+        "action": "TERMINATE",
+        "requestId": "ctl-stop-01",
+        "expectedTaskVersion": "3",
+        "confirmationToken": "1796001120.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "sessionId": "session_owner_close",
+      "message": "确认删除已完成任务",
+      "workbenchAction": {
+        "action": "DELETE",
+        "requestId": "ctl-delete-01",
+        "expectedTaskVersion": "8",
+        "confirmationToken": "1796001600.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+      }
+    }
+  ],
+  "controlReports": [
+    {
+      "kind": "STATE_CHANGE",
+      "eventId": "terminate-branch",
+      "agentId": "close-lead",
+      "assignmentVersion": "1",
+      "expectedTaskVersion": "3",
+      "changes": [
+        {
+          "type": "task.updated",
+          "data": {
+            "status": "TERMINATED"
+          }
+        }
+      ]
+    },
+    {
+      "eventId": "terminate-branch",
+      "taskVersion": "4",
+      "assignmentVersion": "1",
+      "feedSeq": "6"
+    },
+    {
+      "kind": "STATE_CHANGE",
+      "eventId": "delete-branch",
+      "agentId": "recon-agent",
+      "assignmentVersion": "2",
+      "expectedTaskVersion": "8",
+      "changes": [
+        {
+          "type": "task.deleted",
+          "data": {
+            "requestId": "ctl-delete-01"
+          }
+        }
+      ]
+    },
+    {
+      "eventId": "delete-branch",
+      "taskVersion": "9",
+      "assignmentVersion": "2",
+      "feedSeq": "11"
+    }
+  ],
+  "retraction": [
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+      "offset": "5",
+      "details": {
+        "event": {
+          "kind": "STEP_OUTPUT",
+          "operationId": "op-check",
+          "outputSeq": "5",
+          "type": "runtime.card",
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "workbench.step_card",
+            "cardId": "case-page",
+            "purpose": "SAAS",
+            "action": "REMOVE",
+            "outputSeq": "5"
+          }
+        }
+      }
+    },
+    {
+      "source": "domain-agent",
+      "sourceType": "workbench.step_card",
+      "cardId": "case-page",
+      "purpose": "SAAS",
+      "action": "REMOVE",
+      "outputSeq": "5"
+    }
+  ],
+  "final": {
+    "taskVersion": "8",
+    "feedSeq": "10",
+    "assignmentVersion": "2",
+    "lastTaskOutputSeq": "2",
+    "steps": {
+      "s1": "7",
+      "s2": "0"
+    }
+  }
+}

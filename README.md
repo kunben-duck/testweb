@@ -36,9 +36,9 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 
 新开发人员建议先阅读 [开发导读](docs/onboarding.md)，再按具体需求进入下述分层。
 
-智能工作台任务独立于聊天 Run，默认关闭。接口、分批 ACK、恢复游标、权限和发布前置条件见[任务接入说明](docs/workbench-tasks-v1.md)。
+智能工作台目标契约：任务状态与执行过程由 Agent 建单和同步，用户追问及受控动作走已关联会话的 Runs。月结主线的请求、原批 ACK、授权过程和 12 表逐行样本见[工作台入口](docs/architecture/workbench/README.md)。示例不代表现网已启用或联调通过。
 
-按接入方选择：[产品与 Agent 手册](docs/workbench-agent-integration.md)（[Swagger](docs/openapi/workbench-agent-v1.json)）或[前端 HTTP 与 WS 手册](docs/workbench-frontend-integration.md)（[Swagger](docs/openapi/workbench-frontend-v1.json)）；另有[完整工作台 Swagger](docs/openapi/workbench-tasks-v1.json)。
+按接入方选择：[产品与 Agent 手册](docs/architecture/workbench/workbench-agent-integration.md)（[Swagger](docs/openapi/workbench-agent-v1.json)）或[前端 HTTP 与 WS 手册](docs/architecture/workbench/workbench-frontend-integration.md)（[Swagger](docs/openapi/workbench-frontend-v1.json)）；另有[完整工作台 Swagger](docs/openapi/workbench-tasks-v1.json)。
 
 - `interfaces`：`/v1/chat/runs`、WebSocket run topic subscribe、Event Resume、会话和文档上传协议适配。
 - `application`：聊天主编排、会话、记忆、RuntimeBinding、DomainAgent 会话绑定调用和 Relay Runtime 调用。

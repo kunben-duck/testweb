@@ -96,8 +96,22 @@ public record CreateChatRunRequest(
         @Size(max = 128, message = "intentAccessName 长度不能超过 128")
         String intentAccessName,
         @Valid
-        ChatSelectedExpertDto selectedExpert
+        ChatSelectedExpertDto selectedExpert,
+        com.fasterxml.jackson.databind.JsonNode workbenchAction
 ) {
+    public CreateChatRunRequest(
+            String commandId, String sessionId, String conversationId, String message, String runMode,
+            String parentMessageId, String editedMessageId, String regeneratedMessageId, Boolean forceReroute,
+            String interactionId, Boolean approved, String scope, Map<String, Object> questionnaireAnswers,
+            List<ChatAttachmentDto> attachments, String targetType, String targetId,
+            ChatSelectedIntentDto selectedIntent, Map<String, Object> metadata, String appId, String appName,
+            ChatAgentModeDto agentMode, String interactionAction, String language, String channel,
+            String intentAccessName, ChatSelectedExpertDto selectedExpert) {
+        this(commandId, sessionId, conversationId, message, runMode, parentMessageId, editedMessageId,
+                regeneratedMessageId, forceReroute, interactionId, approved, scope, questionnaireAnswers,
+                attachments, targetType, targetId, selectedIntent, metadata, appId, appName, agentMode,
+                interactionAction, language, channel, intentAccessName, selectedExpert, null);
+    }
     /** 兼容尚未携带聚合意图专家摘要的完整请求构造器。 */
     public CreateChatRunRequest(
             String commandId, String sessionId, String conversationId, String message, String runMode,

@@ -1,0 +1,428 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.huawei.it.ex.one.application.service.workbench;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
+import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputDisplay;
+import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchMapper;
+import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchOutputMapper;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+
+import java.sql.Connection;
+
+/** Shares the monthly acceptance suite's opt-in and throwaway PG16 container; never takes a JDBC URL. */
+@EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class WorkbenchWriteTransactionTest {
+    private static final String START = """
+            {"type":"task.updated","data":{"status":"RUNNING"}}""";
+    private static final String STEP = """
+            {"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING"}}""";
+    private static final String TERMINATE = """
+            {"type":"task.updated","data":{"status":"TERMINATED"}}""";
+    private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
+    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller(
+            new MachineGrant("demo", "finance", Set.of("lead"), Set.of("owner"), Set.of("successor")));
+    private WorkbenchMonthlyClosePostgresFixture pg;
+    private SqlSessionFactory sessions;
+    private JdbcTemplate jdbc;
+
+    @BeforeAll
+    void start() throws Exception {
+        pg = new WorkbenchMonthlyClosePostgresFixture();
+        jdbc = new JdbcTemplate(pg.dataSource);
+        jdbc.update("INSERT INTO fin_ex_wb_task_schema_t VALUES ('demo','finance','1','{}','catalog:1',now(),now())");
+        var config = new Configuration(new Environment("race", new JdbcTransactionFactory(), pg.dataSource));
+        config.setMapUnderscoreToCamelCase(true);
+        for (Class<?> mapper : List.of(WorkbenchMapper.class, WorkbenchOutputMapper.class)) {
+            String resource = "mapper/persistence/" + mapper.getSimpleName() + ".opengauss.xml";
+            String xml = WorkbenchMonthlyClosePostgresFixture.postgresMapper(WorkbenchMonthlyClosePostgresFixture.resource(resource));
+            try (var input = new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))) {
+                new XMLMapperBuilder(input, config, resource, config.getSqlFragments()).parse();
+            }
+        }
+        sessions = new SqlSessionFactoryBuilder().build(config);
+    }
+
+    @AfterAll
+    void stop() throws Exception {
+        if (pg != null) pg.close();
+    }
+
+    @Test
+    void concurrentProductCreateReturnsOneTaskAndOriginalReceipt() throws Exception {
+        concurrentCreate(false);
+    }
+
+    @Test
+    void concurrentChatCreateRereadsReceiptAfterWaitingForSourceSession() throws Exception {
+        concurrentCreate(true);
+    }
+
+    private void concurrentCreate(boolean chat) throws Exception {
+        String request = uuid();
+        var body = createBody(request);
+        if (chat) {
+            jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES (?,'demo','owner','ACTIVE')", request);
+            body.put("channel", "CHAT").put("taskCreationContext", request);
+            body.putObject("creator").put("type", "USER").put("id", "owner").put("name", "Owner");
+        }
+        try (var winner = sessions.openSession(false)) {
+            var first = services(winner).creation.create(caller, body);
+            var retry = contend(winner, s -> services(s).creation.create(caller, body.deepCopy()));
+            assertThat(first.created()).isTrue();
+            assertThat(retry.created()).isFalse();
+            assertThat(retry.response()).isEqualTo(first.response());
+            String id = first.response().path("taskId").textValue();
+            assertThat(value("SELECT count(*) FROM fin_ex_wb_task_t WHERE create_request_id=?", request)).isEqualTo("1");
+            assertLedger(id, 1);
+            assertThat(value("SELECT count(*) FROM fin_ex_wb_task_session_t WHERE task_id=?", id)).isEqualTo(chat ? "1" : "0");
+        }
+    }
+
+    @Test
+    void twoBatchesAtTheSameVersionOnlyCommitOneEventAndOneFeedPosition() throws Exception {
+        String id = createId();
+        var a = batch("first", 1, START);
+        var b = batch("second", 1, START);
+        try (var winner = sessions.openSession(false)) {
+            var ack = services(winner).state.sync(caller, id, a);
+            var code = contend(winner, s -> {
+                assertThatThrownBy(() -> services(s).state.sync(caller, id, b)).hasMessage("STALE_TASK_VERSION");
+                s.rollback(true);
+                return services(s).state.sync(caller, id, a);
+            });
+            assertThat(code).isEqualTo(ack);
+        }
+        assertLedger(id, 2);
+    }
+
+    @Test
+    void invalidFinalPlanRollsBackEarlierWritesAndKeepsTheRejectedEventIdReusable() throws Exception {
+        String id = createId();
+        String group = """
+                {"type":"group.upsert","data":{"groupId":"g","title":"Group","sortOrder":1}}""";
+        String inGroup = STEP.replace("\"sortOrder\":1", "\"sortOrder\":1,\"groupId\":\"g\"");
+        assertThatThrownBy(() -> sync(id, batch("plan", 1, group, inGroup,
+                "{\"type\":\"group.removed\",\"data\":{\"groupId\":\"g\"}}"))).hasMessage("GROUP_NOT_EMPTY");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_group_t WHERE task_id=?", id)).isEqualTo("0");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("0");
+        assertLedger(id, 1);
+        sync(id, batch("plan", 1, group, inGroup));
+        assertLedger(id, 2);
+    }
+
+    @Test
+    void terminationDoesNotAdvanceAnAlreadyChangedStepTwice() throws Exception {
+        String id = runningStep();
+        sync(id, batch("stop", 2, "{\"type\":\"step.updated\",\"data\":{\"stepId\":\"s1\",\"summary\":\"partial\"}}",
+                TERMINATE));
+        assertLedger(id, 3);
+        assertThat(value("SELECT status FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("TERMINATED");
+        assertThat(value("SELECT step_version FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("2");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FAILED", "TERMINATED"})
+    void stoppingOneStepSealsOnlyItsOperation(String status) throws Exception {
+        String id = createId();
+        sync(id, batch("start", 1, START, STEP, STEP.replace("s1", "s2")));
+        var s1 = frame("s1", "first", 1, false);
+        var firstAck = tx(s -> output(s, id, s1));
+        tx(s -> output(s, id, frame("s2", "parallel", 1, false)));
+        tx(s -> output(s, id, frame(null, "planning", 1, false)));
+        sync(id, batch("stop-step", 2, stepStatus(status)));
+        assertThat(opState(id, "first")).isEqualTo("INTERRUPTED:1");
+        assertThat(opState(id, "parallel")).isEqualTo("RUNNING:1");
+        assertThat(opState(id, "planning")).isEqualTo("RUNNING:1");
+        assertThat(value("SELECT status FROM fin_ex_wb_task_t WHERE task_id=?", id)).isEqualTo("RUNNING");
+        if ("FAILED".equals(status)) {
+            sync(id, batch("retry", 3, stepStatus("RUNNING")));
+            assertRetryRequiresNewOperation(id, "s1", s1, firstAck);
+        } else {
+            assertThatThrownBy(() -> tx(s -> output(s, id, frame("s1", "first", 2, true))))
+                    .hasMessage("OPERATION_CLOSED");
+        }
+        tx(s -> output(s, id, frame("s2", "parallel", 2, true)));
+        assertThat(opState(id, "parallel")).isEqualTo("COMPLETED:2");
+    }
+
+    @Test
+    void failedTaskSealsTaskAndStepWorkAndRecoveryRequiresANewOperation() throws Exception {
+        String id = runningStep();
+        var first = frame(null, "first", 1, false);
+        var ack = tx(s -> output(s, id, first));
+        tx(s -> output(s, id, frame("s1", "step-op", 1, false)));
+        sync(id, batch("fail", 2, START.replace("RUNNING", "FAILED")));
+        assertThat(opState(id, "first")).isEqualTo("INTERRUPTED:1");
+        assertThat(opState(id, "step-op")).isEqualTo("INTERRUPTED:1");
+        sync(id, batch("recover", 3, START));
+        assertRetryRequiresNewOperation(id, null, first, ack);
+        assertThatThrownBy(() -> tx(s -> output(s, id, frame("s1", "step-op", 2, true))))
+                .hasMessage("OPERATION_CLOSED");
+    }
+
+    private void assertRetryRequiresNewOperation(String id, String step, ObjectNode firstBatch, ObjectNode originalAck) {
+        ObjectNode replay = tx(s -> output(s, id, firstBatch));
+        assertThat(replay).isEqualTo(originalAck);
+        assertThatThrownBy(() -> tx(s -> output(s, id, frame(step, "first", 2, true)))).hasMessage("OPERATION_CLOSED");
+        assertThat(opState(id, "first")).isEqualTo("INTERRUPTED:1");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fin_ex_wb_task_output_frame_t WHERE task_id=? AND operation_id=?",
+                Integer.class, id, "first")).isEqualTo(1);
+        tx(s -> output(s, id, frame(step, "retry-op", 1, true)));
+        assertThat(opState(id, "retry-op")).isEqualTo("COMPLETED:1");
+    }
+
+    private String opState(String id, String op) {
+        return jdbc.queryForObject("SELECT status || ':' || last_frame_no FROM fin_ex_wb_task_operation_t "
+                + "WHERE task_id=? AND operation_id=?", String.class, id, op);
+    }
+
+    private String stepStatus(String status) {
+        return "{\"type\":\"step.updated\",\"data\":{\"stepId\":\"s1\",\"status\":\"" + status + "\"}}";
+    }
+
+    @Test
+    void committedTailSurvivesConcurrentTermination() throws Exception {
+        String id = runningStep();
+        openOperation(id);
+        try (var winner = sessions.openSession(false)) {
+            var ack = tail(winner, id);
+            contend(winner, s -> services(s).state.sync(caller, id, batch("stop", 2, TERMINATE)));
+            assertThat(ack.path("lastAcceptedFrameNo").asText()).isEqualTo("2");
+        }
+        assertLedger(id, 3);
+        assertThat(value("SELECT status FROM fin_ex_wb_task_operation_t WHERE task_id=?", id)).isEqualTo("COMPLETED");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_output_frame_t WHERE task_id=?", id)).isEqualTo("1");
+    }
+
+    @Test
+    void committedTerminationRejectsWaitingTailWithoutAdvancingItsCursor() throws Exception {
+        String id = runningStep();
+        openOperation(id);
+        try (var winner = sessions.openSession(false)) {
+            services(winner).state.sync(caller, id, batch("stop", 2, TERMINATE));
+            contend(winner, s -> {
+                assertThatThrownBy(() -> tail(s, id)).hasMessage("OPERATION_CLOSED");
+                s.rollback(true);
+                return null;
+            });
+        }
+        assertLedger(id, 3);
+        assertThat(value("SELECT status FROM fin_ex_wb_task_operation_t WHERE task_id=?", id)).isEqualTo("INTERRUPTED");
+        assertThat(value("SELECT last_frame_no FROM fin_ex_wb_task_operation_t WHERE task_id=?", id)).isEqualTo("1");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_output_frame_t WHERE task_id=?", id)).isEqualTo("0");
+    }
+
+    @Test
+    void mixedPublicPatchIncludesEveryChangedPublicValueOrRequiresRefresh() throws Exception {
+        String id = createId();
+        String end = "2026-11-30T23:59";
+        sync(id, batch("edit", 1, """
+                {"type":"task.updated","data":{"title":"Corrected","plannedEnd":"2026-11-30T23:59"}}"""));
+        assertThat(value("SELECT to_char(plan_end_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI') "
+                + "FROM fin_ex_wb_task_t WHERE task_id=?", id)).isEqualTo("2026-11-30 23:59");
+        var notice = json.parse(value("SELECT changes_json FROM fin_ex_wb_task_event_t WHERE task_id=? AND task_version=2", id)).get(0);
+        if (!notice.path("refresh").asBoolean()) {
+            assertThat(notice.at("/data/title").asText()).isEqualTo("Corrected");
+            assertThat(notice.at("/data/plannedEnd").asText()).as("persisted notice: %s", notice).isEqualTo(end);
+        }
+    }
+
+    @Test
+    void equivalentJsonNumbersReplayTheCreationReceipt() {
+        var first = createBody(uuid());
+        first.putObject("taskContext").put("amount", 1);
+        var retry = first.deepCopy();
+        retry.withObject("/taskContext").put("amount", 1.0);
+        var initial = tx(s -> services(s).creation.create(caller, first));
+        var replay = tx(s -> services(s).creation.create(caller, retry));
+        assertThat(replay.created()).isFalse();
+        assertThat(replay.response()).isEqualTo(initial.response());
+    }
+
+    private void openOperation(String id) throws Exception {
+        jdbc.update("""
+                INSERT INTO fin_ex_wb_task_operation_t
+                (task_id,operation_id,scope,step_id,agent_id,assignment_version,status,last_frame_no,
+                checkpoint_json,started_at,creation_date,last_update_date)
+                VALUES (?,'op','STEP','s1','lead',1,'RUNNING',1,'{}',now(),now(),now())
+                """, id);
+    }
+
+    private ObjectNode tail(SqlSession session, String id) {
+        return output(session, id, frame("s1", "op", 2, true));
+    }
+
+    private ObjectNode frame(String step, String op, int first, boolean tail) {
+        var body = json.object().put("kind", "OUTPUT_FRAMES").put("agentId", "lead").put("assignmentVersion", "1")
+                .put("scope", step == null ? "TASK" : "STEP").put("operationId", op).put("firstFrameNo", String.valueOf(first));
+        if (step != null) body.put("stepId", step);
+        body.putArray("frames").addObject().put("type", tail ? "end" : "heartbeat");
+        return body;
+    }
+
+    private ObjectNode output(SqlSession session, String id, ObjectNode body) {
+        var mapper = session.getMapper(WorkbenchOutputMapper.class);
+        WorkbenchOutputDisplay display = (op, checkpoint, frames, watermark, now, cards) -> {
+            boolean finished = "end".equals(frames.get(0).path("type").asText());
+            var events = json.array();
+            if (finished) events.addObject().put("type", "message.completed");
+            return new WorkbenchOutputDisplay.Display("result", "{}", finished, List.of(), events);
+        };
+        var outputs = new WorkbenchTaskOutputs(mapper, mapper, display, json, new WorkbenchProperties(),
+                mock(WorkbenchTaskSignals.class));
+        return outputs.append(caller, id, body);
+    }
+
+    // The winner has written but not committed. Observe the exact server-side wait edge before releasing it.
+    private <T> T contend(SqlSession winner, Function<SqlSession, T> competingCall) throws Exception {
+        int holder = pid(winner.getConnection());
+        var worker = Executors.newSingleThreadExecutor();
+        var waiting = new java.util.concurrent.CompletableFuture<Integer>();
+        try {
+            var result = worker.submit(() -> {
+                try (var other = sessions.openSession(false)) {
+                    waiting.complete(pid(other.getConnection()));
+                    var response = competingCall.apply(other);
+                    other.commit(true);
+                    return response;
+                }
+            });
+            int waiter = waiting.get(5, TimeUnit.SECONDS);
+            try (var observer = pg.dataSource.getConnection();
+                    var locks = observer.prepareStatement("SELECT ? = ANY(pg_blocking_pids(?))")) {
+                locks.setInt(1, holder);
+                locks.setInt(2, waiter);
+                for (long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(7); ; ) {
+                    try (var rows = locks.executeQuery()) {
+                        rows.next();
+                        if (rows.getBoolean(1)) break;
+                    }
+                    if (result.isDone()) throw new AssertionError("No observed contention: " + result.get());
+                    if (System.nanoTime() >= end) throw new AssertionError("Timed out observing expected row/unique-key lock");
+                    Thread.sleep(10);
+                }
+            }
+            winner.commit(true);
+            return result.get(7, TimeUnit.SECONDS);
+        } finally {
+            winner.rollback(true);
+            worker.shutdownNow();
+            worker.awaitTermination(16, TimeUnit.SECONDS);
+        }
+    }
+
+    private static int pid(Connection connection) throws Exception {
+        try (var stmt = connection.createStatement(); var rows = stmt.executeQuery("SELECT pg_backend_pid()")) {
+            rows.next();
+            return rows.getInt(1);
+        }
+    }
+
+    private String runningStep() {
+        String id = createId();
+        sync(id, batch("start", 1, START, STEP));
+        return id;
+    }
+
+    private String createId() {
+        return tx(s -> services(s).creation.create(caller, createBody(uuid())).response().path("taskId").textValue());
+    }
+
+    private void sync(String id, ObjectNode b) {
+        tx(s -> services(s).state.sync(caller, id, b));
+    }
+
+    private <T> T tx(Function<SqlSession, T> body) {
+        try (var session = sessions.openSession(false)) {
+            var result = body.apply(session);
+            session.commit(true);
+            return result;
+        }
+    }
+
+    private Services services(SqlSession session) {
+        var store = session.getMapper(WorkbenchMapper.class);
+        var ledger = new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json);
+        var extensions = new WorkbenchTaskExtensions(store, json);
+        var access = mock(WorkbenchTaskAccess.class);
+        // The race starts after successful identity verification; do not simulate authentication over the network.
+        when(access.verify(anyString(), any(), anyString(), anyString())).thenAnswer(i -> json.object()
+                .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
+                .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
+        return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json),
+                new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json));
+    }
+
+    private record Services(WorkbenchTaskCreation creation, WorkbenchTaskStateChanges state) { }
+
+    private ObjectNode createBody(String id) {
+        return json.read("""
+                {"requestId":"%s","channel":"AGENT","locale":"zh","appId":"finance","appName":"Finance",
+                 "title":"Review","status":"PENDING","owner":{"id":"owner","name":"Owner"},
+                 "creator":{"type":"PRODUCT","id":"finance","name":"Finance"},
+                 "responsibleAgent":{"id":"lead","name":"Lead"},"executingAgents":[],"agentExecutionStatus":"IDLE"}
+                """.formatted(id));
+    }
+
+    private ObjectNode batch(String event, int version, String... changes) {
+        return json.read("""
+                {"kind":"STATE_CHANGE","agentId":"lead","assignmentVersion":"1","eventId":"%s",
+                 "expectedTaskVersion":"%s","changes":[%s]}
+                """.formatted(event, version, String.join(",", changes)));
+    }
+
+    private static String uuid() {
+        return UUID.randomUUID().toString();
+    }
+
+    private void assertLedger(String id, int versions) throws Exception {
+        String expected = Integer.toString(versions);
+        assertThat(value("SELECT task_version FROM fin_ex_wb_task_t WHERE task_id=?", id)).isEqualTo(expected);
+        assertThat(value("SELECT last_feed_seq FROM fin_ex_wb_task_t WHERE task_id=?", id)).isEqualTo(expected);
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_event_t WHERE task_id=?", id)).isEqualTo(expected);
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_audit_t WHERE task_id=?", id)).isEqualTo(expected);
+    }
+
+    private String value(String sql, String id) {
+        return jdbc.queryForObject(sql, String.class, id);
+    }
+}

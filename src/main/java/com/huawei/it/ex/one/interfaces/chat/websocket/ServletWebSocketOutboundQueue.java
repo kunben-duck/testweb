@@ -37,6 +37,9 @@ final class ServletWebSocketOutboundQueue {
         if (message.heartbeat() && (draining || !messages.isEmpty())) {
             return OfferResult.SKIPPED_HEARTBEAT;
         }
+        // Reserve room for a refresh control instead of buffering a frame the subscriber cannot apply.
+        if ("task-event".equals(message.envelopeType()) && (messages.size() >= Math.max(1, maxMessages - 1)
+                || queuedBytes + message.bytes() > maxBytes - 512)) return OfferResult.TASK_REFRESH;
         if (wouldOverflow(message) && !message.notification()) {
             discardPendingNotifications();
         }
@@ -118,6 +121,7 @@ final class ServletWebSocketOutboundQueue {
         ACCEPTED,
         SKIPPED_HEARTBEAT,
         SKIPPED_NOTIFICATION,
+        TASK_REFRESH,
         OVERFLOW,
         CLOSED
     }

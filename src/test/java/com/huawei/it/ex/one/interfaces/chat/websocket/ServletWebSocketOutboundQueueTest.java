@@ -10,6 +10,19 @@ import org.junit.jupiter.api.Test;
 
 class ServletWebSocketOutboundQueueTest {
     @Test
+    void slowTaskTopicLeavesRoomForRefreshWithoutDroppingRunTraffic() {
+        var queue = new ServletWebSocketOutboundQueue(2, 2048);
+        var run = message(600, false);
+        queue.offer(run);
+        var frame = new ServletWebSocketOutboundQueue.OutboundMessage("task", 500, "task-event", "task:T", "2", false);
+        assertThat(queue.offer(frame)).isEqualTo(ServletWebSocketOutboundQueue.OfferResult.TASK_REFRESH);
+        var refresh = new ServletWebSocketOutboundQueue.OutboundMessage("refresh", 150, "error", "task:T", null, false);
+        assertThat(queue.offer(refresh)).isEqualTo(ServletWebSocketOutboundQueue.OfferResult.ACCEPTED);
+        assertThat(queue.poll()).isSameAs(run);
+        assertThat(queue.poll()).isSameAs(refresh);
+    }
+
+    @Test
     void pendingNotificationYieldsMessageCapacityWithoutReorderingRunMessages() {
         ServletWebSocketOutboundQueue queue = new ServletWebSocketOutboundQueue(2, 4096);
         queue.offer(notification(100));

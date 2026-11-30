@@ -43,23 +43,20 @@ public class WorkbenchReactiveInternalTaskController extends WorkbenchTaskHttpEr
     }
     @PostMapping(consumes = "application/json")
     public Mono<ResponseEntity<ObjectNode>> create(ServerHttpRequest request) {
-        var caller = caller(request);
-        return body(request).map(body -> {
+        return access.authenticateReactive().flatMap(caller -> body(request).map(body -> {
             var result = creation.create(caller, body);
             return ResponseEntity.status(result.created() ? 201 : 200).body(result.response());
-        });
+        }));
     }
     @PostMapping(path = "/{taskId}/sync", consumes = "application/json")
     public Mono<ObjectNode> sync(@PathVariable String taskId, ServerHttpRequest request) {
-        var caller = caller(request);
-        return body(request).map(body -> ingress.sync(caller, taskId, body));
-    }
-    private WorkbenchTaskAccess.Caller caller(ServerHttpRequest request) {
-        return access.authenticate(request.getHeaders().getFirst("X-Task-Client"), request.getHeaders().getFirst("Authorization"));
+        return access.authenticateReactive().flatMap(caller -> body(request).map(body -> ingress.sync(caller, taskId, body)));
     }
     private Mono<ObjectNode> body(ServerHttpRequest request) {
+        if (request.getHeaders().getContentLength() > input.limit()) return Mono.error(new WorkbenchTaskFault(413, "BATCH_TOO_LARGE"));
         return DataBufferUtils.join(request.getBody(), input.limit()).map(buffer -> {
             try {
+                if (buffer.readableByteCount() > input.limit()) throw new WorkbenchTaskFault(413, "BATCH_TOO_LARGE");
                 byte[] data = new byte[buffer.readableByteCount()];
                 buffer.read(data);
                 return data;

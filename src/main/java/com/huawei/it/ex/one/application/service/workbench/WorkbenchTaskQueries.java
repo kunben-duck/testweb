@@ -4,170 +4,247 @@
 
 package com.huawei.it.ex.one.application.service.workbench;
 
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchQueryView.instant;
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchQueryView.text;
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.domain.chat.WorkbenchAction;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 @Service
-@Transactional(isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+@ConditionalOnProperty(prefix = "financeex.workbench", name = "enabled", havingValue = "true")
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class WorkbenchTaskQueries {
-    private final WorkbenchTaskLedger ledger;
-    public WorkbenchTaskQueries(WorkbenchTaskLedger ledger) { this.ledger = ledger; }
+    private final WorkbenchQueryReadPort db;
+    private final WorkbenchPublicOutputReader output;
+    private final WorkbenchTaskJson json;
+    private final WorkbenchQueryCursor cursors;
 
-    public List<ObjectNode> list(UserContext user, Map<String, String> filters, int offset, int limit) {
-        var params = args("tenant", user.tenantId(), "user", user.ownerUserId(), "offset", offset, "limit", limit);
-        page(offset, limit);
-        for (String key : List.of("status", "l1", "l2", "l3", "relation")) params.put(key, filters.get(key));
-        if (!Set.of("ALL", "OWNER", "PARTICIPANT").contains(filters.getOrDefault("relation", "ALL"))) {
-            throw WorkbenchTaskJson.bad("relation");
-        }
-        ledger.extensions.filters(filters, params);
-        return ledger.db.listTasks(params).stream().map(ledger.json::read).map(WorkbenchTaskModel::display).map(this::elapsed).toList();
+    public WorkbenchTaskQueries(WorkbenchQueryReadPort db, WorkbenchPublicOutputReader output,
+            WorkbenchTaskJson json, WorkbenchQueryCursor cursors) {
+        this.db = db;
+        this.output = output;
+        this.json = json;
+        this.cursors = cursors;
     }
-    static void page(long offset, int limit) {
-        if (offset < 0 || limit < 1 || limit > 200) throw WorkbenchTaskJson.bad("pagination");
-    }
-    ObjectNode view(UserContext user, String id, boolean write) {
-        ObjectNode t = ledger.load(user.tenantId(), id, write);
-        ledger.requireMember(t, user.ownerUserId());
-        return t;
-    }
-    public ObjectNode detail(UserContext user, String id) {
-        ObjectNode task = WorkbenchTaskModel.display(view(user, id, false));
-        var key = args("taskId", id);
-        ArrayNode groups = task.putArray("groups");
-        ArrayNode steps = task.putArray("steps");
-        ArrayNode current = task.putArray("currentStepIds");
-        var totals = new HashMap<String, int[]>();
-        int complete = 0;
-        for (String value : ledger.db.listSteps(key)) {
-            ObjectNode step = ledger.json.read(value);
-            String status = step.path("status").asText();
-            if (Set.of("WAITING_HUMAN", "FAILED", "RUNNING").contains(status)) current.add(step.path("stepId").asText());
-            int count = "COMPLETED".equals(status) ? 1 : 0;
-            complete += count;
-            int[] group = totals.computeIfAbsent(step.path("groupId").asText(), ignored -> new int[2]);
-            group[0] += count;
-            group[1]++;
-            steps.add(elapsed(step));
+
+    private Map<String, Object> key(UserContext u, String id) {
+        if (u == null || u.tenantId() == null || u.tenantId().isBlank()
+                || u.ownerUserId() == null || u.ownerUserId().isBlank()) {
+            throw new WorkbenchTaskFault(401, "USER_IDENTITY_REQUIRED");
         }
-        for (String value : ledger.db.listGroups(key)) {
-            ObjectNode group = ledger.json.read(value);
-            int[] total = totals.getOrDefault(group.path("groupId").asText(), new int[2]);
-            if (total[1] > 0) group.putObject("progress").put("completed", total[0]).put("total", total[1]);
-            groups.add(group);
-        }
-        if (!steps.isEmpty()) task.putObject("progress").put("completed", complete).put("total", steps.size());
-        task.set("interactions", interactions(id, user, task));
-        task.set("allowedActions", ledger.json.tree(WorkbenchTaskActions.allowed(task, user.ownerUserId())));
-        return elapsed(task);
+        return args("tenant", u.tenantId(), "user", u.ownerUserId(), "taskId", id);
     }
-    private ObjectNode elapsed(ObjectNode n) {
-        if (n.hasNonNull("plannedEnd")) {
-            n.put("remainingSeconds", Duration.between(Instant.now(), WorkbenchTaskPlanTime.instant(n.get("plannedEnd"))).toSeconds());
-        }
-        if (n.has("startedAt")) {
-            Instant end = n.has("finishedAt") ? Instant.parse(n.path("finishedAt").textValue()) : Instant.now();
-            n.put("elapsedMs", Math.max(0, Duration.between(Instant.parse(n.path("startedAt").textValue()), end).toMillis()));
-        }
-        return n;
+    static void limit(int n) {
+        if (n < 1 || n > 200) throw WorkbenchTaskJson.bad("limit");
     }
-    private ArrayNode interactions(String id, UserContext u, ObjectNode t) {
-        ArrayNode out = ledger.json.array();
-        for (var row : ledger.db.interactions(args("taskId", id))) {
-            ObjectNode request = ledger.json.read((String) row.get("request_json"));
-            if (WorkbenchTaskActions.canAnswer(t, request, u.ownerUserId())) {
-                request.put("status", (String)row.get("status"));
-                if (row.get("answer_json") instanceof String a) request.set("answer", ledger.json.read(a));
-                out.add(request);
-            }
-        }
-        return out;
+    private record Page(String binding, int size, String id, String column, String type) { }
+    private record History(String taskId, String stepId, String cursor, int size) { }
+
+    private void seek(Map<String, Object> p, Page page, String cursor) {
+        limit(page.size);
+        p.put("take", page.size + 1);
+        var anchor = cursors.decode(page.binding, cursor);
+        if (anchor != null) p.putAll(args("afterId", anchor.id(), "afterValue", WorkbenchQueryFilters.typed(page.type, anchor.value())));
     }
-    public ArrayNode events(UserContext u, String id, long after, int limit) {
-        ObjectNode t = view(u, id, false);
-        page(after, limit);
-        if (after > t.path("taskVersion").longValue()) throw new WorkbenchTaskFault(410, "REFRESH_TASK");
-        ArrayNode result = ledger.json.array();
-        long expected = after;
-        for (var row : ledger.db.events(args("taskId", id, "cursor", after, "limit", limit))) {
-            long version = ((Number)row.get("task_version")).longValue();
-            if (version != ++expected) throw new WorkbenchTaskFault(410, "REFRESH_TASK");
-            ObjectNode item = result.addObject().put("taskVersion", version);
-            item.set("changes", ledger.json.parse((String)row.get("changes_json")));
+    private List<Map<String, Object>> trim(ObjectNode response, List<Map<String, Object>> rows, Page page) {
+        if (rows.size() <= page.size) {
+            response.putNull("nextCursor");
+            return rows;
+        }
+        var last = rows.get(page.size - 1);
+        Object v = last.get(page.column);
+        String value = v == null ? null : "TIME".equals(page.type) ? instant(v).toString() : v.toString();
+        response.put("nextCursor", cursors.encode(page.binding, new WorkbenchQueryCursor.Position((String)last.get(page.id), value)));
+        return rows.subList(0, page.size);
+    }
+    public ObjectNode list(UserContext u, Map<String, String> filters, int n) {
+        var p = key(u, null);
+        limit(n);
+        WorkbenchQueryFilters.apply(db, json, filters, p);
+        var criteria = new TreeMap<String, String>(filters);
+        criteria.remove("limit");
+        criteria.remove("cursor");
+        if (p.get("schemaVersion") != null) criteria.put("schemaVersion", (String)p.get("schemaVersion"));
+        String binding = cursors.binding(u, "list", criteria);
+        var page = new Page(binding, n, "task_id", "sort_value", (String)p.get("sortType"));
+        seek(p, page, filters.get("cursor"));
+        var result = json.object();
+        var rows = trim(result, db.list(p), page);
+        var items = result.putArray("items");
+        if (rows.isEmpty()) return result;
+        var view = new WorkbenchQueryView(json, Instant.now());
+        var index = new HashMap<Object, ObjectNode>();
+        for (var r : rows) {
+            var item = view.summary(r);
+            items.add(item);
+            index.put(r.get("task_id"), item);
+        }
+        for (var r : db.progress(args("ids", index.keySet()))) {
+            index.get(r.get("task_id")).putObject("progress").put("completed", ((Number)r.get("completed")).intValue())
+                    .put("total", ((Number)r.get("total")).intValue());
         }
         return result;
     }
-    public ObjectNode process(UserContext u, String id, String scope) {
-        return process(u, id, scope, 0, 2);
+    public ObjectNode detail(UserContext u, String id, String include) {
+        var p = key(u, id);
+        var r = db.task(p);
+        if (r == null) throw WorkbenchTaskJson.missing();
+        if (include != null && !include.equals("taskProcess")) throw WorkbenchTaskJson.bad("include");
+        var view = new WorkbenchQueryView(json, Instant.now());
+        var t = view.detail(r);
+        var people = t.putArray("participants");
+        for (var m : db.members(p)) text(people.addObject(), m, "user_id", "id", "display_name", "name");
+        var groups = t.putArray("groups");
+        var steps = t.putArray("steps");
+        var current = t.putArray("currentStepIds");
+        var counted = new HashMap<Object, int[]>();
+        var waiting = new HashMap<String, ObjectNode>();
+        int done = 0;
+        for (var s : db.steps(p)) {
+            var item = view.step(s);
+            steps.add(item);
+            if ("WAITING_HUMAN".equals(s.get("status"))) waiting.put((String)s.get("step_id"), item);
+            if (Set.of("RUNNING", "WAITING_HUMAN", "FAILED").contains(s.get("status"))) current.add((String)s.get("step_id"));
+            int completed = "COMPLETED".equals(s.get("status")) ? 1 : 0;
+            done += completed;
+            int[] progress = counted.computeIfAbsent(s.get("group_id"), ignored -> new int[2]);
+            progress[0] += completed;
+            progress[1]++;
+        }
+        WorkbenchWaitRounds.populate(id, waiting, db, json);
+        if (!steps.isEmpty()) t.putObject("progress").put("completed", done).put("total", steps.size());
+        for (var g : db.groups(p)) {
+            var group = groups.addObject().put("sortOrder", ((Number)g.get("sort_order")).intValue());
+            text(group, g, "group_id", "groupId", "title", "title");
+            int[] count = counted.get(g.get("group_id"));
+            if (count != null) group.putObject("progress").put("completed", count[0]).put("total", count[1]);
+        }
+        t.set("allowedActions", json.tree(WorkbenchAction.allowed((String)r.get("status"), u.ownerUserId().equals(r.get("owner_id")))));
+        if (include != null) t.set("taskProcess", history(u, new History(id, null, null, 50), p, r));
+        return t;
     }
-    public ObjectNode process(UserContext u, String id, String scope, int offset, int limit) {
-        ObjectNode task = view(u, id, false);
-        if (offset < 0 || limit < 1 || limit > 4) throw WorkbenchTaskJson.bad("processPage");
-        var key = scopeKey(id, scope);
-        key.putAll(args("offset", offset, "limit", limit));
-        ObjectNode result = ledger.json.object();
-        ArrayNode operations = result.putArray("operations");
-        var byId = new HashMap<String, ArrayNode>();
-        for (var row : ledger.db.operations(key)) {
-            String operation = (String)row.get("operation_id");
-            var item = operations.addObject().put("operationId", operation).put("agentId", (String)row.get("agent_id"))
-                    .put("status", (String)row.get("status")).put("content", java.util.Objects.toString(row.get("content"), ""));
-            byId.put(operation, item.putArray("parts"));
+
+    public ObjectNode process(UserContext u, String id, String step, String cursor, int n) {
+        var p = key(u, id);
+        Long head = db.feedHead(p);
+        if (head == null) throw WorkbenchTaskJson.missing();
+        Map<String, Object> r;
+        if (step != null) {
+            p.put("stepId", step);
+            r = db.step(p);
+        } else {
+            r = db.task(p);
         }
-        for (var row : ledger.db.parts(key)) {
-            byId.get(row.get("operation_id")).add(ledger.json.read((String)row.get("part_json")));
-        }
-        ArrayNode answers = result.putArray("interactions");
-        for (JsonNode interaction : interactions(id, u, task)) {
-            String target = interaction.hasNonNull("stepId") ? "s:" + interaction.path("stepId").asText() : "task";
-            if (scope.equals(target)) answers.add(interaction);
-        }
-        Long seq = ledger.db.streamSeq(key);
-        if (operations.size() == limit) result.put("nextOffset", (long)offset + limit);
-        return result.put("lastOutputSeq", seq == null ? 0 : seq);
+        if (r == null) throw WorkbenchTaskJson.missing();
+        return history(u, new History(id, step, cursor, n), p, r);
     }
-    Map<String, Object> scopeKey(String id, String scope) {
-        if (!"task".equals(scope) && ledger.db.findStep(args("taskId", id, "id", scope.substring(2))) == null) {
-            throw WorkbenchTaskJson.missing();
+    private ObjectNode history(UserContext u, History h, Map<String, Object> p, Map<String, Object> scope) {
+        String step = h.stepId;
+        String binding = cursors.binding(u, "process", args("task", h.taskId, "step", step));
+        var page = new Page(binding, h.size, "operation_id", "started_at", "TIME");
+        seek(p, page, h.cursor);
+        var result = json.object().put("scope", step == null ? "TASK" : "STEP");
+        if (step != null) {
+            result.put("stepId", step).put("summary", (String)scope.get("summary"));
+            text(result, scope, "status", "status", "step_version", "stepVersion", "last_output_seq", "lastOutputSeq");
+            if ("WAITING_HUMAN".equals(scope.get("status"))) {
+                WorkbenchWaitRounds.populate(h.taskId, new HashMap<>(Map.of(step, result)), db, json);
+            }
+        } else text(result, scope, "last_task_output_seq", "lastOutputSeq");
+        var ops = trim(result, db.operations(p), page);
+        ArrayNode items = result.putArray("operations");
+        if (ops.isEmpty()) return result;
+        var parts = output.parts(u, h.taskId, step, ops.stream().map(r -> (String)r.get("operation_id")).toList());
+        for (var r : ops) {
+            var item = items.addObject();
+            text(item, r, "operation_id", "operationId", "status", "status", "content", "content");
+            item.put("startedAt", instant(r.get("started_at")).toString());
+            if (r.get("finished_at") != null) item.put("finishedAt", instant(r.get("finished_at")).toString());
+            item.set("parts", parts.getOrDefault(r.get("operation_id"), json.array()));
         }
-        return args("taskId", id, "scope", scope);
+        return result;
     }
-    public ArrayNode replay(UserContext user, String id, String scope, long after) {
-        view(user, id, false);
-        var key = scopeKey(id, scope);
-        key.putAll(args("cursor", after, "limit", 4));
-        ArrayNode events = ledger.json.array();
-        long cursor = after;
-        for (String batch : ledger.db.frames(key)) {
-            for (JsonNode e : ledger.json.parse(batch)) {
-                long seq = e.path("outputSeq").longValue();
-                if (seq <= after) continue;
-                if (seq != ++cursor) throw new WorkbenchTaskFault(410, "REFRESH_PROCESS");
-                events.add(e);
+
+    public ObjectNode logs(UserContext u, String id, String cursor, int n) {
+        var p = key(u, id);
+        if (db.feedHead(p) == null) throw WorkbenchTaskJson.missing();
+        String binding = cursors.binding(u, "logs", Map.of("task", id));
+        var page = new Page(binding, n, "audit_id", "creation_date", "TIME");
+        seek(p, page, cursor);
+        var result = json.object();
+        var items = result.putArray("items");
+        for (var r : trim(result, db.logs(p), page)) {
+            var log = items.addObject();
+            text(log, r, "audit_id", "auditId", "actor_type", "actorType", "actor_name", "actorName",
+                    "object_type", "objectType", "object_id", "objectId", "action", "action", "outcome", "outcome");
+            log.put("occurredAt", instant(r.get("creation_date")).toString());
+        }
+        return result;
+    }
+
+    private long authorizedHead(Map<String, Object> p, long after) {
+        Long head = p.get("stepId") == null ? db.feedHead(p) : db.stepHead(p);
+        if (head == null) throw WorkbenchTaskJson.missing();
+        if (after < 0) throw WorkbenchTaskJson.bad("afterSeq");
+        if (after > head) throw refresh();
+        return head;
+    }
+    public void checkStart(UserContext u, String id, String step, long after) {
+        var p = key(u, id);
+        p.put("stepId", step);
+        if (after < authorizedHead(p, after)) {
+            p.put("next", after + 1);
+            if (!db.retained(p)) throw refresh();
+        }
+    }
+    public ObjectNode events(UserContext u, String id, String step, long after, int n) {
+        var p = key(u, id);
+        p.put("stepId", step);
+        long head = authorizedHead(p, after);
+        limit(n);
+        long through = after + Math.min(head - after, n);
+        var events = new TreeMap<Long, ObjectNode>();
+        if (through > after) {
+            p.putAll(args("after", after, "through", through));
+            if (step == null) {
+                var view = new WorkbenchQueryView(json, Instant.now());
+                for (var r : db.stateRange(p)) events.put(((Number)r.get("feed_seq")).longValue(), view.state(r));
+            }
+            if (events.size() < through - after) {
+                for (var e : output.range(u, id, step, after, through)) {
+                    if (e.offset() <= after || e.offset() > through || events.putIfAbsent(e.offset(), e.event()) != null) throw refresh();
+                }
             }
         }
-        Long latest = ledger.db.streamSeq(key);
-        if (events.isEmpty() && (latest == null ? 0L : latest) != after) throw new WorkbenchTaskFault(410, "REFRESH_PROCESS");
-        return events;
+        String topic = WorkbenchTaskSignals.topic(id, step);
+        var result = json.object();
+        var items = result.putArray("items");
+        long last = after;
+        for (var e : events.entrySet()) {
+            if (e.getKey() != ++last) throw refresh();
+            items.addObject().put("type", "task-event").put("topicId", topic).put("offset", Long.toString(last))
+                    .putObject("details").set("event", e.getValue());
+        }
+        if (last != through) throw refresh();
+        return result.put(step == null ? "nextAfterFeedSeq" : "nextAfterSeq", Long.toString(last)).put("hasMore", last < head);
     }
-    public List<Map<String, Object>> logs(UserContext u, String id, int offset, int limit) {
-        view(u, id, false);
-        page(offset, limit);
-        return ledger.db.logs(args("taskId", id, "offset", offset, "limit", limit));
+    private static WorkbenchTaskFault refresh() {
+        return new WorkbenchTaskFault(410, "TASK_REFRESH_REQUIRED");
     }
 }

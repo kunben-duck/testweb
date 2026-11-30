@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper">
+    <sql id="member">
+        EXISTS (SELECT 1 FROM fin_ex_wb_task_member_t m
+                WHERE m.task_id = t.task_id AND m.tenant_id = t.tenant_id AND m.user_id = #{user})
+    </sql>
+    <sql id="visible">
+        t.tenant_id = #{tenant} AND t.deleted_at IS NULL
+        AND (t.owner_id = #{user} OR <include refid="member"/>)
+    </sql>
+    <sql id="summary">
+        t.task_id, t.title, t.status, t.owner_id, t.owner_name, t.app_id, t.app_name,
+        t.responsible_agent_name, t.creation_date
+    </sql>
+    <!-- 读取当前成员可见的任务详情快照。入参：tenant、user、taskId。 -->
+    <select id="task" resultType="map">
+        SELECT <include refid="summary"/>, t.locale, t.business_code, t.description, t.status_description,
+               t.progress_summary, t.creator_id, t.creator_type, t.creator_name, t.tags_json,
+               t.executing_agents_json, t.collaborators_json, t.skills_json, t.extensions_json, t.plan_start_at,
+               t.plan_end_at, t.started_at, t.finished_at, t.task_version, t.assignment_version,
+               t.last_feed_seq, t.last_task_output_seq
+        FROM fin_ex_wb_task_t t WHERE t.task_id = #{taskId} AND <include refid="visible"/>
+    </select>
+    <!-- 核对任务可见性并读取统一 feed 水位。入参：tenant、user、taskId。 -->
+    <select id="feedHead" resultType="long">
+        SELECT t.last_feed_seq FROM fin_ex_wb_task_t t WHERE t.task_id = #{taskId} AND <include refid="visible"/>
+    </select>
+    <!-- 核对任务及步骤归属并读取本步输出水位。入参：tenant、user、taskId、stepId。 -->
+    <select id="stepHead" resultType="long">
+        SELECT s.last_output_seq FROM fin_ex_wb_task_t t JOIN fin_ex_wb_task_step_t s ON s.task_id = t.task_id
+        WHERE t.task_id = #{taskId} AND s.step_id = #{stepId} AND <include refid="visible"/>
+    </select>
+    <!-- 仅探测已授权范围的下一条是否保留，不取正文。入参：taskId、stepId、next。 -->
+    <select id="retained" resultType="boolean">
+        SELECT
+        <if test="stepId == null">
+            EXISTS (SELECT 1 FROM fin_ex_wb_task_event_t WHERE task_id = #{taskId} AND feed_seq = #{next}) OR
+        </if>
+        EXISTS (SELECT 1 FROM fin_ex_wb_task_output_frame_t WHERE task_id = #{taskId}
+            AND events_json IS NOT NULL AND expires_at &gt; CURRENT_TIMESTAMP
+            <choose>
+                <when test="stepId != null">AND step_id = #{stepId} AND #{next} BETWEEN first_output_seq AND last_output_seq</when>
+                <otherwise>AND step_id IS NULL AND #{next} BETWEEN first_feed_seq AND last_feed_seq</otherwise>
+            </choose>)
+    </select>
+    <!-- 读取指定或最近登记的应用扩展字典。入参：tenant、app、可选 schemaVersion。 -->
+    <select id="schema" resultType="map">
+        SELECT definition_json, schema_version FROM fin_ex_wb_task_schema_t
+        WHERE tenant_id = #{tenant} AND app_id = #{app}
+        <if test="schemaVersion != null">AND schema_version = #{schemaVersion}</if>
+        ORDER BY creation_date DESC, schema_version DESC LIMIT 1
+    </select>
+    <sql id="sortColumn">
+        <choose>
+            <when test="sortKey == null">t.creation_date</when>
+            <when test="sortType == 'TEXT'">v.text_value</when>
+            <when test="sortType == 'NUMBER'">v.number_value</when>
+            <when test="sortType == 'TIME'">v.time_value</when>
+            <when test="sortType == 'BOOLEAN'">v.bool_value</when>
+            <otherwise>t.creation_date</otherwise>
+        </choose>
+    </sql>
+    <sql id="direction"><choose><when test="desc">DESC</when><otherwise>ASC</otherwise></choose></sql>
+    <sql id="compare"><choose><when test="desc">&lt;</when><otherwise>&gt;</otherwise></choose></sql>
+    <!-- 按成员范围和已登记条件读取稳定排序的一页摘要。入参：tenant、user、relation、app、status、schemaVersion、conditions、sortKey、sortType、desc、afterValue、afterId、take。 -->
+    <select id="list" resultType="map">
+        SELECT <include refid="summary"/>, <include refid="sortColumn"/> AS sort_value
+        FROM fin_ex_wb_task_t t
+        <if test="sortKey != null">
+            LEFT JOIN fin_ex_wb_task_ext_value_t v ON v.task_id = t.task_id AND v.tenant_id = t.tenant_id
+                AND v.app_id = t.app_id AND v.schema_version = t.schema_version AND v.field_key = #{sortKey}
+        </if>
+        WHERE t.tenant_id = #{tenant} AND t.deleted_at IS NULL
+        <choose>
+            <when test="relation == 'OWNER'">AND t.owner_id = #{user}</when>
+            <when test="relation == 'PARTICIPANT'">AND <include refid="member"/></when>
+            <otherwise>AND (t.owner_id = #{user} OR <include refid="member"/>)</otherwise>
+        </choose>
+        <if test="app != null">AND t.app_id = #{app}</if>
+        <if test="status != null">AND t.status = #{status}</if>
+        <if test="schemaVersion != null">AND t.schema_version = #{schemaVersion}</if>
+        <foreach collection="conditions" item="c">
+            AND EXISTS (SELECT 1 FROM fin_ex_wb_task_ext_value_t x WHERE x.task_id = t.task_id
+                AND x.tenant_id = t.tenant_id AND x.app_id = t.app_id AND x.schema_version = t.schema_version
+                AND x.field_key = #{c.key} AND
+                <choose>
+                    <when test="c.search">x.text_value LIKE #{c.value} ESCAPE '!'</when>
+                    <when test="c.type == 'TEXT'">x.text_value = #{c.value}</when>
+                    <when test="c.type == 'NUMBER'">x.number_value = #{c.value}</when>
+                    <when test="c.type == 'TIME'">x.time_value = #{c.value}</when>
+                    <otherwise>x.bool_value = #{c.value}</otherwise>
+                </choose>)
+        </foreach>
+        <if test="afterId != null">
+            AND (
+                <choose>
+                    <when test="afterValue == null"><include refid="sortColumn"/> IS NULL AND t.task_id <include refid="compare"/> #{afterId}</when>
+                    <otherwise>
+                        <include refid="sortColumn"/> <include refid="compare"/> #{afterValue}
+                        OR (<include refid="sortColumn"/> = #{afterValue} AND t.task_id <include refid="compare"/> #{afterId})
+                        <if test="sortKey != null"> OR <include refid="sortColumn"/> IS NULL</if>
+                    </otherwise>
+                </choose>)
+        </if>
+        ORDER BY <include refid="sortColumn"/> <include refid="direction"/> NULLS LAST,
+                 t.task_id <include refid="direction"/> LIMIT #{take}
+    </select>
+    <!-- 只聚合本页任务的有效步骤，避免逐单统计。入参：ids：已授权页内任务 ID 集合。 -->
+    <select id="progress" resultType="map">
+        SELECT task_id, COUNT(*) AS total, SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed
+        FROM fin_ex_wb_task_step_t WHERE removed_at IS NULL AND task_id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        GROUP BY task_id
+    </select>
+    <!-- 读取已授权任务的参与人展示信息。入参：tenant、taskId。 -->
+    <select id="members" resultType="map">
+        SELECT user_id, display_name FROM fin_ex_wb_task_member_t WHERE task_id = #{taskId} AND tenant_id = #{tenant}
+        ORDER BY user_id
+    </select>
+    <!-- 按计划顺序读取有效分组。入参：taskId。 -->
+    <select id="groups" resultType="map">
+        SELECT group_id, title, sort_order FROM fin_ex_wb_task_group_t
+        WHERE task_id = #{taskId} AND removed_at IS NULL ORDER BY sort_order, group_id
+    </select>
+    <!-- 读取当前计划的步骤及各自的独立水位。入参：taskId。 -->
+    <select id="steps" resultType="map">
+        SELECT step_id, group_id, title, description, sort_order, status, status_description, summary,
+               executing_agents_json, plan_start_at, plan_end_at, started_at, finished_at, step_version, last_output_seq
+        FROM fin_ex_wb_task_step_t WHERE task_id = #{taskId} AND removed_at IS NULL ORDER BY group_id, sort_order, step_id
+    </select>
+    <!-- 读取指定步骤的历史基线，允许回顾移出步骤。入参：taskId、stepId。 -->
+    <select id="step" resultType="map">
+        SELECT step_id, summary, status, step_version, last_output_seq FROM fin_ex_wb_task_step_t
+        WHERE task_id = #{taskId} AND step_id = #{stepId}
+    </select>
+    <!-- 以开始时刻及操作 ID 为锚点读取本范围历史。入参：taskId、stepId、afterValue、afterId、take。 -->
+    <select id="operations" resultType="map">
+        SELECT operation_id, status, content, started_at, finished_at FROM fin_ex_wb_task_operation_t
+        WHERE task_id = #{taskId}
+        <choose>
+            <when test="stepId != null">AND scope = 'STEP' AND step_id = #{stepId}</when>
+            <otherwise>AND scope = 'TASK' AND step_id IS NULL</otherwise>
+        </choose>
+        <if test="afterId != null">AND (started_at, operation_id) &gt; (#{afterValue}, #{afterId})</if>
+        ORDER BY started_at, operation_id LIMIT #{take}
+    </select>
+    <!-- 读取有界 feed 区间内的业务状态点。入参：taskId、after（不含）、through（含）。 -->
+    <select id="stateRange" resultType="map">
+        SELECT feed_seq, task_version, source_event_id, changes_json FROM fin_ex_wb_task_event_t
+        WHERE task_id = #{taskId} AND feed_seq &gt; #{after} AND feed_seq &lt;= #{through} ORDER BY feed_seq
+    </select>
+    <!-- 按时刻和 ID 倒序读取公开日志，不选私聊正文或详情。入参：tenant、user、taskId、afterValue、afterId、take。 -->
+    <select id="logs" resultType="map">
+        SELECT a.audit_id, a.actor_type, a.object_type, a.object_id, a.action, a.outcome, a.creation_date,
+               CASE WHEN a.actor_type = 'USER' AND a.actor_id = t.owner_id THEN t.owner_name
+                    WHEN a.actor_type = 'USER' THEN m.display_name
+                    WHEN a.actor_type = 'AGENT' AND a.actor_id = t.responsible_agent_id THEN t.responsible_agent_name
+                    WHEN a.actor_type = t.creator_type AND a.actor_id = t.creator_id THEN t.creator_name END AS actor_name
+        FROM fin_ex_wb_task_audit_t a JOIN fin_ex_wb_task_t t ON t.task_id = a.task_id
+        LEFT JOIN fin_ex_wb_task_member_t m ON m.task_id = a.task_id AND m.user_id = a.actor_id AND m.tenant_id = t.tenant_id
+        WHERE a.task_id = #{taskId} AND <include refid="visible"/>
+          AND (a.object_type != 'SESSION' OR (a.actor_type = 'USER' AND a.actor_id = #{user}))
+        <if test="afterId != null">AND (a.creation_date, a.audit_id) &lt; (#{afterValue}, #{afterId})</if>
+        ORDER BY a.creation_date DESC, a.audit_id DESC LIMIT #{take}
+    </select>
+    <!-- 按任务版本倒序查找当前等待轮次，不加载输出或审计。入参：taskId、beforeVersion、take。 -->
+    <select id="previousStates" resultType="map">
+        SELECT task_version, source_event_id, changes_json FROM fin_ex_wb_task_event_t
+        WHERE task_id = #{taskId}
+        <if test="beforeVersion != null">AND task_version &lt; #{beforeVersion}</if>
+        ORDER BY task_version DESC LIMIT #{take}
+    </select>
+</mapper>

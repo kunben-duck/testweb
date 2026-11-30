@@ -42,6 +42,12 @@ public class DomainAgentResponseNormalizer {
     private final int maxPendingFrameBytes;
     private final boolean asyncTaskEnabled;
     private WorkbenchTaskAccess workbenchTaskAccess;
+    private com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding workbench;
+
+    @Autowired(required = false)
+    void setWorkbench(com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding value) {
+        this.workbench = value;
+    }
 
     @Autowired(required = false)
     void setWorkbenchTaskAccess(WorkbenchTaskAccess workbenchTaskAccess) { this.workbenchTaskAccess = workbenchTaskAccess; }
@@ -411,7 +417,7 @@ public class DomainAgentResponseNormalizer {
                     Map.of("value", truncate(root.asText(""))))));
         }
         // 心跳整帧仅用于传输保活，不刷新正文/思考缓存，也不进入业务事件及持久化链路。
-        if (workbenchTaskAccess != null && workbenchTaskAccess.enabled() && Set.of("task.reference", "task.action.proposed").contains(root.path("type").asText())) {
+        if (Set.of("task.reference", "task.action.proposed").contains(root.path("type").asText())) {
             return workbenchTaskCard(runId, sessionId, root);
         }
         if ("heartbeat".equals(text(root, "type"))) {
@@ -452,19 +458,10 @@ public class DomainAgentResponseNormalizer {
     private List<ChatEvent> workbenchTaskCard(String runId, String sessionId, JsonNode root) {
         String task = text(root, "taskId");
         String type = text(root, "type");
-        Map<String, Object> card = new LinkedHashMap<>();
-        if ("task.reference".equals(type)) {
-            if (!workbenchTaskAccess.validReference(task, runId, sessionId, text(root, "referenceToken"))) return List.of();
-        } else {
-            long version = root.path("expectedVersion").asLong(-1);
-            if (!workbenchTaskAccess.validAction(task, runId, sessionId, version, text(root, "taskActionContext"))) return List.of();
-            String action = root.path("action").asText();
-            if (!Set.of("START", "PAUSE", "RESUME", "TERMINATE", "ANSWER").contains(action)) return List.of();
-            card.put("action", action);
-            card.put("expectedVersion", version);
-            if ("ANSWER".equals(action)) putIfPresent(card, "interactionId", text(root, "interactionId"));
-        }
-        card.putAll(Map.of("source", "domain-agent", "sourceType", type, "cardType", type, "taskId", task));
+        if (!"task.reference".equals(type) || workbench == null || workbenchTaskAccess == null
+                || !workbenchTaskAccess.validReference(task, runId, sessionId, text(root, "referenceToken"))
+                || !workbench.sourceMatches(task, runId, sessionId)) return List.of();
+        Map<String, Object> card = Map.of("source", "domain-agent", "sourceType", type, "cardType", type, "taskId", task);
         return List.of(RuntimeEvent.card(runId, sessionId, card));
     }
 

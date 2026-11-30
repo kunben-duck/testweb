@@ -72,8 +72,21 @@ public record ChatCommand(
         String interactionAction,
         String language,
         String intentAccessName,
-        IntentExpertScope intentExpertScope
+        IntentExpertScope intentExpertScope,
+        WorkbenchAction workbenchAction
 ) {
+    public ChatCommand(String commandId, String tenantId, String userId, String sessionId, String conversationId,
+            String channel, String message, List<AttachmentRef> attachments, Map<String, Object> metadata,
+            String targetType, String targetId, ChatRunMode runMode, String parentMessageId,
+            String editedMessageId, String regeneratedMessageId, String routeTrigger, String interactionId,
+            Boolean approved, String scope, Map<String, Object> questionnaireAnswers, String appId, String appName,
+            AgentModeProfile agentMode, String interactionAction, String language, String intentAccessName,
+            IntentExpertScope intentExpertScope) {
+        this(commandId, tenantId, userId, sessionId, conversationId, channel, message, attachments, metadata,
+                targetType, targetId, runMode, parentMessageId, editedMessageId, regeneratedMessageId,
+                routeTrigger, interactionId, approved, scope, questionnaireAnswers, appId, appName, agentMode,
+                interactionAction, language, intentAccessName, intentExpertScope, null);
+    }
     /** 兼容尚未携带聚合意图专家范围的完整命令构造器。 */
     public ChatCommand(
             String commandId, String tenantId, String userId, String sessionId, String conversationId,
@@ -253,7 +266,7 @@ public record ChatCommand(
                 attachments, metadata, targetType, targetId, runMode, parentMessageId,
                 editedMessageId, regeneratedMessageId, routeTrigger, interactionId, approved,
                 scope, questionnaireAnswers, appId, appName, agentMode, interactionAction,
-                language, nextScope == null ? intentAccessName : nextScope.intentAccessName(), nextScope);
+                language, nextScope == null ? intentAccessName : nextScope.intentAccessName(), nextScope, workbenchAction);
     }
 
     private static String normalizeTag(String value) {

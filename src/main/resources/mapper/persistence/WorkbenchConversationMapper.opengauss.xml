@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchConversationMapper">
+    <sql id="ownedLink">
+        SELECT l.session_id, l.task_id, l.relation_type
+        <include refid="ownedRows"/>
+    </sql>
+    <sql id="ownedRows">
+        FROM fin_ex_wb_task_session_t l
+        JOIN fin_ex_chat_session_t s ON s.id=l.session_id AND s.tenant_id=l.tenant_id AND s.user_id=l.user_id
+        WHERE l.tenant_id=#{tenant} AND l.user_id=#{user} AND s.status &lt;&gt; 'DELETED'
+    </sql>
+    <!-- 入参: tenant/user/taskId/requestId 获取原打开结果。 -->
+    <select id="findOpen" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$Link">
+        <include refid="ownedLink"/> AND l.task_id=#{taskId} AND l.open_request_id=#{requestId}
+    </select>
+    <!-- 入参: tenant/user/sessionId 校验真实所有者。 -->
+    <select id="findLink" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$Link">
+        SELECT s.id,l.task_id,l.relation_type FROM fin_ex_chat_session_t s
+        LEFT JOIN fin_ex_wb_task_session_t l ON l.session_id=s.id AND l.tenant_id=s.tenant_id AND l.user_id=s.user_id
+        WHERE s.tenant_id=#{tenant} AND s.user_id=#{user} AND s.id=#{sessionId} AND s.status &lt;&gt; 'DELETED'
+    </select>
+    <!-- 入参: tenant/taskId，在 session 锁之后取得任务锁。 -->
+    <select id="lockTask" resultType="string" flushCache="true">
+        SELECT task_id FROM fin_ex_wb_task_t WHERE tenant_id=#{tenant} AND task_id=#{taskId}
+        AND deleted_at IS NULL FOR UPDATE
+    </select>
+    <!-- 入参: tenant/user/taskId；锁等待结束后用新语句复核成员资格。 -->
+    <select id="visibleTask" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$Task" flushCache="true">
+        SELECT t.task_id,t.owner_id,t.responsible_agent_id,t.status,t.task_version,t.assignment_version
+        FROM fin_ex_wb_task_t t WHERE t.task_id=#{taskId} AND t.tenant_id=#{tenant} AND t.deleted_at IS NULL
+        AND (t.owner_id=#{user} OR EXISTS (SELECT 1 FROM fin_ex_wb_task_member_t m
+            WHERE m.task_id=t.task_id AND m.tenant_id=t.tenant_id AND m.user_id=#{user}))
+    </select>
+    <!-- 入参: tenant/user/taskId/cursor/limit，只列本人当前可见会话。 -->
+    <select id="page" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$PageItem">
+        SELECT l.session_id,l.task_id,l.relation_type,l.creation_date
+        <include refid="ownedRows"/> AND l.task_id=#{taskId}
+        <if test="cursor != null">
+            AND (l.creation_date,l.session_id) &lt; (CAST(#{createdAt} AS TIMESTAMPTZ),#{cursor})
+        </if>
+        ORDER BY l.creation_date DESC,l.session_id DESC LIMIT #{limit}
+    </select>
+    <!-- 入参: tenant/user/taskId/sessionId/requestId 绑定新会话。 -->
+    <insert id="insertPersonal">
+        INSERT INTO fin_ex_wb_task_session_t
+        (session_id,task_id,tenant_id,user_id,relation_type,open_request_id,creation_date,last_update_date)
+        VALUES (#{sessionId},#{taskId},#{tenant},#{user},'PERSONAL',#{requestId},#{occurredAt},#{occurredAt})
+    </insert>
+    <!-- 入参: tenant/user/sessionId，只移除实际已删除的个人关联。 -->
+    <delete id="unlinkDeleted">
+        DELETE FROM fin_ex_wb_task_session_t WHERE tenant_id=#{tenant} AND user_id=#{user} AND session_id=#{sessionId}
+        AND EXISTS (SELECT 1 FROM fin_ex_chat_session_t WHERE id=#{sessionId} AND tenant_id=#{tenant}
+            AND user_id=#{user} AND status='DELETED')
+    </delete>
+    <!-- 入参: 已校验的用户、对象、动作、请求及实际准入的 runId。 -->
+    <insert id="audit">
+        INSERT INTO fin_ex_wb_task_audit_t
+        (audit_id,task_id,actor_type,actor_id,object_type,object_id,action,source_id,run_id,outcome,detail_json,creation_date,last_update_date)
+        VALUES (#{auditId},#{taskId},'USER',#{user},#{objectType},#{objectId},#{action},#{requestId},#{runId},#{outcome},#{detail},#{occurredAt},#{occurredAt})
+    </insert>
+    <sql id="control">
+        SELECT a.run_id,a.task_id,a.action,a.source_id,a.detail_json,
+            a.creation_date > CURRENT_TIMESTAMP - INTERVAL '5 minutes' AS unexpired
+        FROM fin_ex_wb_task_audit_t a JOIN fin_ex_wb_task_t t ON t.task_id=a.task_id
+        WHERE t.tenant_id=#{tenant} AND a.actor_type='USER' AND a.actor_id=#{user}
+        AND a.object_type='TASK' AND a.outcome='REQUESTED'
+    </sql>
+    <!-- 入参: tenant/user/taskId/requestId，幂等键不包含动作名。 -->
+    <select id="priorControl" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$Control">
+        <include refid="control"/> AND a.task_id=#{taskId} AND a.source_id=#{requestId}
+    </select>
+    <!-- 入参: tenant/user/sessionId/runId；真实 Run 所属会话必须匹配。 -->
+    <select id="runControl" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$Control">
+        <include refid="control"/> AND a.run_id=#{runId} AND EXISTS (SELECT 1 FROM fin_ex_chat_run_t r
+            WHERE r.id=a.run_id AND r.tenant_id=#{tenant} AND r.user_id=#{user} AND r.session_id=#{sessionId})
+    </select>
+    <!-- 入参: tenant/user/sessionId/runId，用原首事件恢复相同的启动回执。 -->
+    <select id="firstEvent" resultType="com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository$Start">
+        SELECT e.seq,e.created_at,r.user_message_id FROM fin_ex_chat_run_t r
+        JOIN fin_ex_chat_event_t e ON e.run_id=r.id AND e.seq=r.first_seq
+        WHERE r.id=#{runId} AND r.tenant_id=#{tenant} AND r.user_id=#{user} AND r.session_id=#{sessionId}
+    </select>
+    <!-- 入参: taskId/runId/sessionId，展示凭据只对真实来源、有效会话和当前成员生效。 -->
+    <select id="sourceMatches" resultType="int">
+        SELECT COUNT(1) FROM fin_ex_wb_task_session_t l
+        JOIN fin_ex_chat_session_t s ON s.id=l.session_id AND s.tenant_id=l.tenant_id AND s.user_id=l.user_id
+        JOIN fin_ex_chat_run_t r ON r.session_id=s.id AND r.tenant_id=s.tenant_id AND r.user_id=s.user_id
+        JOIN fin_ex_wb_task_t t ON t.task_id=l.task_id AND t.tenant_id=l.tenant_id
+        WHERE r.id=#{runId} AND l.session_id=#{sessionId} AND l.task_id=#{taskId} AND l.relation_type='SOURCE'
+        AND s.status &lt;&gt; 'DELETED' AND t.deleted_at IS NULL AND (t.owner_id=l.user_id OR EXISTS
+            (SELECT 1 FROM fin_ex_wb_task_member_t m WHERE m.task_id=l.task_id AND m.tenant_id=l.tenant_id AND m.user_id=l.user_id))
+    </select>
+</mapper>

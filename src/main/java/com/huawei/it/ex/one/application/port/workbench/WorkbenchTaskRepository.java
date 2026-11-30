@@ -1,0 +1,146 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.huawei.it.ex.one.application.port.workbench;
+
+import java.util.List;
+import java.util.Map;
+
+/** Transactional task and plan snapshot storage. */
+public interface WorkbenchTaskRepository {
+    /** 以租户、应用、请求号竞争建单；重复不改原任务。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int insertTask(Map<String, Object> args);
+
+    /** 读取创建事件的初始回执，而非任务当前状态。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> creationReceipt(Map<String, Object> args);
+
+    /** 独占锁读租户内任务，包含已删除行以支持原回执。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> lockTask(Map<String, Object> args);
+
+    /** 按原版本提交整单状态与单一业务版本。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int updateTask(Map<String, Object> args);
+
+    /** 核对全任务唯一事件、指纹和原回执。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> findEvent(Map<String, Object> args);
+
+    /** 业务批变更与原回执。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int insertEvent(Map<String, Object> args);
+
+    /** 记录实际操作者与动作，不写原始请求。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int audit(Map<String, Object> args);
+
+    /** 锁定未删除且归属一致的来源会话。
+     * @param args 本操作的可信关联键及行字段
+     */
+    String lockSourceSession(Map<String, Object> args);
+
+    /** 校验来源会话未被占用。
+     * @param args 本操作的可信关联键及行字段
+     */
+    String sessionTask(Map<String, Object> args);
+
+    /** 绑定来源会话。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int insertSource(Map<String, Object> args);
+
+    /** 读取当前参与人身份和展示名称。
+     * @param args 本操作的可信关联键及行字段
+     */
+    List<Map<String, Object>> members(Map<String, Object> args);
+
+    /** 撤销单个参与人。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int deleteMember(Map<String, Object> args);
+
+    /** 增加或更新成员名称，不改首次登记时间。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int saveMember(Map<String, Object> args);
+
+    /** 按租户应用定位已发布字典，存在版本时精确选择。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> schema(Map<String, Object> args);
+
+    /** 原子替换本任务扩展投影。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int clearValues(Map<String, Object> args);
+
+    /** 按登记类型保存可查询值。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int indexValue(Map<String, Object> args);
+
+    /** 锁定本任务中的步骤。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> lockStep(Map<String, Object> args);
+
+    /** 保存计划和业务状态，不覆盖并发流游标。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int saveStep(Map<String, Object> args);
+
+    /** 读取包含移除标记的分组。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> findGroup(Map<String, Object> args);
+
+    /** 修改分组或记录移除，不变更步骤历史。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int saveGroup(Map<String, Object> args);
+
+    /** 检查最终计划中分组是否仍含活动步骤。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int groupInUse(Map<String, Object> args);
+
+    /** 读取阻止正常完成的步骤标识。
+     * @param args 本操作的可信关联键及行字段
+     */
+    List<String> blockedSteps(Map<String, Object> args);
+
+    /** 读取未收口操作，可限定某一步。
+     * @param args 本操作的可信关联键及行字段
+     */
+    List<String> openOperations(Map<String, Object> args);
+
+    /** 识别已产生操作历史的待处理步骤。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int hasHistory(Map<String, Object> args);
+
+    /** 封存开放操作，不补造完成输出。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int interruptOperations(Map<String, Object> args);
+
+    /** 强制终止尚未收口的有效步骤。
+     * @param args 本操作的可信关联键及行字段
+     */
+    int terminateSteps(Map<String, Object> args);
+
+    /** 核对先前请求删除的责任人授权和版本。
+     * @param args 本操作的可信关联键及行字段
+     */
+    Map<String, Object> deleteIntent(Map<String, Object> args);
+}

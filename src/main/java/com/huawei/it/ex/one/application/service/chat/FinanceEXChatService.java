@@ -34,6 +34,12 @@ import java.util.List;
  */
 @Service
 public class FinanceEXChatService implements FinanceChatFacade {
+    private com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding workbench;
+
+    @Autowired(required = false)
+    void setWorkbench(com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding value) {
+        workbench = value;
+    }
     private final FinanceChatOrchestrator orchestrator;
     private final ChatRunAdmissionCoordinator admissionCoordinator;
     private final RuntimeBindingCacheSynchronizer cacheSynchronizer;
@@ -86,7 +92,17 @@ public class FinanceEXChatService implements FinanceChatFacade {
             TraceContext traceContext,
             ChatCommand command,
             RuntimeForwardHeaders forwardHeaders) {
-        return orchestrator.startRun(user, traceContext, command, forwardHeaders);
+        if (command == null || command.workbenchAction() == null) {
+            return orchestrator.startRun(user, traceContext, command, forwardHeaders);
+        }
+        if (workbench == null || !admissionCoordinator.transactionalAdmissionAvailable()) {
+            return Mono.error(new com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault(
+                    403, "WORKBENCH_CONTROL_UNAVAILABLE"));
+        }
+        Mono<ChatRunStartResult> previous = Mono.fromCallable(() -> workbench.previous(user, command))
+                .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+        return previous.switchIfEmpty(Mono.defer(() -> orchestrator.startRun(user, traceContext, command, forwardHeaders)
+                .onErrorResume(error -> previous.switchIfEmpty(Mono.error(error)))));
     }
 
     @Override
@@ -120,6 +136,9 @@ public class FinanceEXChatService implements FinanceChatFacade {
             TraceContext traceContext,
             ChatCommand command,
             RuntimeForwardHeaders forwardHeaders) {
+        if (command != null && command.workbenchAction() != null) {
+            return Flux.error(new IllegalArgumentException("Use Run admission for workbench control"));
+        }
         return orchestrator.executeRun(user, traceContext, command, forwardHeaders);
     }
 

@@ -51,6 +51,8 @@ mybatis:
 financeex:
   workbench:
     enabled: ${FINANCEEX_WORKBENCH_ENABLED:false}
+    signing-key: ${FINANCEEX_WORKBENCH_SIGNING_KEY:}
+    agent-skill-mappings: {}
   observability:
     enabled: ${FINANCEEX_OBSERVABILITY_ENABLED:false}
     writer:

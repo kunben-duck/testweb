@@ -81,7 +81,21 @@ public class ChatRequestTranslator {
                 request.interactionId(), request.approved(), request.scope(),
                 normalizeQuestionnaireAnswers(request.questionnaireAnswers()), request.appId(), request.appName(),
                 toAgentMode(request.agentMode()), request.interactionAction(), request.language(),
-                normalizeText(request.intentAccessName()), intentExpertScope);
+                normalizeText(request.intentAccessName()), intentExpertScope, action(request.workbenchAction()));
+    }
+
+    private com.huawei.it.ex.one.domain.chat.WorkbenchAction action(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null) return null;
+        var fields = java.util.Set.of("action", "requestId", "expectedTaskVersion", "confirmationToken");
+        if (!node.isObject() || (node.has("confirmationToken") && !node.path("confirmationToken").isTextual())) {
+            throw new IllegalArgumentException("INVALID_workbenchAction");
+        }
+        node.fieldNames().forEachRemaining(name -> {
+            if (!fields.contains(name)) throw new IllegalArgumentException("INVALID_workbenchAction");
+        });
+        return new com.huawei.it.ex.one.domain.chat.WorkbenchAction(node.path("action").textValue(),
+                node.path("requestId").textValue(), node.path("expectedTaskVersion").textValue(),
+                node.path("confirmationToken").textValue());
     }
 
     /** 将候选技能立即切换请求转换为不携带历史query和附件的应用命令。 */
@@ -119,8 +133,10 @@ public class ChatRequestTranslator {
     }
 
     private Map<String, Object> sanitizeClientMetadata(Map<String, Object> metadata) {
+        metadata = normalizeMetadata(metadata);
+        com.huawei.it.ex.one.domain.chat.WorkbenchAction.removeReserved(metadata);
         Map<String, Object> sanitized = ObservationMetadata.remove(
-                normalizeMetadata(metadata));
+                metadata);
         sanitized = SelectedIntentContext.removeReserved(sanitized);
         sanitized = MessageSkillContext.removeReserved(sanitized);
         sanitized = com.huawei.it.ex.one.application.integration.agent.IntentExpertContext.removeReserved(sanitized);

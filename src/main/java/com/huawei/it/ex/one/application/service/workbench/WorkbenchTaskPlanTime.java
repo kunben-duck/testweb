@@ -5,36 +5,32 @@
 package com.huawei.it.ex.one.application.service.workbench;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.time.DateTimeException;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.Locale;
 
 final class WorkbenchTaskPlanTime {
-    private WorkbenchTaskPlanTime() { }
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", Locale.ROOT)
+            .withResolverStyle(ResolverStyle.STRICT);
+
+    private WorkbenchTaskPlanTime() {
+    }
+
     static Instant instant(JsonNode value) {
+        if (!value.isTextual() || value.textValue().length() != 16) {
+            throw WorkbenchTaskJson.bad("PLAN_TIME");
+        }
         try {
-            ZoneId zone = ZoneId.of(WorkbenchTaskJson.text(value, "zone", 64));
-            String text = WorkbenchTaskJson.text(value, "value", 32);
-            return switch (WorkbenchTaskJson.text(value, "precision", 8)) {
-                case "DAY" -> LocalDate.parse(text).atStartOfDay(zone).toInstant();
-                case "HOUR" -> LocalDateTime.parse(text + ":00", DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm")
-                        .withResolverStyle(java.time.format.ResolverStyle.STRICT)).atZone(zone).toInstant();
-                case "MINUTE" -> LocalDateTime.parse(text, DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm")
-                        .withResolverStyle(java.time.format.ResolverStyle.STRICT)).atZone(zone).toInstant();
-                default -> throw WorkbenchTaskJson.bad("precision");
-            };
+            return LocalDateTime.parse(value.textValue(), MINUTE).atZone(BEIJING).toInstant();
         } catch (DateTimeException ex) {
             throw WorkbenchTaskJson.bad("PLAN_TIME");
         }
     }
-    static void validate(ObjectNode n) {
-        Instant start = n.hasNonNull("plannedStart") ? instant(n.get("plannedStart")) : null;
-        Instant end = n.hasNonNull("plannedEnd") ? instant(n.get("plannedEnd")) : null;
-        if (start != null && end != null && start.isAfter(end)) throw WorkbenchTaskJson.bad("PLAN_INTERVAL");
-    }
+
 }

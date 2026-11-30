@@ -19,17 +19,23 @@ public class WorkbenchTaskSignals {
     private final ApplicationEventPublisher publisher;
     private final Sinks.Many<String> local = Sinks.many().multicast().directBestEffort();
     public WorkbenchTaskSignals(ApplicationEventPublisher publisher) { this.publisher = publisher; }
-    public void changed(String taskId, String scope) {
-        String topic = "task:" + taskId;
-        if (scope != null) topic += scope.equals("task") ? ":process" : ":step:" + scope.substring(2);
-        publisher.publishEvent(new Wake(topic));
+    public static String topic(String taskId, String stepId) {
+        return "task:" + taskId + (stepId == null ? "" : ":step:" + stepId);
     }
+    public void changed(String taskId, String scope) {
+        if (scope != null && scope.startsWith("s:")) stepChanged(taskId, scope.substring(2));
+        else publisher.publishEvent(new Wake(topic(taskId, null)));
+    }
+    public void stepChanged(String taskId, String stepId) { publisher.publishEvent(new Wake(topic(taskId, stepId))); }
     @TransactionalEventListener
     void afterCommit(Wake event) { hint(event.topic()); }
     public void hint(String topic) { local.tryEmitNext(topic); }
     public Flux<Long> ticks(String topic) {
         // A lost local hint or a remote commit is recovered from the durable cursor.
-        return Flux.merge(local.asFlux().filter(topic::equals).map(ignored -> 0L),
-                Flux.interval(Duration.ZERO, Duration.ofSeconds(3))).onBackpressureLatest();
+        // A change of membership or assignment on the parent also invalidates step projections.
+        int step = topic.indexOf(":step:");
+        String parent = step < 0 ? topic : topic.substring(0, step);
+        return Flux.merge(local.asFlux().filter(h -> h.equals(topic) || h.equals(parent)).map(ignored -> 0L),
+                Flux.interval(Duration.ZERO, Duration.ofSeconds(3)).onBackpressureDrop()).onBackpressureLatest();
     }
 }

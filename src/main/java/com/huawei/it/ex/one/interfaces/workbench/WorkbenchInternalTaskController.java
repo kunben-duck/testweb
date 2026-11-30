@@ -44,17 +44,14 @@ public class WorkbenchInternalTaskController extends WorkbenchTaskHttpErrors {
     }
     @PostMapping(consumes = "application/json")
     public ResponseEntity<ObjectNode> create(HttpServletRequest request) throws IOException {
-        var caller = caller(request);
+        var caller = access.authenticate();
         var result = creation.create(caller, input.read(request));
         return ResponseEntity.status(result.created() ? 201 : 200).body(result.response());
     }
     @PostMapping(path = "/{taskId}/sync", consumes = "application/json")
     public ObjectNode sync(@PathVariable String taskId, HttpServletRequest request) throws IOException {
-        var caller = caller(request);
+        var caller = access.authenticate();
         return ingress.sync(caller, taskId, input.read(request));
-    }
-    private WorkbenchTaskAccess.Caller caller(HttpServletRequest request) {
-        return access.authenticate(request.getHeader("X-Task-Client"), request.getHeader("Authorization"));
     }
     @org.springframework.stereotype.Component
     static class Input {
@@ -73,7 +70,8 @@ public class WorkbenchInternalTaskController extends WorkbenchTaskHttpErrors {
         ObjectNode parse(byte[] input) throws IOException {
             if (input.length > limit) throw new WorkbenchTaskFault(413, "BATCH_TOO_LARGE");
             try {
-                return WorkbenchTaskJson.object(mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                return WorkbenchTaskJson.object(mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                        .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                         .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(input));
             } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
                 throw WorkbenchTaskJson.bad("JSON");

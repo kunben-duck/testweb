@@ -7,20 +7,15 @@ package com.huawei.it.ex.one.application.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
-import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Set;
 
 @Component
 @ConfigurationProperties("financeex.workbench")
 public class WorkbenchProperties {
     private boolean enabled;
     private String signingKey;
-    private Map<String, String> deliveryTokens = Map.of();
-    public Map<String, String> getDeliveryTokens() { return deliveryTokens; }
-    public void setDeliveryTokens(Map<String, String> value) { deliveryTokens = Map.copyOf(value); }
-    private Map<String, Client> clients = Map.of();
+    private Map<String, Map<String, String>> agentSkillMappings = Map.of();
     private int maxBatchBytes = 5 * 1024 * 1024;
     private int maxFrames = 128;
     private long maxOperationBytes = 16L * 1024 * 1024;
@@ -31,22 +26,12 @@ public class WorkbenchProperties {
     }
     private Duration replayRetention = Duration.ofHours(24);
 
-    public record Client(String tenant, String tokenSha256, Set<String> apps, Set<String> agents,
-                         Set<String> delegatedUsers, Map<String, URI> commandEndpoints) {
-        public Client {
-            apps = apps == null ? Set.of() : Set.copyOf(apps);
-            agents = agents == null ? Set.of() : Set.copyOf(agents);
-            delegatedUsers = delegatedUsers == null ? Set.of() : Set.copyOf(delegatedUsers);
-            commandEndpoints = commandEndpoints == null ? Map.of() : Map.copyOf(commandEndpoints);
-        }
-    }
-
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public String getSigningKey() { return signingKey; }
     public void setSigningKey(String signingKey) { this.signingKey = signingKey; }
-    public Map<String, Client> getClients() { return clients; }
-    public void setClients(Map<String, Client> clients) { this.clients = Map.copyOf(clients); }
+    public Map<String, Map<String, String>> getAgentSkillMappings() { return agentSkillMappings; }
+    public void setAgentSkillMappings(Map<String, Map<String, String>> mappings) { this.agentSkillMappings = mappings; }
     public int getMaxBatchBytes() { return maxBatchBytes; }
     public void setMaxBatchBytes(int value) {
         if (value < 1 || value > 32 * 1024 * 1024) throw new IllegalArgumentException("invalid max-batch-bytes");

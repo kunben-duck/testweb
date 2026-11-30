@@ -259,7 +259,7 @@ final class StandardRunInputPreparer {
                 command.interactionAction(),
                 command.language(),
                 command.intentAccessName(),
-                command.intentExpertScope());
+                command.intentExpertScope(), command.workbenchAction());
     }
 
     private ChatCommand normalizedCommand(
@@ -295,7 +295,7 @@ final class StandardRunInputPreparer {
                 identified.interactionAction(),
                 identified.language(),
                 identified.intentAccessName(),
-                identified.intentExpertScope());
+                identified.intentExpertScope(), identified.workbenchAction());
     }
 
     private String nextMessageWithAttachments(

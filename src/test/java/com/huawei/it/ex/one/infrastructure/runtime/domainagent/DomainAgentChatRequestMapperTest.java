@@ -93,6 +93,7 @@ class DomainAgentChatRequestMapperTest {
     void forwardsMetadataExtensionsButOverridesReservedBindingFields() {
         Map<String, Object> metadata = Map.of(
                 "runId", "forged-run",
+                "workbenchCommand", Map.of("action", "TERMINATE"),
                 "messageId", "forged-message",
                 "skillId", "skill-tax",
                 "query", "front query",
@@ -115,7 +116,7 @@ class DomainAgentChatRequestMapperTest {
                 .containsEntry("query", "hello")
                 .containsEntry("sessionId", "session1")
                 .containsEntry("platform", "MOBILE")
-                .doesNotContainKeys("isThinking", "qaType", "streamFlag", "supMsg");
+                .doesNotContainKeys("isThinking", "qaType", "streamFlag", "supMsg", "workbenchCommand");
         Map<String, Object> sceneParam = (Map<String, Object>) wire.get("sceneParam");
         assertThat(sceneParam).containsEntry("taxYear", "2026");
         List<Map<String, Object>> docList = (List<Map<String, Object>>) sceneParam.get("docList");

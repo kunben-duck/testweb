@@ -5,7 +5,7 @@
 流式事件的事实源、批量落库、Redis 跨实例扇出、WebSocket 队列及跨浏览器恢复原理，参见
 [Chat 流式输出、断点续传与跨浏览器恢复设计](architecture/chat-streaming-and-resume.md)。
 
-智能工作台有独立的[前端 HTTP 与 WebSocket 消费手册](workbench-frontend-integration.md)和[工作台前端 Swagger](openapi/workbench-frontend-v1.json)。任务 topic 与 Run 共用连接，但信封和恢复游标不同。
+智能工作台的[前端手册](architecture/workbench/workbench-frontend-integration.md)与[前端 Swagger](openapi/workbench-frontend-v1.json)描述任务目标契约。控制走已关联会话的 Runs，受理不等于状态迁移。任务 topic 用 feedSeq、展开的步骤用本步 outputSeq，WS/SSE 同范围恢复；Run 保留自己的游标。卡片只从授权步骤帧和 Parts 读取。
 
 聊天公开接口的 OpenAPI 3.0.3 定义见
 [FinanceEX ChatService OpenAPI](openapi/financeex-chatservice-v1.yaml)。Swagger 文档中的命名 examples

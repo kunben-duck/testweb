@@ -37,6 +37,12 @@ import java.util.List;
  */
 @Service
 public class ChatRunAdmissionCommitService {
+    private com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding workbench;
+
+    @Autowired(required = false)
+    void setWorkbench(com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding value) {
+        this.workbench = value;
+    }
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
 
@@ -172,6 +178,13 @@ public class ChatRunAdmissionCommitService {
         UserContext user = context.user();
         ChatCommand command = context.command();
         ChatSession session = context.session();
+        if (command.workbenchAction() != null) {
+            if (workbench == null) throw new com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault(
+                    403, "WORKBENCH_DISABLED");
+            workbench.admit(user, command, context.runId());
+        } else if (workbench != null) {
+            workbench.checkChatAdmission(user, session.id());
+        }
         ChatRunMessagePlan messagePlan = sessionService.prepareRunMessage(
                 user, command, session, context.runId(), context.attachments());
         ChatRun run = chatRunService.insertRunning(new CreateChatRunContext(

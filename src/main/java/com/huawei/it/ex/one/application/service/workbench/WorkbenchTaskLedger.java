@@ -6,76 +6,82 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
-import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchMapper;
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.springframework.stereotype.Component;
 
+import java.util.HashMap;
 import java.util.Map;
 
 @Component
 public class WorkbenchTaskLedger {
-    final WorkbenchMapper db;
-    final WorkbenchTaskJson json;
-    final WorkbenchTaskSignals signals;
-    final WorkbenchTaskExtensions extensions;
+    private final WorkbenchTaskRepository store;
+    private final WorkbenchTaskSignals signals;
+    private final WorkbenchTaskJson json;
 
-    public WorkbenchTaskLedger(WorkbenchMapper db, WorkbenchTaskJson json, WorkbenchTaskSignals signals, WorkbenchTaskExtensions extensions) {
-        this.db = db;
-        this.json = json;
+    public WorkbenchTaskLedger(WorkbenchTaskRepository store, WorkbenchTaskSignals signals, WorkbenchTaskJson json) {
+        this.store = store;
         this.signals = signals;
-        this.extensions = extensions;
+        this.json = json;
     }
-    ObjectNode load(String tenant, String id, boolean write) {
-        var key = args("taskId", id, "tenant", tenant);
-        String value = write ? db.lockTask(key) : db.shareTask(key);
-        if (value == null) throw WorkbenchTaskJson.missing();
-        return json.read(value);
+
+    record Event(String id, String fingerprint, JsonNode changes, ObjectNode ack) {
     }
-    void requireMember(ObjectNode task, String user) {
-        if (!WorkbenchTaskModel.owner(task).equals(user) && db.member(args("taskId", task.path("taskId").asText(),
-                "user", user)) == 0) throw WorkbenchTaskJson.missing();
-    }
-    void members(ObjectNode task, WorkbenchTaskAccess.Caller c) {
-        String taskId = task.path("taskId").asText();
-        db.clearMembers(args("taskId", taskId));
-        for (JsonNode member : task.path("participants")) {
-            String user = WorkbenchTaskJson.text(member, "id", 64);
-            c.user(user);
-            db.insertMember(args("taskId", taskId, "user", user, "name", member.path("name").textValue()));
+
+    void record(Map<String, Object> task, Event event, String actor, String actorType, String action) {
+        var now = task.get("last_update_date");
+        String taskId = (String) task.get("task_id");
+        store.insertEvent(args("task_id", taskId, "task_version", task.get("task_version"), "feed_seq",
+                task.get("last_feed_seq"), "source_event_id", event.id(), "payload_hash", event.fingerprint(),
+                "changes_json", event.changes().toString(), "ack_json", event.ack().toString(), "creation_date", now,
+                "last_update_date", now));
+        ObjectNode detail = json.object();
+        if ("APPLY_CHANGES".equals(action)) {
+            detail.put("count", event.changes().size());
+        } else {
+            detail.put("channel", (String) task.get("channel"));
         }
+        store.audit(args("audit_id", WorkbenchTaskJson.newId("audit"), "task_id", taskId, "actor_type", actorType,
+                "actor_id", actor, "object_type", "TASK", "object_id", taskId, "action", action, "source_id",
+                event.id(), "outcome", "APPLIED", "detail_json", detail.toString(), "creation_date", now,
+                "last_update_date", now));
+        signals.changed(taskId, null);
     }
-    void audit(String taskId, String actor, String type, String object, String action) {
-        db.audit(args("id", WorkbenchTaskJson.newId("audit"), "taskId", taskId, "actor", actor,
-                "type", type, "object", object, "action", action, "outcome", "ACCEPTED"));
-    }
-    ObjectNode ack(ObjectNode task) {
-        ObjectNode out = json.object();
-        WorkbenchTaskModel.copy(out, task, "taskId", "status", "taskVersion", "assignmentVersion");
-        return out;
-    }
-    void event(ObjectNode task, String caller, String id, String hash, JsonNode changes) {
-        db.insertEvent(args("taskId", task.path("taskId").asText(), "caller", caller, "eventId", id, "hash", hash,
-                "version", task.path("taskVersion").longValue(), "changes", changes.toString(), "ack", ack(task).toString()));
-        signals.changed(task.path("taskId").asText(), null);
-    }
-    void persist(ObjectNode task) {
-        long prev = task.path("taskVersion").longValue();
-        task.put("taskVersion", Math.incrementExact(prev));
-        int updated = db.updateTask(args("taskId", task.path("taskId").asText(), "version", prev + 1, "previous", prev,
-                "agent", WorkbenchTaskModel.agent(task), "assignment", task.path("assignmentVersion").longValue(),
-                "status", task.path("status").asText(), "title", task.path("title").asText(), "json", task.toString()));
-        if (updated != 1) throw WorkbenchTaskJson.conflict("TASK_VERSION_CHANGED");
-    }
-    static void assignment(ObjectNode task, JsonNode body) {
-        if (WorkbenchTaskJson.positive(body, "assignmentVersion") != task.path("assignmentVersion").longValue()) {
-            throw WorkbenchTaskJson.conflict("STALE_ASSIGNMENT");
+
+    ObjectNode replay(Map<String, Object> row, String hash, String code) {
+        if (!hash.equals(row.get("payload_hash"))) {
+            throw WorkbenchTaskJson.conflict(code);
         }
+        return json.read((String) row.get("ack_json"));
     }
-    ObjectNode replay(Map<String, Object> prior, String hash, String hashKey, String ackKey) {
-        if (!hash.equals(prior.get(hashKey))) throw WorkbenchTaskJson.conflict("IDEMPOTENCY_CONFLICT");
-        return json.read((String) prior.get(ackKey));
+
+    void authorizeMembers(WorkbenchTaskAccess.Caller caller, JsonNode people) {
+        if (people == null) {
+            return;
+        }
+        people.forEach(person -> caller.user(WorkbenchTaskJson.id(person, "id")));
+    }
+
+    void replaceMembers(Map<String, Object> task, JsonNode people) {
+        var existing = new HashMap<String, String>();
+        store.members(task).forEach(r -> existing.put((String) r.get("user_id"), (String) r.get("display_name")));
+        var key = args("task_id", task.get("task_id"), "tenant_id", task.get("tenant_id"), "creation_date",
+                task.get("last_update_date"), "last_update_date", task.get("last_update_date"));
+        for (JsonNode person : people) {
+            String user = person.path("id").textValue();
+            String name = person.path("name").textValue();
+            if (!name.equals(existing.remove(user))) {
+                key.put("user_id", user);
+                key.put("display_name", name);
+                store.saveMember(key);
+            }
+        }
+        existing.keySet().forEach(user -> {
+            key.put("user_id", user);
+            store.deleteMember(key);
+        });
     }
 }

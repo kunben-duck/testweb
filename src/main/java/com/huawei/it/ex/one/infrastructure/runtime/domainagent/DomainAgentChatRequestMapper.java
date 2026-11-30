@@ -40,12 +40,16 @@ public class DomainAgentChatRequestMapper {
         this.properties = properties;
     }
 
+    boolean checksTaskOwnership() { return workbenchTaskBinding != null; }
+
     public Map<String, Object> toWireRequest(DomainAgentRequest request) {
         Map<String, Object> body = deepCopyMap(ObservationMetadata.remove(request.metadata()));
         // Gate 已前置数量检查，这里保留出站最后防线，兼容不经过标准路由的调用入口。
         validateAttachmentCount(request.documents());
         validateDocListStructure(body);
         Map<String, Object> next = new LinkedHashMap<>(body);
+        // Only the authenticated workbench action path may send a command to a skill.
+        com.huawei.it.ex.one.domain.chat.WorkbenchAction.removeReserved(next);
         // runId/messageId只能来自ChatService事实，不能信任前端metadata中的同名字段。
         next.remove("runId");
         next.remove("messageId");

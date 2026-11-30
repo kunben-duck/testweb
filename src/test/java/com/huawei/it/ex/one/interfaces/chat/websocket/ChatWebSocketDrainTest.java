@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.ChatWebSocketProperties;
+import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.notification.UserNotification;
 import com.huawei.it.ex.one.interfaces.chat.dto.ChatWebSocketEnvelopeDto;
@@ -48,6 +49,22 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 class ChatWebSocketDrainTest {
+    @Test
+    void verifiedHandshakeBindsSubscriberIdentityOrRejectsBeforeRegistration() {
+        var fixture = new Fixture(Flux.empty());
+        var identity = mock(VerifiedWorkbenchIdentity.class);
+        when(identity.resolveReactive()).thenReturn(Mono.deferContextual(ctx ->
+                Mono.justOrEmpty(ctx.<UserContext>getOrEmpty(UserContext.class))));
+        var handler = new ChatWebSocketHandler(fixture.protocol, identity, new ObjectMapper(), new ChatWebSocketProperties());
+        StepVerifier.create(handler.handle(fixture.session)).verifyComplete();
+        verify(fixture.protocol, never()).open(any(), any());
+        assertThat(fixture.sent).singleElement().asString().contains("WS_AUTH_FAILED");
+        StepVerifier.create(handler.handle(fixture.session).contextWrite(ctx -> ctx.put(UserContext.class, fixture.user)))
+                .verifyComplete();
+        verify(fixture.protocol).open("drain-test", fixture.user);
+        verify(identity, never()).resolve();
+    }
+
     @Test
     void synchronousReceiveFailureStillSendsItsQueuedProtocolError() {
         Fixture fixture = new Fixture(Flux.error(new IllegalStateException("receive failed")));

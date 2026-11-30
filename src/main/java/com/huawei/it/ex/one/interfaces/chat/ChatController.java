@@ -133,6 +133,12 @@ public class ChatController {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
+    @org.springframework.web.bind.annotation.ExceptionHandler(com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault.class)
+    public org.springframework.http.ResponseEntity<java.util.Map<String, String>> workbenchFault(
+            com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault fault) {
+        return org.springframework.http.ResponseEntity.status(fault.status()).body(java.util.Map.of("code", fault.getMessage()));
+    }
+
     /** 停止source Run并使用同一user消息直连指定候选DomainAgent或Relay专家。 */
     @PostMapping(value = "/runs/{sourceRunId}/switch-domain-agent")
     public Mono<ChatRunStartDto> switchDomainAgent(

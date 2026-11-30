@@ -14,8 +14,6 @@ import java.util.Map;
 abstract class WorkbenchTaskHttpErrors {
     @ExceptionHandler(WorkbenchTaskFault.class)
     public ResponseEntity<Map<String, Object>> taskError(WorkbenchTaskFault fault) {
-        var body = fault.expected() == null ? Map.<String, Object>of("code", fault.getMessage())
-                : Map.<String, Object>of("code", fault.getMessage(), "expectedFrameNo", fault.expected());
-        return ResponseEntity.status(fault.status()).body(body);
+        return ResponseEntity.status(fault.status()).body(fault.publicResponse());
     }
 }

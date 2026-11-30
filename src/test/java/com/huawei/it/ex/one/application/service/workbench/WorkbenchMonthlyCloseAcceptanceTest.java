@@ -1,0 +1,247 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.huawei.it.ex.one.application.service.workbench;
+
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchMonthlyCloseFixture.LEAD;
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchMonthlyCloseFixture.LIN;
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchMonthlyCloseFixture.NEXT;
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchMonthlyCloseFixture.ZHOU;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.huawei.it.ex.one.domain.auth.UserContext;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import reactor.test.StepVerifier;
+
+import org.assertj.core.api.SoftAssertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+
+/** Opt in with -Dworkbench.monthly.postgres=true; no existing JDBC URL or running database can be selected. */
+@EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
+class WorkbenchMonthlyCloseAcceptanceTest {
+    private WorkbenchMonthlyCloseFixture f;
+    private WorkbenchTaskCreation create;
+    private WorkbenchTaskQueries query;
+    private WorkbenchTaskLive live;
+    private WorkbenchTaskIngress ingress;
+    private WorkbenchTaskAccess.Caller a;
+    private WorkbenchTaskAccess.Caller b;
+    private String task;
+    private final SoftAssertions contracts = new SoftAssertions();
+
+    @Test
+    void monthlyCloseThroughCommittedCommandsSnapshotsAndPerUserSubscriptions() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            f = fixture;
+            create = f.app.getBean(WorkbenchTaskCreation.class);
+            query = f.app.getBean(WorkbenchTaskQueries.class);
+            live = f.app.getBean(WorkbenchTaskLive.class);
+            ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            a = f.caller(LEAD, Set.of(NEXT));
+            b = f.caller(NEXT, Set.of());
+            startAndPlan();
+            waitForReview();
+            resumeAndHandoff();
+            rejectPlanChangesAfterCompletion();
+            completeAndRecover();
+            contracts.assertAll();
+        }
+    }
+
+    private void startAndPlan() {
+        var first = create.create(a, f.request("01"));
+        task = first.response().required("taskId").textValue();
+        assertThat(first.created()).isTrue();
+        assertThat(task).matches("task_[0-9a-f]{32}");
+        assertThat(first.response()).isEqualTo(f.expected("01").put("taskId", task));
+        head(1, 1, 0, -1);
+        assertThat(query.list(ZHOU, java.util.Map.of(), 10).at("/items/0/taskId").textValue()).isEqualTo(task);
+        ack("02", a); head(1, 3, 2, -1);
+        ack("03", a); head(2, 4, 2, 0);
+        ack("04", a); head(2, 4, 2, 1);
+        ack("05", a); head(2, 4, 2, 4);
+        assertThat(query.process(ZHOU, task, "s1", null, 10).toString()).contains("case-page").doesNotContain("transit-17");
+        ack("06", a); head(2, 4, 2, 5);
+        ack("04", a); head(2, 4, 2, 5); // Retry the first batch after its operation has closed.
+    }
+
+    private void waitForReview() {
+        var topic = new WorkbenchTaskLive.Topic(task, null);
+        StepVerifier.create(live.follow(ZHOU, topic, 4))
+                .expectNextMatches(WorkbenchTaskLive.Delivery::idle)
+                .then(() -> ack("07", a))
+                .thenConsumeWhile(WorkbenchTaskLive.Delivery::idle)
+                .assertNext(d -> {
+                    var item = d.envelope();
+                    assertThat(item.required("offset").textValue()).isEqualTo("5");
+                    assertThat(item.at("/details/event/changes/0/data/status").textValue()).isEqualTo("WAITING_HUMAN");
+                    assertThat(item.at("/details/event/changes/0/data/waitEventId").textValue()).isEqualTo("wait-1");
+                    assertThat(item.toString()).doesNotContain("transit-17", "case-17", "visibleUserIds");
+                }).thenCancel().verify(Duration.ofSeconds(10));
+        head(3, 5, 2, 5);
+        var detail = query.detail(ZHOU, task, null);
+        assertThat(detail.path("status").textValue()).isEqualTo("RUNNING");
+        assertThat(step(detail, "s1").path("status").textValue()).isEqualTo("WAITING_HUMAN");
+        assertThat(step(detail, "s2").path("status").textValue()).isEqualTo("RUNNING");
+        contracts.assertThat(step(detail, "s1").path("waitEventId").textValue()).as("WAIT detail.s1.waitEventId").isEqualTo("wait-1");
+        var review = query.process(ZHOU, task, "s1", null, 10);
+        contracts.assertThat(review.path("waitEventId").textValue()).as("WAIT step process.waitEventId").isEqualTo("wait-1");
+        assertThat(review.toString()).contains("transit-17", "case-17", "case-page").doesNotContain("visibleUserIds", "_taskVersion");
+        assertThat(query.process(LIN, task, "s1", null, 10).toString()).contains("case-page").doesNotContain("transit-17", "case-17");
+        for (var user : List.of(ZHOU, LIN)) {
+            var page = query.events(user, task, "s1", 2, 2);
+            var card = page.at("/items/1/details/event");
+            assertThat(page.at("/items/1/offset").textValue()).isEqualTo("4");
+            if (user.equals(ZHOU)) assertThat(card.at("/payload/cardId").textValue()).isEqualTo("transit-17");
+            else {
+                assertThat(card.required("refresh").booleanValue()).isTrue();
+                assertThat(card.toString()).doesNotContain("transit-17", "case-17", "wait-1");
+            }
+            var streamed = subscription(user, "s1", 2, 2);
+            assertThat(streamed).containsExactly(page.at("/items/0"), page.at("/items/1"));
+        }
+        var sessions = f.app.getBean(WorkbenchTaskSessions.class);
+        var id = f.request("08").required("requestId").textValue();
+        var opened = sessions.open(ZHOU, task, id);
+        assertThat(opened.created()).isTrue();
+        assertThat(opened.session().relationType()).isEqualTo("PERSONAL");
+        assertThat(sessions.open(ZHOU, task, id).created()).isFalse();
+        assertThat(sessions.list(ZHOU, task, null, 10).items()).containsExactly(opened.session());
+        assertThat(sessions.list(LIN, task, null, 10).items()).isEmpty();
+        // 09 is an external product form, not a ChatService command. Neither 08 nor 09 advances Workbench.
+        head(3, 5, 2, 5);
+    }
+
+    private void resumeAndHandoff() {
+        ack("10", a); head(4, 6, 2, 5);
+        assertThat(query.process(ZHOU, task, "s1", null, 10).toString()).doesNotContain("transit-17", "case-17");
+        assertThat(query.events(ZHOU, task, "s1", 3, 1).at("/items/0/details/event/refresh").booleanValue()).isTrue();
+        ack("11", a); head(4, 6, 2, 7);
+        var noCandidate = f.caller(LEAD, Set.of());
+        assertThatThrownBy(() -> ingress.sync(noCandidate, task, f.request("12"))).hasMessage("TASK_ACCESS_DENIED");
+        head(4, 6, 2, 7);
+        assertThat(step(query.detail(LIN, task, null), "s1").required("status").textValue()).isEqualTo("RUNNING");
+        ack("12", a); head(5, 7, 2, 7);
+        var stale = f.request("13").put("agentId", LEAD).put("assignmentVersion", "1");
+        assertThatThrownBy(() -> ingress.sync(a, task, stale)).hasMessage("STALE_ASSIGNMENT");
+        assertThatThrownBy(() -> ingress.sync(a, task, f.request("13"))).hasMessage("TASK_ACCESS_DENIED");
+        var early = f.request("15").put("eventId", "too-early").put("expectedTaskVersion", "5");
+        assertThatThrownBy(() -> ingress.sync(b, task, early)).hasMessage("TASK_NOT_SETTLED");
+        head(5, 7, 2, 7);
+        ack("13", b); head(6, 8, 2, 7);
+        ack("14", b); head(7, 9, 2, 7);
+        var running = query.detail(ZHOU, task, null);
+        assertThat(running.required("status").textValue()).isEqualTo("RUNNING");
+        assertThat(running.at("/progress/completed").intValue()).isEqualTo(2);
+    }
+
+    private void rejectPlanChangesAfterCompletion() {
+        var request = f.request("15");
+        var changes = request.withArray("/changes");
+        var group = request.objectNode().put("type", "group.upsert");
+        group.putObject("data").put("groupId", "rollback-probe").put("title", "Review").put("sortOrder", 99);
+        changes.insert(0, group);
+        changes.addObject().put("type", "group.removed").putObject("data").put("groupId", "rollback-probe");
+        assertThatThrownBy(() -> ingress.sync(b, task, request)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+                fault -> {
+                    assertThat(fault.status()).isEqualTo(400);
+                    assertThat(fault.getMessage()).isEqualTo("INVALID_TERMINAL_MUST_BE_LAST");
+                });
+        assertThat(f.jdbc.queryForObject("SELECT COUNT(*) FROM fin_ex_wb_task_group_t WHERE task_id=? AND group_id=?",
+                Integer.class, task, "rollback-probe")).isZero();
+        head(7, 9, 2, 7);
+    }
+
+    private void completeAndRecover() {
+        ack("15", b); head(8, 10, 2, 7);
+        var done = query.detail(ZHOU, task, "taskProcess");
+        assertThat(done.path("status").textValue()).isEqualTo("COMPLETED");
+        assertThat(done.path("assignmentVersion").textValue()).isEqualTo("2");
+        assertThat(step(done, "s2").path("lastOutputSeq").textValue()).isEqualTo("0");
+        checkFinalTaskStream();
+        var s1 = query.events(ZHOU, task, "s1", 0, 10);
+        assertThat(s1.path("items")).hasSize(7);
+        assertThat(s1.toString()).doesNotContain("transit-17", "case-17", "visibleUserIds");
+        var replay = create.create(a, f.request("01"));
+        assertThat(replay.created()).isFalse();
+        assertThat(replay.response()).isEqualTo(f.expected("01").put("taskId", task));
+        ack("15", b);
+        assertThatThrownBy(() -> live.authorize(new UserContext("demo", "stranger", "X"),
+                new WorkbenchTaskLive.Topic(task, "s1"), 0)).hasMessage("TASK_RESOURCE_NOT_FOUND");
+
+        assertThat(f.jdbc.update("update fin_ex_wb_task_output_frame_t set expires_at=now()-interval '1 second' "
+                + "where task_id=? and operation_id='op-plan' and first_frame_no=1", task)).isEqualTo(1);
+        assertThatThrownBy(() -> query.events(ZHOU, task, null, 1, 2)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+                e -> { assertThat(e.status()).isEqualTo(410); assertThat(e.getMessage()).isEqualTo("TASK_REFRESH_REQUIRED"); });
+        StepVerifier.create(live.follow(ZHOU, new WorkbenchTaskLive.Topic(task, null), 1))
+                .expectErrorMessage("TASK_REFRESH_REQUIRED").verify(Duration.ofSeconds(5));
+        var refreshed = query.detail(ZHOU, task, "taskProcess");
+        assertThat(refreshed.path("feedSeq").textValue()).isEqualTo("10");
+        assertThat(refreshed.at("/taskProcess/operations/0/operationId").textValue()).isEqualTo("op-plan");
+        assertThat(refreshed.at("/taskProcess/operations/0/parts").size()).isPositive();
+        assertThat(query.events(ZHOU, task, null, 10, 1).path("items")).isEmpty();
+        assertThat(query.events(ZHOU, task, "s1", 6, 1).at("/items/0/offset").textValue()).isEqualTo("7");
+        ack("02", a); head(8, 10, 2, 7);
+        assertThat(f.jdbc.update("update fin_ex_wb_task_output_frame_t set expires_at=now()-interval '1 second' "
+                + "where task_id=? and operation_id='op-post' and first_frame_no=1", task)).isEqualTo(1);
+        assertThatThrownBy(() -> live.authorize(ZHOU, new WorkbenchTaskLive.Topic(task, "s1"), 5))
+                .hasMessage("TASK_REFRESH_REQUIRED");
+        var history = query.process(ZHOU, task, "s1", null, 10);
+        assertThat(history.path("lastOutputSeq").textValue()).isEqualTo("7");
+        assertThat(history.path("operations").findValuesAsText("operationId")).containsExactlyInAnyOrder("op-post", "op-check");
+        assertThat(history.toString()).contains("J17").doesNotContain("transit-17", "visibleUserIds");
+        assertThat(query.events(ZHOU, task, null, 9, 1).at("/items/0/offset").textValue()).isEqualTo("10");
+        ack("11", a); head(8, 10, 2, 7);
+    }
+
+    private void checkFinalTaskStream() {
+        var streamed = subscription(ZHOU, null, 0, 10);
+        int index = 0;
+        for (String tx : List.of("01", "02", "03", "07", "10", "12", "13", "14", "15")) {
+            for (var expected : f.transactions.get(tx).required("events")) {
+                var next = streamed.get(index++);
+                assertThat(next.path("topicId").textValue()).isEqualTo("task:" + task);
+                assertThat(next.path("offset")).isEqualTo(expected.required("offset"));
+                var event = next.at("/details/event");
+                var wanted = expected.at("/details/event");
+                assertThat(event.required("kind")).isEqualTo(wanted.required("kind"));
+                for (String field : List.of("taskVersion", "operationId", "type", "outputSeq")) {
+                    assertThat(event.path(field)).as("transaction %s, %s", tx, field).isEqualTo(wanted.path(field));
+                }
+            }
+        }
+        assertThat(index).isEqualTo(10);
+    }
+
+    private void ack(String tx, WorkbenchTaskAccess.Caller caller) {
+        assertThat(ingress.sync(caller, task, f.request(tx))).as("documented ACK for transaction %s", tx)
+                .isEqualTo(f.expected(tx));
+    }
+    private void head(int version, int feed, int taskOutput, int s1) {
+        var detail = query.detail(ZHOU, task, null);
+        assertThat(detail.path("taskVersion").textValue()).as("business version").isEqualTo("" + version);
+        assertThat(detail.path("feedSeq").textValue()).as("merged task feed").isEqualTo("" + feed);
+        assertThat(detail.path("lastTaskOutputSeq").textValue()).as("task output").isEqualTo("" + taskOutput);
+        if (s1 < 0) assertThat(detail.path("steps")).isEmpty();
+        else assertThat(step(detail, "s1").path("lastOutputSeq").textValue()).as("s1 output").isEqualTo("" + s1);
+    }
+    private static JsonNode step(JsonNode detail, String id) {
+        for (var row : detail.required("steps")) if (id.equals(row.required("stepId").textValue())) return row;
+        throw new AssertionError("Missing step " + id);
+    }
+    private List<JsonNode> subscription(UserContext user, String step, long after, int count) {
+        return live.follow(user, new WorkbenchTaskLive.Topic(task, step), after).filter(d -> !d.idle())
+                .map(WorkbenchTaskLive.Delivery::envelope).take(count).collectList().block(Duration.ofSeconds(10));
+    }
+}

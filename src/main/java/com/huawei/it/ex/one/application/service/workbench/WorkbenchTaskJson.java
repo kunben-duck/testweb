@@ -45,6 +45,14 @@ public final class WorkbenchTaskJson {
             node.forEach(item -> result.add(canonical(item)));
             return result;
         }
+        if (node.isNumber()) {
+            var n = node.decimalValue().stripTrailingZeros();
+            // Keep ordinary integer fingerprints readable without expanding unbounded exponents.
+            if (n.scale() <= 0 && (long) n.precision() - n.scale() <= 21) {
+                return mapper.getNodeFactory().numberNode(n.toBigIntegerExact());
+            }
+            return mapper.getNodeFactory().numberNode(n);
+        }
         return node;
     }
     public static String digest(byte[] bytes) {
@@ -68,14 +76,24 @@ public final class WorkbenchTaskJson {
         return s;
     }
     public static String id(JsonNode node, String name) {
-        String s = text(node, name, 100);
+        String s = text(node, name, 128);
         if (!s.matches("[a-zA-Z0-9_.-]+")) throw bad(name);
         return s;
     }
     public static long positive(JsonNode node, String name) {
         JsonNode n = node.path(name);
-        if (!n.isIntegralNumber() || !n.canConvertToLong() || n.longValue() < 1) throw bad(name);
-        return n.longValue();
+        if (!n.isTextual() || !n.textValue().matches("[1-9][0-9]{0,18}")) throw bad(name);
+        try {
+            return Long.parseLong(n.textValue());
+        } catch (NumberFormatException overflow) {
+            throw bad(name);
+        }
+    }
+
+    static void only(JsonNode object, java.util.Set<String> fields) {
+        object(object).fieldNames().forEachRemaining(field -> {
+            if (!fields.contains(field)) throw bad(field);
+        });
     }
     public static ArrayNode items(JsonNode node, String name, int max) {
         if (!(node.get(name) instanceof ArrayNode arr) || arr.size() > max) throw bad(name);

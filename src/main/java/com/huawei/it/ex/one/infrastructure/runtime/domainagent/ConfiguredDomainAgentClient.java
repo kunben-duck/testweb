@@ -23,12 +23,14 @@ import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.netty.http.client.HttpClient;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
@@ -75,11 +77,14 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
     @Override
     public Flux<ChatEvent> query(DomainAgentRequest request) {
         validate();
-        Map<String, Object> body = requestMapper.toWireRequest(request);
-        return exchange(new ExchangeRequest(request.runId(), request.sessionId(), body,
-                request.forwardHeaders(), () -> { }, request.turnTraceContext(),
-                new AgentObservationRecorder.Target(
-                        "DOMAIN_AGENT", null, "QUERY", request.domainAgentId(), request.runtimeSessionId())));
+        Flux<ChatEvent> dispatch = Flux.defer(() -> {
+            Map<String, Object> body = requestMapper.toWireRequest(request);
+            return exchange(new ExchangeRequest(request.runId(), request.sessionId(), body,
+                    request.forwardHeaders(), () -> { }, request.turnTraceContext(),
+                    new AgentObservationRecorder.Target(
+                            "DOMAIN_AGENT", null, "QUERY", request.domainAgentId(), request.runtimeSessionId())));
+        });
+        return requestMapper.checksTaskOwnership() ? dispatch.subscribeOn(Schedulers.boundedElastic()) : dispatch;
     }
 
     @Override
@@ -102,26 +107,14 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
         String runId = request.runId();
         String sessionId = request.sessionId();
         Map<String, Object> body = request.body();
-        RuntimeForwardHeaders forwardHeaders = request.forwardHeaders();
-        Runnable onSubmit = request.onSubmit();
         return Flux.defer(() -> {
             var observation = observations.begin(request.context(), request.target());
             Flux<ChatEvent> source = Flux.defer(() -> {
                 DomainAgentResponseNormalizer.DomainAgentStreamState streamState = responseNormalizer.newStreamState();
                 DomainAgentUtf8StreamDecoder utf8Decoder = new DomainAgentUtf8StreamDecoder();
                 // HTTP 提交开始后无法证明答案未送达，失败时不得自动重发问卷答案。
-                onSubmit.run();
-                return webClientBuilder.build()
-                        .post()
-                        .uri(fullUrl(properties.getChatPath()))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_NDJSON, MediaType.APPLICATION_JSON)
-                        .headers(headers -> {
-                            applyOutboundHeaders(headers, forwardHeaders);
-                            observation.headers(headers);
-                        })
-                        .bodyValue(body)
-                        .retrieve()
+                request.onSubmit().run();
+                var response = postChat(request, observation)
                         /*
                          * DomainAgent 使用非标准的 "message: {...}" 私有 eventStream 帧。WebClient 在
                          * text/event-stream 下按标准 SSE 解码 String 时只认 data 行，可能吞掉 message 行。
@@ -130,7 +123,10 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
                         .bodyToFlux(DataBuffer.class)
                         .timeout(properties.getStreamIdleTimeout(), Flux.error(domainAgentTimeout(
                                 "IDLE", properties.getStreamIdleTimeout())))
-                        .map(utf8Decoder::decode)
+                        .map(utf8Decoder::decode);
+                // A signed task.reference requires an ownership query. Never run JDBC on the HTTP event loop.
+                if (body.containsKey("taskCreationContext")) response = response.publishOn(Schedulers.boundedElastic(), 1);
+                return response
                         .concatWith(Mono.fromSupplier(utf8Decoder::finish))
                         .flatMapIterable(chunk -> responseNormalizer.normalize(
                                 runId, sessionId, chunk, streamState))
@@ -155,6 +151,26 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
                             .operation("domain-agent.query")
                             .build(), ex));
         });
+    }
+
+    private WebClient.ResponseSpec postChat(ExchangeRequest request, AgentObservationRecorder.Scope observation) {
+        WebClient client = request.body().containsKey("workbenchAction")
+                ? webClientBuilder.clone().clientConnector(ControlTransport.CONNECTOR).build()
+                : webClientBuilder.build();
+        return client.post().uri(fullUrl(properties.getChatPath()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_NDJSON, MediaType.APPLICATION_JSON)
+                .headers(headers -> {
+                    applyOutboundHeaders(headers, request.forwardHeaders());
+                    observation.headers(headers);
+                })
+                .bodyValue(request.body()).retrieve();
+    }
+
+    private static final class ControlTransport {
+        // Use shared Netty resources, but never replay this side-effecting POST after a connection reset.
+        private static final ReactorClientHttpConnector CONNECTOR =
+                new ReactorClientHttpConnector(HttpClient.create().compress(true).disableRetry(true));
     }
 
     @Override

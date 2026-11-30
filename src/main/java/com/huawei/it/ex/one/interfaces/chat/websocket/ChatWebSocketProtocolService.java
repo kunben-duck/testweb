@@ -242,8 +242,7 @@ public class ChatWebSocketProtocolService {
             return Mono.empty();
         }
         if (workbenchTaskTopics != null && topicId.startsWith("task:")) {
-            return workbenchTaskTopics.subscribe(new WorkbenchTaskTopicSubscriptions.Request(connectionId, commandId, topicId, afterSeq),
-                    user, outbound);
+            return workbenchTaskTopics.subscribe(connectionId, user, outbound, root, commandId);
         }
         return Mono.fromCallable(() -> chatStreamService.ensureRunTopicAccessible(user, topicId))
                 .subscribeOn(Schedulers.boundedElastic())

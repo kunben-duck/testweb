@@ -1,42 +1,208 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "FinanceEX 智能工作台任务 API：前端",
+    "title": "FinanceEX 智能工作台任务目标契约：前端",
     "version": "1.0",
-    "description": "工作台完整 HTTP 契约；两个方向的服务凭据不可混用。Agent 接收操作单独指定示例服务器。WebSocket 帧与断线恢复见前端联调手册。"
+    "description": "月结目标设计示例，不代表线上实现。认证依赖企业可信转发或登录态，不接受自报身份。"
+  },
+  "tags": [
+    {
+      "name": "前端"
+    }
+  ],
+  "x-workbench-websocket": {
+    "path": "/v1/chat/ws",
+    "taskOffset": "feedSeq",
+    "stepOffset": "outputSeq",
+    "examples": [
+      {
+        "id": "sub-main",
+        "type": "subscribe",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef",
+        "afterSeq": "1"
+      },
+      {
+        "id": "sub-main",
+        "type": "reply",
+        "reply": {
+          "type": "subscribe",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef"
+        }
+      },
+      {
+        "type": "task-event",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef",
+        "offset": "2",
+        "details": {
+          "event": {
+            "kind": "TASK_OUTPUT",
+            "operationId": "op-plan",
+            "outputSeq": "1",
+            "type": "message.delta",
+            "payload": {
+              "sourceType": "domain-agent-content",
+              "delta": "先核差，再登记。"
+            }
+          }
+        }
+      },
+      {
+        "type": "task-event",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef",
+        "offset": "3",
+        "details": {
+          "event": {
+            "kind": "TASK_OUTPUT",
+            "operationId": "op-plan",
+            "outputSeq": "2",
+            "type": "message.completed",
+            "payload": {
+              "status": "MESSAGE_COMPLETED",
+              "sourceType": "domain-agent-end"
+            }
+          }
+        }
+      },
+      {
+        "type": "task-event",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef",
+        "offset": "4",
+        "details": {
+          "event": {
+            "kind": "STATE_CHANGE",
+            "taskVersion": "2",
+            "changes": [
+              {
+                "type": "task.updated",
+                "objectId": "task_0123456789abcdef0123456789abcdef",
+                "data": {
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              },
+              {
+                "type": "group.upsert",
+                "objectId": "g1",
+                "data": {
+                  "groupId": "g1",
+                  "title": "复核",
+                  "sortOrder": 1
+                }
+              },
+              {
+                "type": "step.upsert",
+                "objectId": "s1",
+                "data": {
+                  "groupId": "g1",
+                  "title": "核差",
+                  "sortOrder": 1,
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              },
+              {
+                "type": "step.upsert",
+                "objectId": "s2",
+                "data": {
+                  "groupId": "g1",
+                  "title": "备款",
+                  "sortOrder": 2,
+                  "status": "RUNNING"
+                },
+                "refresh": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "sub-step",
+        "type": "subscribe",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+        "afterSeq": "0"
+      },
+      {
+        "id": "sub-step",
+        "type": "reply",
+        "reply": {
+          "type": "subscribe",
+          "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1"
+        }
+      },
+      {
+        "type": "task-event",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+        "offset": "1",
+        "details": {
+          "event": {
+            "kind": "STEP_OUTPUT",
+            "operationId": "op-check",
+            "outputSeq": "1",
+            "type": "runtime.thinking",
+            "payload": {
+              "source": "domain-agent",
+              "sourceType": "think",
+              "type": "think",
+              "thinkTitle": "核对两份账表"
+            }
+          }
+        }
+      },
+      {
+        "id": "unsub-step",
+        "type": "unsubscribe",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1"
+      },
+      {
+        "type": "task-event",
+        "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+        "offset": "4",
+        "details": {
+          "event": {
+            "kind": "STEP_OUTPUT",
+            "outputSeq": "4",
+            "refresh": true
+          }
+        }
+      }
+    ],
+    "retraction": {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+      "offset": "5",
+      "details": {
+        "event": {
+          "kind": "STEP_OUTPUT",
+          "operationId": "op-check",
+          "outputSeq": "5",
+          "type": "runtime.card",
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "workbench.step_card",
+            "cardId": "case-page",
+            "purpose": "SAAS",
+            "action": "REMOVE",
+            "outputSeq": "5"
+          }
+        }
+      }
+    }
   },
   "paths": {
     "/v1/chat/tasks": {
       "get": {
+        "tags": [
+          "前端"
+        ],
         "operationId": "listWorkbenchTasks",
         "summary": "查询我的任务",
+        "description": "在成员范围内精确筛选；默认创建时间倒序。登记的扩展字段才可查。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
-          {
-            "name": "offset",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0,
-              "default": 0
-            },
-            "description": "从第几条记录起读，从 0 开始。"
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
-            },
-            "description": "最多返回多少条；过程按操作分页。"
-          },
           {
             "name": "relation",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "string",
               "enum": [
@@ -45,300 +211,290 @@
                 "PARTICIPANT"
               ],
               "default": "ALL"
-            },
-            "description": "与当前用户的关系。"
+            }
           },
           {
             "name": "status",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            },
-            "description": "整单状态。"
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "RUNNING",
+                "WAITING_HUMAN",
+                "PAUSED",
+                "FAILED",
+                "COMPLETED",
+                "TERMINATED"
+              ]
+            }
           },
           {
-            "name": "l1",
+            "name": "appId",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            },
-            "description": "一级分类 ID。"
-          },
-          {
-            "name": "l2",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            },
-            "description": "二级分类 ID，与 l3 取交集。"
-          },
-          {
-            "name": "l3",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            },
-            "description": "三级分类 ID。"
-          },
-          {
-            "name": "app",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            },
-            "description": "扩展字段查询的来源产品 ID，配合 field 使用。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           },
           {
             "name": "field",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            },
-            "description": "该产品和类别已登记的扩展字段。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           },
           {
             "name": "op",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "string",
               "enum": [
                 "filter",
                 "search",
                 "sort"
-              ],
-              "default": "filter"
-            },
-            "description": "字典允许的匹配、搜索或排序方式。"
+              ]
+            }
           },
           {
             "name": "value",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
-            },
-            "description": "filter/search 必传；filter 按字典类型解析。"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           },
           {
             "name": "direction",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            },
-            "description": "sort 时 desc 降序，其他按升序。"
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "schemaVersion",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "查询我的任务",
+            "description": "一致读",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TaskSummary"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TaskSummary"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
                 },
                 "examples": {
-                  "mine": {
-                    "value": [
-                      {
-                        "channel": "EXTERNAL",
-                        "locale": "zh",
-                        "l1": {
-                          "id": "accounting",
-                          "name": "财务"
-                        },
-                        "sourceProduct": {
-                          "id": "finance",
-                          "name": "财务工作台"
-                        },
-                        "title": "十一月结账",
-                        "status": "PENDING",
-                        "owner": {
-                          "id": "u1",
-                          "name": "王一"
-                        },
-                        "creator": "财务工作台",
-                        "responsibleAgent": {
-                          "id": "ledger-a",
-                          "name": "账务助手 A"
-                        },
-                        "executingAgents": [],
-                        "participants": [
-                          {
-                            "id": "u2",
-                            "name": "李二"
-                          }
-                        ],
-                        "taskId": "task_0123456789abcdef0123456789abcdef",
-                        "assignmentVersion": 1,
-                        "taskVersion": 1,
-                        "createdAt": "2026-11-28T01:00:00Z"
-                      }
-                    ]
-                  },
-                  "empty": {
-                    "value": []
+                  "monthlyClose": {
+                    "value": {
+                      "items": [
+                        {
+                          "taskId": "task_0123456789abcdef0123456789abcdef",
+                          "title": "十一月月结账差复核",
+                          "status": "RUNNING",
+                          "owner": {
+                            "id": "u-lin",
+                            "name": "林会计"
+                          },
+                          "appId": "finance",
+                          "appName": "财务工作台",
+                          "progress": {
+                            "completed": 0,
+                            "total": 2
+                          },
+                          "responsibleAgent": {
+                            "name": "月结主责"
+                          },
+                          "createdAt": "2026-11-30T01:01:00Z"
+                        }
+                      ],
+                      "nextCursor": null
+                    }
                   }
                 }
               }
             }
           },
           "400": {
-            "description": "请求格式或业务字段不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "INVALID_pagination"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E400"
           },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
           }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "数组，无总条数；仅返回当前用户拥有或参与的任务，不预载步骤。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
+        }
       }
     },
     "/v1/chat/tasks/{taskId}": {
       "get": {
+        "tags": [
+          "前端"
+        ],
         "operationId": "getWorkbenchTask",
-        "summary": "读取整单快照",
+        "summary": "读取任务基线",
+        "description": "任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "taskProcess"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "读取整单快照",
+            "description": "一致读",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Task"
                 },
                 "examples": {
-                  "initial": {
+                  "monthlyClose": {
                     "value": {
-                      "channel": "EXTERNAL",
-                      "locale": "zh",
-                      "l1": {
-                        "id": "accounting",
-                        "name": "财务"
-                      },
-                      "sourceProduct": {
-                        "id": "finance",
-                        "name": "财务工作台"
-                      },
-                      "title": "十一月结账",
-                      "status": "PENDING",
-                      "owner": {
-                        "id": "u1",
-                        "name": "王一"
-                      },
-                      "creator": "财务工作台",
-                      "responsibleAgent": {
-                        "id": "ledger-a",
-                        "name": "账务助手 A"
-                      },
-                      "executingAgents": [],
-                      "participants": [
-                        {
-                          "id": "u2",
-                          "name": "李二"
-                        }
-                      ],
                       "taskId": "task_0123456789abcdef0123456789abcdef",
-                      "assignmentVersion": 1,
-                      "taskVersion": 1,
-                      "createdAt": "2026-11-28T01:00:00Z",
-                      "groups": [],
-                      "steps": [],
-                      "currentStepIds": [],
-                      "interactions": [],
-                      "allowedActions": [
-                        "START",
-                        "TERMINATE"
-                      ]
-                    }
-                  },
-                  "waitingParticipant": {
-                    "value": {
-                      "channel": "EXTERNAL",
-                      "locale": "zh",
-                      "l1": {
-                        "id": "accounting",
-                        "name": "财务"
-                      },
-                      "sourceProduct": {
-                        "id": "finance",
-                        "name": "财务工作台"
-                      },
-                      "title": "十一月结账",
+                      "title": "十一月月结账差复核",
                       "status": "RUNNING",
                       "owner": {
-                        "id": "u1",
-                        "name": "王一"
+                        "id": "u-lin",
+                        "name": "林会计"
                       },
-                      "creator": "财务工作台",
+                      "appId": "finance",
+                      "appName": "财务工作台",
+                      "progress": {
+                        "completed": 0,
+                        "total": 2
+                      },
                       "responsibleAgent": {
-                        "id": "ledger-a",
-                        "name": "账务助手 A"
+                        "name": "月结主责"
                       },
-                      "executingAgents": [
-                        {
-                          "id": "ledger-a",
-                          "name": "账务助手 A"
-                        }
-                      ],
+                      "createdAt": "2026-11-30T01:01:00Z",
+                      "locale": "zh",
+                      "creator": {
+                        "type": "PRODUCT",
+                        "id": "finance",
+                        "name": "财务工作台"
+                      },
                       "participants": [
                         {
-                          "id": "u2",
-                          "name": "李二"
+                          "id": "u-zhou",
+                          "name": "周复核"
                         }
                       ],
-                      "taskId": "task_0123456789abcdef0123456789abcdef",
-                      "assignmentVersion": 1,
-                      "taskVersion": 3,
-                      "createdAt": "2026-11-28T01:00:00Z",
+                      "collaboratingAgents": [
+                        {
+                          "name": "对账助手"
+                        }
+                      ],
+                      "executingAgents": [
+                        {
+                          "name": "月结主责"
+                        }
+                      ],
+                      "recommendedSkills": [],
+                      "tags": [],
+                      "extensions": {
+                        "currency": "CNY"
+                      },
+                      "startedAt": "2026-11-30T01:03:00Z",
+                      "elapsedSeconds": 240,
+                      "taskVersion": "3",
+                      "assignmentVersion": "1",
+                      "feedSeq": "5",
+                      "lastTaskOutputSeq": "2",
                       "groups": [
                         {
                           "groupId": "g1",
-                          "title": "账务复核",
-                          "sortOrder": 0,
-                          "removed": false,
+                          "title": "复核",
+                          "sortOrder": 1,
                           "progress": {
                             "completed": 0,
                             "total": 2
@@ -349,418 +505,136 @@
                         {
                           "stepId": "s1",
                           "groupId": "g1",
-                          "title": "核对报表",
-                          "sortOrder": 0,
+                          "title": "核差",
+                          "sortOrder": 1,
                           "status": "WAITING_HUMAN",
-                          "removed": false,
-                          "stepVersion": 2,
-                          "startedAt": "2026-11-28T01:01:00Z",
-                          "elapsedMs": 60000
+                          "waitEventId": "wait-1",
+                          "stepVersion": "2",
+                          "startedAt": "2026-11-30T01:03:00Z",
+                          "lastOutputSeq": "5",
+                          "plannedStart": "2026-11-30T09:03",
+                          "plannedEnd": "2026-11-30T09:59",
+                          "remainingSeconds": 3120
                         },
                         {
                           "stepId": "s2",
                           "groupId": "g1",
-                          "title": "复核差异",
-                          "sortOrder": 1,
+                          "title": "备款",
+                          "sortOrder": 2,
                           "status": "RUNNING",
-                          "removed": false,
-                          "stepVersion": 1,
-                          "startedAt": "2026-11-28T01:01:00Z",
-                          "elapsedMs": 60000
+                          "stepVersion": "1",
+                          "startedAt": "2026-11-30T01:03:00Z",
+                          "lastOutputSeq": "0"
                         }
                       ],
                       "currentStepIds": [
                         "s1",
                         "s2"
                       ],
-                      "interactions": [
-                        {
-                          "interactionId": "i1",
-                          "requestId": "approval1",
-                          "stepId": "s1",
-                          "operationId": "verify",
-                          "questions": [
-                            {
-                              "question": "通过复核？",
-                              "multi_select": false
-                            }
-                          ],
-                          "answerUserIds": [
-                            "u2"
-                          ],
-                          "status": "WAITING"
-                        }
-                      ],
                       "allowedActions": [],
-                      "startedAt": "2026-11-28T01:01:00Z",
-                      "elapsedMs": 60000,
-                      "progress": {
-                        "completed": 0,
-                        "total": 2
-                      }
+                      "plannedStart": "2026-11-30T00:00",
+                      "plannedEnd": "2026-11-30T23:59",
+                      "remainingSeconds": 53520
                     }
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "一致性快照，含当前计划、可见交互和责任人的控制动作。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
-      },
-      "delete": {
-        "operationId": "deleteWorkbenchTask",
-        "summary": "逻辑删除已完成或已终止的任务",
-        "parameters": [
-          {
-            "name": "taskId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "已删除"
-          },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "请求与已提交事实冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TERMINATE_BEFORE_DELETE"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "仅责任人可逻辑删除 COMPLETED / TERMINATED 任务。成功无响应体。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
-      }
-    },
-    "/v1/chat/tasks/{taskId}/events": {
-      "get": {
-        "operationId": "readWorkbenchTaskEvents",
-        "summary": "恢复业务变化",
-        "parameters": [
-          {
-            "name": "taskId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
-          },
-          {
-            "name": "afterVersion",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "default": 0
-            },
-            "description": "不含该版本，仅返回其后的变化。"
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
-            },
-            "description": "最多返回多少条；过程按操作分页。"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "恢复业务变化",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ChangePageItem"
-                  }
-                },
-                "examples": {
-                  "afterTwo": {
-                    "value": [
-                      {
-                        "taskVersion": 3,
-                        "changes": [
-                          {
-                            "type": "step.updated",
-                            "objectId": "s1",
-                            "data": {
-                              "stepId": "s1",
-                              "status": "WAITING_HUMAN"
-                            }
-                          },
-                          {
-                            "type": "interaction.requested",
-                            "objectId": "i1",
-                            "data": {
-                              "interactionId": "i1",
-                              "stepId": "s1"
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "taskVersion": 4,
-                        "changes": [
-                          {
-                            "type": "command.accepted",
-                            "action": "ANSWER"
-                          }
-                        ]
-                      }
-                    ]
                   }
                 }
               }
             }
           },
           "400": {
-            "description": "请求格式或业务字段不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "INVALID_pagination"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E400"
           },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/E401"
           },
           "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "重新读取详情后续接",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "REFRESH_TASK"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E404"
           }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "按 taskVersion 升序补取，不含 afterVersion，不返回执行正文。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
+        }
       }
     },
     "/v1/chat/tasks/{taskId}/process": {
       "get": {
-        "operationId": "getWorkbenchProcess",
-        "summary": "分页读取任务执行详情",
+        "tags": [
+          "前端"
+        ],
+        "operationId": "getWorkbenchTaskProcess",
+        "summary": "任务级过程",
+        "description": "按 startedAt、operationId 稳定分页。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           },
           {
-            "name": "offset",
+            "name": "cursor",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0,
-              "default": 0
-            },
-            "description": "从第几条记录起读，从 0 开始。"
+              "type": "string",
+              "minLength": 1
+            }
           },
           {
             "name": "limit",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
-              "format": "int64",
               "minimum": 1,
-              "maximum": 4,
-              "default": 2
-            },
-            "description": "最多返回多少条；过程按操作分页。"
+              "maximum": 200,
+              "default": 50
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "分页读取任务执行详情",
+            "description": "一致读",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Process"
+                  "$ref": "#/components/schemas/TaskProcess"
                 },
                 "examples": {
-                  "completed": {
+                  "monthlyClose": {
                     "value": {
+                      "scope": "TASK",
                       "operations": [
                         {
-                          "operationId": "plan-report",
-                          "agentId": "ledger-a",
+                          "operationId": "op-plan",
                           "status": "COMPLETED",
-                          "content": "开始规划。",
+                          "content": "先核差，再登记。",
+                          "startedAt": "2026-11-30T01:02:00Z",
+                          "finishedAt": "2026-11-30T01:02:00Z",
                           "parts": [
                             {
+                              "partOrder": 1,
                               "partType": "ANSWER",
                               "sourceType": "message.snapshot",
-                              "contentText": "开始规划。",
+                              "contentText": "先核差，再登记。",
                               "title": "最终回答",
                               "status": "COMPLETED",
                               "channel": "answer",
                               "displayHint": "hidden",
                               "visible": false,
                               "payload": {
-                                "content": "开始规划。",
-                                "serverTimestampMs": 1795827601000
-                              },
-                              "partOrder": 1
+                                "content": "先核差，再登记。",
+                                "serverTimestampMs": 1796000520000
+                              }
                             }
                           ]
                         }
                       ],
-                      "interactions": [],
-                      "lastOutputSeq": 2
+                      "lastOutputSeq": "2",
+                      "nextCursor": null
                     }
                   }
                 }
@@ -768,156 +642,179 @@
             }
           },
           "400": {
-            "description": "请求格式或业务字段不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "INVALID_processPage"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E400"
           },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/E401"
           },
           "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E404"
           }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "任务级操作历史、可见交互、输出水位。不是任务状态版本。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
+        }
       }
     },
     "/v1/chat/tasks/{taskId}/steps/{stepId}/process": {
       "get": {
+        "tags": [
+          "前端"
+        ],
         "operationId": "getWorkbenchStepProcess",
-        "summary": "分页读取步骤执行详情",
+        "summary": "步骤过程与本轮等待",
+        "description": "同一快照的授权 Parts。前端取完所有页，跨操作按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           },
           {
             "name": "stepId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            },
-            "description": "本任务中的稳定步骤 ID。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           },
           {
-            "name": "offset",
+            "name": "cursor",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0,
-              "default": 0
-            },
-            "description": "从第几条记录起读，从 0 开始。"
+              "type": "string",
+              "minLength": 1
+            }
           },
           {
             "name": "limit",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
-              "format": "int64",
               "minimum": 1,
-              "maximum": 4,
-              "default": 2
-            },
-            "description": "最多返回多少条；过程按操作分页。"
+              "maximum": 200,
+              "default": 50
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "分页读取步骤执行详情",
+            "description": "一致读",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Process"
+                  "$ref": "#/components/schemas/StepProcess"
                 },
                 "examples": {
-                  "beforeOutput": {
+                  "monthlyClose": {
                     "value": {
-                      "operations": [],
-                      "interactions": [],
-                      "lastOutputSeq": 0
-                    }
-                  },
-                  "completedStep": {
-                    "value": {
+                      "scope": "STEP",
+                      "stepId": "s1",
+                      "summary": null,
                       "operations": [
                         {
-                          "operationId": "review-final",
-                          "agentId": "ledger-b",
+                          "operationId": "op-check",
                           "status": "COMPLETED",
-                          "content": "无剩余差异。",
+                          "content": "差额 1,200 元。",
+                          "startedAt": "2026-11-30T01:04:00Z",
+                          "finishedAt": "2026-11-30T01:06:00Z",
                           "parts": [
                             {
+                              "partOrder": 1,
+                              "partType": "THINKING",
+                              "sourceType": "think",
+                              "contentText": "核对两份账表",
+                              "title": "思考过程",
+                              "status": "STREAMING",
+                              "channel": "thinking",
+                              "displayHint": "collapsible",
+                              "visible": true,
+                              "payload": {
+                                "source": "domain-agent",
+                                "sourceType": "think",
+                                "type": "think",
+                                "thinkTitle": "核对两份账表",
+                                "serverTimestampMs": 1796000640000
+                              }
+                            },
+                            {
+                              "partOrder": 2,
+                              "partType": "CARD",
+                              "sourceType": "workbench.step_card",
+                              "contentText": null,
+                              "title": "账差明细",
+                              "status": "COMPLETED",
+                              "channel": "card",
+                              "displayHint": "card",
+                              "visible": true,
+                              "payload": {
+                                "source": "domain-agent",
+                                "sourceType": "workbench.step_card",
+                                "cardId": "case-page",
+                                "purpose": "SAAS",
+                                "action": "UPSERT",
+                                "appId": "finance",
+                                "url": "https://finance.example.invalid/cases/17",
+                                "outputSeq": "3"
+                              }
+                            },
+                            {
+                              "partOrder": 3,
+                              "partType": "CARD",
+                              "sourceType": "workbench.step_card",
+                              "contentText": null,
+                              "title": "在途款复核",
+                              "status": "COMPLETED",
+                              "channel": "card",
+                              "displayHint": "card",
+                              "visible": true,
+                              "payload": {
+                                "source": "domain-agent",
+                                "sourceType": "workbench.step_card",
+                                "cardId": "transit-17",
+                                "purpose": "HUMAN",
+                                "action": "UPSERT",
+                                "appId": "finance",
+                                "cardType": "transit-review",
+                                "data": {
+                                  "caseRef": "case-17"
+                                },
+                                "waitEventId": "wait-1",
+                                "outputSeq": "4"
+                              }
+                            },
+                            {
+                              "partOrder": 4,
                               "partType": "ANSWER",
                               "sourceType": "message.snapshot",
-                              "contentText": "无剩余差异。",
+                              "contentText": "差额 1,200 元。",
                               "title": "最终回答",
                               "status": "COMPLETED",
                               "channel": "answer",
                               "displayHint": "hidden",
                               "visible": false,
                               "payload": {
-                                "content": "无剩余差异。",
-                                "serverTimestampMs": 1795827900000
-                              },
-                              "partOrder": 1
+                                "content": "差额 1,200 元。",
+                                "serverTimestampMs": 1796000760000
+                              }
                             }
                           ]
                         }
                       ],
-                      "interactions": [],
-                      "lastOutputSeq": 2
+                      "lastOutputSeq": "5",
+                      "nextCursor": null,
+                      "status": "WAITING_HUMAN",
+                      "stepVersion": "2",
+                      "waitEventId": "wait-1"
                     }
                   }
                 }
@@ -925,77 +822,384 @@
             }
           },
           "400": {
-            "description": "请求格式或业务字段不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "INVALID_processPage"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E400"
           },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/E401"
           },
           "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E404"
           }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "指定步骤的操作历史，可与其他步骤并行；各自独立游标。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
+        }
       }
     },
-    "/v1/chat/tasks/{taskId}/actions": {
-      "post": {
-        "operationId": "submitWorkbenchAction",
-        "summary": "授权并登记待投递命令",
+    "/v1/chat/tasks/{taskId}/events": {
+      "get": {
+        "tags": [
+          "前端"
+        ],
+        "operationId": "readWorkbenchFeed",
+        "summary": "补读任务 feed",
+        "description": "afterFeedSeq 之后的状态与 TASK 输出，不含步骤卡。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "afterFeedSeq",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "一致读",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "nextAfterFeedSeq": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextAfterFeedSeq",
+                    "hasMore"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "monthlyClose": {
+                    "value": {
+                      "items": [
+                        {
+                          "type": "task-event",
+                          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+                          "offset": "5",
+                          "details": {
+                            "event": {
+                              "kind": "STATE_CHANGE",
+                              "taskVersion": "3",
+                              "changes": [
+                                {
+                                  "type": "step.updated",
+                                  "objectId": "s1",
+                                  "data": {
+                                    "status": "WAITING_HUMAN",
+                                    "waitEventId": "wait-1"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ],
+                      "nextAfterFeedSeq": "5",
+                      "hasMore": false
+                    }
+                  },
+                  "executorChange": {
+                    "value": {
+                      "items": [
+                        {
+                          "type": "task-event",
+                          "topicId": "task:task_0123456789abcdef0123456789abcdef",
+                          "offset": "8",
+                          "details": {
+                            "event": {
+                              "kind": "STATE_CHANGE",
+                              "taskVersion": "6",
+                              "changes": [
+                                {
+                                  "type": "step.updated",
+                                  "objectId": "s2",
+                                  "refresh": true,
+                                  "executorsChanged": true
+                                },
+                                {
+                                  "type": "task.updated",
+                                  "objectId": "task_0123456789abcdef0123456789abcdef",
+                                  "refresh": true
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ],
+                      "nextAfterFeedSeq": "8",
+                      "hasMore": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "410": {
+            "$ref": "#/components/responses/E410"
+          }
+        }
+      }
+    },
+    "/v1/chat/tasks/{taskId}/logs": {
+      "get": {
+        "tags": [
+          "前端"
+        ],
+        "operationId": "readWorkbenchLogs",
+        "summary": "公开审计",
+        "description": "不含凭据、私聊或卡片私有数据。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "一致读",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Log"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "monthlyClose": {
+                    "value": {
+                      "items": [
+                        {
+                          "auditId": "audit_007",
+                          "actorType": "AGENT",
+                          "actorName": "月结主责",
+                          "objectType": "TASK",
+                          "objectId": "task_0123456789abcdef0123456789abcdef",
+                          "action": "APPLY_CHANGES",
+                          "outcome": "APPLIED",
+                          "occurredAt": "2026-11-30T01:07:00Z"
+                        }
+                      ],
+                      "nextCursor": "opaque-log-page-2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/v1/chat/tasks/{taskId}/sessions": {
+      "get": {
+        "tags": [
+          "前端"
+        ],
+        "operationId": "listWorkbenchSessions",
+        "summary": "我的任务会话",
+        "description": "仅返回当前用户有效关联。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "一致读",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Session"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "monthlyClose": {
+                    "value": {
+                      "items": [
+                        {
+                          "sessionId": "session_00000000000000000000000000000031",
+                          "taskId": "task_0123456789abcdef0123456789abcdef",
+                          "relationType": "PERSONAL"
+                        }
+                      ],
+                      "nextCursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "前端"
+        ],
+        "operationId": "openWorkbenchSession",
+        "summary": "打开个人讨论",
+        "description": "按任务、用户和 requestId 去重；新键可开新会话。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
           }
         ],
         "requestBody": {
@@ -1003,48 +1207,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Action"
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  }
+                },
+                "required": [
+                  "requestId"
+                ],
+                "additionalProperties": false
               },
               "examples": {
-                "START": {
+                "tx08": {
                   "value": {
-                    "action": "START",
-                    "expectedVersion": 1,
-                    "idempotencyKey": "start-01"
-                  }
-                },
-                "PAUSE": {
-                  "value": {
-                    "action": "PAUSE",
-                    "expectedVersion": 2,
-                    "idempotencyKey": "pause-01"
-                  }
-                },
-                "RESUME": {
-                  "value": {
-                    "action": "RESUME",
-                    "expectedVersion": 5,
-                    "idempotencyKey": "resume-01"
-                  }
-                },
-                "TERMINATE": {
-                  "value": {
-                    "action": "TERMINATE",
-                    "expectedVersion": 2,
-                    "idempotencyKey": "terminate-01"
-                  }
-                },
-                "ANSWER": {
-                  "value": {
-                    "action": "ANSWER",
-                    "expectedVersion": 3,
-                    "idempotencyKey": "answer-01",
-                    "interactionId": "i1",
-                    "answer": {
-                      "label": {
-                        "通过复核？": "通过"
-                      }
-                    }
+                    "requestId": "open-zhou-1"
                   }
                 }
               }
@@ -1052,22 +1232,38 @@
           }
         },
         "responses": {
-          "202": {
-            "description": "授权并登记待投递命令",
+          "200": {
+            "description": "原会话",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "commandId": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Session"
                 },
                 "examples": {
-                  "accepted": {
+                  "tx08": {
                     "value": {
-                      "commandId": "cmd_00000000000000000000000000000005"
+                      "sessionId": "session_00000000000000000000000000000031",
+                      "taskId": "task_0123456789abcdef0123456789abcdef",
+                      "relationType": "PERSONAL"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "新会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "examples": {
+                  "tx08": {
+                    "value": {
+                      "sessionId": "session_00000000000000000000000000000031",
+                      "taskId": "task_0123456789abcdef0123456789abcdef",
+                      "relationType": "PERSONAL"
                     }
                   }
                 }
@@ -1075,147 +1271,75 @@
             }
           },
           "400": {
-            "description": "请求格式或业务字段不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "INVALID_answer"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E400"
           },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/E401"
           },
           "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E404"
           },
           "409": {
-            "description": "请求与已提交事实冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "STALE_TASK_VERSION"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E409"
           }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "写入用户命令和版本事件，不提前更新 Agent 的业务状态。ANSWER 权限按待办判断。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
+        }
       }
     },
-    "/v1/chat/tasks/{taskId}/session": {
+    "/v1/chat/runs": {
       "post": {
-        "operationId": "openWorkbenchSession",
-        "summary": "取得或创建个人任务会话",
-        "parameters": [
-          {
-            "name": "taskId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
-          }
+        "tags": [
+          "前端"
         ],
-        "responses": {
-          "200": {
-            "description": "取得或创建个人任务会话",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "sessionId": {
-                      "type": "string"
+        "operationId": "createChatRun",
+        "summary": "任务私聊或受控动作",
+        "description": "这里只描述已关联任务会话的 Runs 用法。按真实归属和当前主责路由；受理不代表任务变化。TERMINATE/DELETE 需确认凭据。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Run"
+              },
+              "examples": {
+                "question": {
+                  "value": {
+                    "sessionId": "session_00000000000000000000000000000031",
+                    "message": "为什么核差步骤要人工确认？"
+                  }
+                },
+                "start": {
+                  "value": {
+                    "sessionId": "session_00000000000000000000000000000051",
+                    "message": "请启动月结复核。",
+                    "workbenchAction": {
+                      "action": "START",
+                      "requestId": "ctl-chat-01",
+                      "expectedTaskVersion": "1"
                     }
                   }
                 },
-                "examples": {
-                  "own": {
-                    "value": {
-                      "sessionId": "session_11111111111111111111111111111111"
+                "terminate": {
+                  "value": {
+                    "sessionId": "session_owner_close",
+                    "message": "确认终止本任务",
+                    "workbenchAction": {
+                      "action": "TERMINATE",
+                      "requestId": "ctl-stop-01",
+                      "expectedTaskVersion": "3",
+                      "confirmationToken": "1796001120.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
                     }
                   }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "身份未经验证或未获授权",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
                 },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
+                "delete": {
+                  "value": {
+                    "sessionId": "session_owner_close",
+                    "message": "确认删除已完成任务",
+                    "workbenchAction": {
+                      "action": "DELETE",
+                      "requestId": "ctl-delete-01",
+                      "expectedTaskVersion": "8",
+                      "confirmationToken": "1796001600.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
                     }
                   }
                 }
@@ -1223,137 +1347,148 @@
             }
           }
         },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "无请求体，返回当前用户自己的有效关联会话；有则复用。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
-      }
-    },
-    "/v1/chat/tasks/{taskId}/logs": {
-      "get": {
-        "operationId": "readWorkbenchLogs",
-        "summary": "分页查询任务审计日志",
-        "parameters": [
-          {
-            "name": "taskId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "服务端返回的任务 ID。"
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0,
-              "default": 0
-            },
-            "description": "从第几条记录起读，从 0 开始。"
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
-            },
-            "description": "最多返回多少条；过程按操作分页。"
-          }
-        ],
         "responses": {
           "200": {
-            "description": "分页查询任务审计日志",
+            "description": "Run 启动回执；firstSeq 沿用聊天协议",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Log"
-                  }
+                  "$ref": "#/components/schemas/RunAck"
                 },
                 "examples": {
-                  "created": {
-                    "value": [
-                      {
-                        "audit_id": "audit_11111111111111111111111111111111",
-                        "actor_id": "product-a",
-                        "actor_type": "SERVICE",
-                        "object_id": "task_0123456789abcdef0123456789abcdef",
-                        "action_type": "task.created",
-                        "outcome": "ACCEPTED",
-                        "creation_date": "2026-11-28T01:00:00Z"
-                      }
-                    ]
+                  "question": {
+                    "value": {
+                      "runId": "run_00000000000000000000000000000041",
+                      "sessionId": "session_00000000000000000000000000000031",
+                      "userMessageId": "msg_user_00000000000000000000000000000041",
+                      "firstSeq": 12001,
+                      "createdAt": "2026-11-30T01:08:10Z",
+                      "streamTopicId": "chat-run-run_00000000000000000000000000000041"
+                    }
+                  },
+                  "start": {
+                    "value": {
+                      "runId": "run_00000000000000000000000000000052",
+                      "sessionId": "session_00000000000000000000000000000051",
+                      "userMessageId": "msg_user_00000000000000000000000000000052",
+                      "firstSeq": 12002,
+                      "createdAt": "2026-11-30T02:01:00Z",
+                      "streamTopicId": "chat-run-run_00000000000000000000000000000052"
+                    }
                   }
                 }
               }
             }
           },
           "400": {
-            "description": "请求格式或业务字段不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "INVALID_pagination"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
           },
           "403": {
-            "description": "身份未经验证或未获授权",
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/v1/chat/tasks/{taskId}/events/stream": {
+      "get": {
+        "tags": [
+          "前端"
+        ],
+        "operationId": "streamWorkbenchEvents",
+        "summary": "从同一游标续读 SSE",
+        "description": "只订阅一个范围；STEP 必传 stepId；Last-Event-ID 优先于 afterSeq。已开流再遇缺口发 refresh-required 后断开。",
+        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TASK",
+                "STEP"
+              ]
+            }
+          },
+          {
+            "name": "stepId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            }
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同一 WS 信封；id 与 topic offset 相同",
             "content": {
-              "application/json": {
+              "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "type": "string"
                 },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_ACCESS_DENIED"
-                    }
-                  }
-                }
+                "example": "id: 5\nevent: task-event\ndata: {\"type\":\"task-event\",\"topicId\":\"task:task_0123456789abcdef0123456789abcdef\",\"offset\":\"5\",\"details\":{\"event\":{\"kind\":\"STATE_CHANGE\",\"taskVersion\":\"3\",\"changes\":[{\"type\":\"step.updated\",\"objectId\":\"s1\",\"data\":{\"status\":\"WAITING_HUMAN\",\"waitEventId\":\"wait-1\"}}]}}}\n\n"
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
           "404": {
-            "description": "资源不存在、已删除或不可见",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "error": {
-                    "value": {
-                      "code": "TASK_RESOURCE_NOT_FOUND"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/E404"
+          },
+          "410": {
+            "$ref": "#/components/responses/E410"
           }
-        },
-        "tags": [
-          "工作台前端"
-        ],
-        "description": "按时间倒序读取授权任务的审计记录，不包含执行正文。 使用企业身份，不传机机凭据。",
-        "x-identity-provider": "VerifiedWorkbenchIdentity (deployment-specific)"
+        }
       }
     }
   },
@@ -1364,316 +1499,313 @@
         "properties": {
           "taskId": {
             "type": "string",
-            "description": "服务端统一任务标识。"
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
           },
           "status": {
             "type": "string",
             "enum": [
               "PENDING",
               "RUNNING",
-              "PAUSED",
               "WAITING_HUMAN",
-              "TERMINATED",
+              "PAUSED",
               "FAILED",
-              "COMPLETED"
-            ],
-            "description": "当前业务状态。"
-          },
-          "taskVersion": {
-            "type": "integer",
-            "format": "int64",
-            "description": "整单已提交业务版本。"
-          },
-          "assignmentVersion": {
-            "type": "integer",
-            "format": "int64",
-            "description": "责任 Agent 指派版本，交接后更新。"
-          },
-          "channel": {
-            "type": "string",
-            "enum": [
-              "EXTERNAL",
-              "SCHEDULED",
-              "AGENT",
-              "CHAT"
-            ],
-            "description": "触发建单的渠道。"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 300,
-            "description": "面向用户的标题。"
-          },
-          "locale": {
-            "type": "string",
-            "enum": [
-              "zh",
-              "en"
+              "COMPLETED",
+              "TERMINATED"
             ]
-          },
-          "l1": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "l2": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "l3": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "sourceProduct": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "creator": {
-            "type": "string",
-            "description": "创建者展示文字。"
           },
           "owner": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "responsibleAgent": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "executingAgents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            },
-            "description": "当前执行方列表，可为空。"
-          },
-          "participants": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            },
-            "description": "任务参与人；非全部参与人均可答同一待办。"
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "businessCode": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "maxLength": 1000
-          },
-          "progressSummary": {
-            "type": "string",
-            "maxLength": 1000
-          },
-          "collaboratingAgents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            }
-          },
-          "recommendedSkills": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            }
-          },
-          "extensions": {
             "type": "object",
-            "properties": {},
-            "additionalProperties": true
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
           },
-          "plannedStart": {
-            "$ref": "#/components/schemas/PlanTime"
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
-          "plannedEnd": {
-            "$ref": "#/components/schemas/PlanTime"
-          },
-          "statusDescription": {
-            "type": "string"
-          },
-          "elapsedMs": {
-            "type": "integer",
-            "format": "int64"
+          "appName": {
+            "type": "string",
+            "minLength": 1
           },
           "progress": {
-            "$ref": "#/components/schemas/Progress"
+            "type": "object",
+            "properties": {
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "completed",
+              "total"
+            ],
+            "additionalProperties": false
+          },
+          "responsibleAgent": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
           },
           "createdAt": {
-            "type": "string"
-          },
-          "startedAt": {
-            "type": "string"
-          },
-          "finishedAt": {
-            "type": "string"
-          },
-          "remainingSeconds": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "schemaVersion": {
-            "type": "string"
-          }
-        }
-      },
-      "Named": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name"
-        ]
-      },
-      "PlanTime": {
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "string"
-          },
-          "zone": {
-            "type": "string"
-          },
-          "precision": {
             "type": "string",
-            "enum": [
-              "DAY",
-              "HOUR",
-              "MINUTE"
-            ]
+            "format": "date-time"
           }
         },
         "required": [
-          "value",
-          "zone",
-          "precision"
-        ]
-      },
-      "Progress": {
-        "type": "object",
-        "properties": {
-          "completed": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64"
-          }
-        },
-        "required": [
-          "completed",
-          "total"
-        ]
+          "taskId",
+          "title",
+          "status",
+          "owner",
+          "appId",
+          "appName",
+          "progress",
+          "responsibleAgent",
+          "createdAt"
+        ],
+        "additionalProperties": false
       },
       "Error": {
         "type": "object",
         "properties": {
           "code": {
-            "type": "string"
-          },
-          "expectedFrameNo": {
-            "type": "integer",
-            "format": "int64",
-            "description": "FRAME_GAP 时给出下一期望输入帧号。"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           }
         },
         "required": [
           "code"
-        ]
+        ],
+        "additionalProperties": true
       },
       "Task": {
         "type": "object",
         "properties": {
           "taskId": {
             "type": "string",
-            "description": "服务端统一任务标识。"
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
           },
           "status": {
             "type": "string",
             "enum": [
               "PENDING",
               "RUNNING",
-              "PAUSED",
               "WAITING_HUMAN",
-              "TERMINATED",
+              "PAUSED",
               "FAILED",
-              "COMPLETED"
-            ],
-            "description": "当前业务状态。"
-          },
-          "taskVersion": {
-            "type": "integer",
-            "format": "int64",
-            "description": "整单已提交业务版本。"
-          },
-          "assignmentVersion": {
-            "type": "integer",
-            "format": "int64",
-            "description": "责任 Agent 指派版本，交接后更新。"
-          },
-          "channel": {
-            "type": "string",
-            "enum": [
-              "EXTERNAL",
-              "SCHEDULED",
-              "AGENT",
-              "CHAT"
-            ],
-            "description": "触发建单的渠道。"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 300,
-            "description": "面向用户的标题。"
-          },
-          "locale": {
-            "type": "string",
-            "enum": [
-              "zh",
-              "en"
+              "COMPLETED",
+              "TERMINATED"
             ]
           },
-          "l1": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "l2": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "l3": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "sourceProduct": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "creator": {
-            "type": "string",
-            "description": "创建者展示文字。"
-          },
           "owner": {
-            "$ref": "#/components/schemas/Named"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "appName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "completed",
+              "total"
+            ],
+            "additionalProperties": false
           },
           "responsibleAgent": {
-            "$ref": "#/components/schemas/Named"
-          },
-          "executingAgents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
             },
-            "description": "当前执行方列表，可为空。"
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "creator": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "PRODUCT",
+                  "USER"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
           },
           "participants": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Named"
-            },
-            "description": "任务参与人；非全部参与人均可答同一待办。"
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "collaboratingAgents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "executingAgents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "recommendedSkills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
           },
           "tags": {
             "type": "array",
@@ -1681,47 +1813,112 @@
               "type": "string"
             }
           },
-          "businessCode": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "maxLength": 1000
-          },
-          "progressSummary": {
-            "type": "string",
-            "maxLength": 1000
-          },
-          "collaboratingAgents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            }
-          },
-          "recommendedSkills": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            }
-          },
           "extensions": {
             "type": "object",
-            "properties": {},
             "additionalProperties": true
           },
-          "plannedStart": {
-            "$ref": "#/components/schemas/PlanTime"
-          },
-          "plannedEnd": {
-            "$ref": "#/components/schemas/PlanTime"
+          "description": {
+            "type": "string"
           },
           "statusDescription": {
             "type": "string"
           },
+          "progressSummary": {
+            "type": "string"
+          },
+          "businessCode": {
+            "type": "string"
+          },
+          "plannedStart": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "北京时间 YYYY-MM-DDTHH:mm",
+            "nullable": true
+          },
+          "plannedEnd": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "北京时间 YYYY-MM-DDTHH:mm",
+            "nullable": true
+          },
+          "remainingSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "elapsedSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "taskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "assignmentVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "feedSeq": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "lastTaskOutputSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
           "groups": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Group"
+              "type": "object",
+              "properties": {
+                "groupId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "sortOrder": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "progress": {
+                  "type": "object",
+                  "properties": {
+                    "completed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "completed",
+                    "total"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "groupId",
+                "title",
+                "sortOrder",
+                "progress"
+              ],
+              "additionalProperties": false
             }
           },
           "steps": {
@@ -1733,90 +1930,74 @@
           "currentStepIds": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
             }
           },
           "allowedActions": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "START",
+                "PAUSE",
+                "RESUME",
+                "TERMINATE",
+                "DELETE"
+              ]
             }
           },
-          "interactions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InteractionView"
-            }
-          },
-          "elapsedMs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "progress": {
-            "$ref": "#/components/schemas/Progress"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "startedAt": {
-            "type": "string"
-          },
-          "finishedAt": {
-            "type": "string"
-          },
-          "remainingSeconds": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "schemaVersion": {
-            "type": "string"
+          "taskProcess": {
+            "$ref": "#/components/schemas/TaskProcess"
           }
-        }
-      },
-      "Group": {
-        "type": "object",
-        "properties": {
-          "groupId": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 100,
-            "description": "面向用户的标题。"
-          },
-          "sortOrder": {
-            "type": "integer",
-            "minimum": 0,
-            "default": 0
-          },
-          "removed": {
-            "type": "boolean"
-          },
-          "progress": {
-            "$ref": "#/components/schemas/Progress"
-          }
-        }
+        },
+        "required": [
+          "taskId",
+          "title",
+          "status",
+          "owner",
+          "appId",
+          "appName",
+          "progress",
+          "responsibleAgent",
+          "createdAt",
+          "taskVersion",
+          "assignmentVersion",
+          "feedSeq",
+          "lastTaskOutputSeq",
+          "groups",
+          "steps",
+          "currentStepIds",
+          "allowedActions"
+        ],
+        "additionalProperties": false
       },
       "Step": {
         "type": "object",
         "properties": {
           "stepId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "groupId": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$",
             "nullable": true
           },
           "title": {
             "type": "string",
-            "maxLength": 100,
-            "description": "面向用户的标题。"
+            "minLength": 1,
+            "maxLength": 100
           },
           "description": {
-            "type": "string"
-          },
-          "renderRef": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "sortOrder": {
             "type": "integer",
@@ -1827,442 +2008,1042 @@
             "enum": [
               "PENDING",
               "RUNNING",
-              "PAUSED",
               "WAITING_HUMAN",
-              "TERMINATED",
+              "PAUSED",
               "FAILED",
               "COMPLETED",
+              "TERMINATED",
               "SKIPPED"
-            ],
-            "description": "当前业务状态。"
-          },
-          "statusDescription": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "executingAgents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Named"
-            },
-            "description": "当前执行方列表，可为空。"
-          },
-          "plannedStart": {
-            "$ref": "#/components/schemas/PlanTime"
-          },
-          "plannedEnd": {
-            "$ref": "#/components/schemas/PlanTime"
-          },
-          "removed": {
-            "type": "boolean"
+            ]
           },
           "stepVersion": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
           },
-          "executorAssignmentVersion": {
-            "type": "integer",
-            "format": "int64"
+          "waitEventId": {
+            "type": "string",
+            "nullable": true
+          },
+          "lastOutputSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "summary": {
+            "type": "string",
+            "nullable": true
           },
           "startedAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "finishedAt": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
-          "elapsedMs": {
-            "type": "integer",
-            "format": "int64"
+          "plannedStart": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "北京时间 YYYY-MM-DDTHH:mm",
+            "nullable": true
+          },
+          "plannedEnd": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "北京时间 YYYY-MM-DDTHH:mm",
+            "nullable": true
           },
           "remainingSeconds": {
             "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "InteractionView": {
-        "type": "object",
-        "properties": {
-          "interactionId": {
+            "minimum": 0
+          },
+          "statusDescription": {
             "type": "string"
-          },
-          "requestId": {
-            "type": "string",
-            "description": "稳定的调用方请求标识。"
-          },
-          "agentId": {
-            "type": "string",
-            "description": "本次操作实际执行者；协作者需显式传入。"
-          },
-          "stepId": {
-            "type": "string"
-          },
-          "operationId": {
-            "type": "string",
-            "description": "同一任务内一次操作的唯一标识。"
-          },
-          "answerUserIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "questions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Question"
-            },
-            "minItems": 1,
-            "maxItems": 64
-          },
-          "status": {
-            "type": "string",
-            "description": "当前业务状态。"
-          },
-          "answer": {
-            "$ref": "#/components/schemas/Answer"
-          }
-        }
-      },
-      "Question": {
-        "type": "object",
-        "properties": {
-          "question": {
-            "type": "string",
-            "maxLength": 512
-          },
-          "multi_select": {
-            "type": "boolean",
-            "default": false
           }
         },
         "required": [
-          "question"
-        ]
-      },
-      "Answer": {
-        "type": "object",
-        "properties": {
-          "label": {
-            "type": "object",
-            "minProperties": 1,
-            "additionalProperties": {
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "minItems": 1,
-                  "maxItems": 128
-                }
-              ]
-            }
-          }
-        },
-        "required": [
-          "label"
+          "stepId",
+          "title",
+          "sortOrder",
+          "status",
+          "stepVersion",
+          "lastOutputSeq"
         ],
         "additionalProperties": false
       },
-      "ChangePageItem": {
+      "TaskProcess": {
         "type": "object",
         "properties": {
-          "taskVersion": {
-            "type": "integer",
-            "format": "int64",
-            "description": "整单已提交业务版本。"
-          },
-          "changes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ChangeNotice"
-            }
-          }
-        },
-        "required": [
-          "taskVersion",
-          "changes"
-        ]
-      },
-      "ChangeNotice": {
-        "type": "object",
-        "properties": {
-          "type": {
+          "scope": {
             "type": "string",
             "enum": [
-              "task.created",
-              "command.accepted",
-              "task.updated",
-              "task.assigned",
-              "group.upsert",
-              "group.removed",
-              "step.upsert",
-              "step.updated",
-              "step.removed",
-              "interaction.requested"
+              "TASK"
             ]
-          },
-          "objectId": {
-            "type": "string"
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "START",
-              "PAUSE",
-              "RESUME",
-              "TERMINATE",
-              "ANSWER"
-            ]
-          },
-          "data": {
-            "type": "object",
-            "properties": {
-              "title": {
-                "type": "string",
-                "maxLength": 300,
-                "description": "面向用户的标题。"
-              },
-              "description": {
-                "type": "string",
-                "maxLength": 1000
-              },
-              "status": {
-                "type": "string",
-                "enum": [
-                  "PENDING",
-                  "RUNNING",
-                  "PAUSED",
-                  "WAITING_HUMAN",
-                  "TERMINATED",
-                  "FAILED",
-                  "COMPLETED"
-                ],
-                "description": "当前业务状态。"
-              },
-              "statusDescription": {
-                "type": "string"
-              },
-              "progressSummary": {
-                "type": "string",
-                "maxLength": 1000
-              },
-              "responsibleAgent": {
-                "$ref": "#/components/schemas/Named"
-              },
-              "executingAgents": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Named"
-                },
-                "description": "当前执行方列表，可为空。"
-              },
-              "groupId": {
-                "type": "string",
-                "nullable": true
-              },
-              "stepId": {
-                "type": "string"
-              },
-              "sortOrder": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "summary": {
-                "type": "string"
-              },
-              "interactionId": {
-                "type": "string"
-              }
-            },
-            "description": "只复制公开字段；部分或全部字段都可能缺失。"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "Process": {
-        "type": "object",
-        "properties": {
-          "lastOutputSeq": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "nextOffset": {
-            "type": "integer",
-            "format": "int64"
           },
           "operations": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "operationId": {
-                  "type": "string"
-                },
-                "agentId": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string"
-                },
-                "content": {
-                  "type": "string"
-                },
-                "parts": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Part"
-                  }
-                }
-              }
+              "$ref": "#/components/schemas/Operation"
             }
           },
-          "interactions": {
+          "lastOutputSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "scope",
+          "operations",
+          "lastOutputSeq",
+          "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "Operation": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "RUNNING",
+              "COMPLETED",
+              "INTERRUPTED"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "parts": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/InteractionView"
+              "$ref": "#/components/schemas/Part"
             }
           }
         },
         "required": [
-          "operations",
-          "interactions",
-          "lastOutputSeq"
-        ]
+          "operationId",
+          "status",
+          "content",
+          "startedAt",
+          "parts"
+        ],
+        "additionalProperties": false
       },
       "Part": {
         "type": "object",
         "properties": {
+          "partOrder": {
+            "type": "integer",
+            "minimum": 0
+          },
           "partType": {
             "type": "string",
-            "nullable": true
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "sourceType": {
             "type": "string",
-            "nullable": true
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "contentText": {
             "type": "string",
             "nullable": true
           },
           "title": {
-            "type": "string",
-            "nullable": true,
-            "description": "面向用户的标题。"
+            "type": "string"
           },
           "status": {
             "type": "string",
-            "nullable": true,
-            "description": "当前业务状态。"
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "channel": {
             "type": "string",
-            "nullable": true,
-            "description": "触发建单的渠道。"
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "displayHint": {
             "type": "string",
-            "nullable": true
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "visible": {
             "type": "boolean"
           },
-          "partOrder": {
-            "type": "integer",
-            "format": "int64"
-          },
           "payload": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        }
-      },
-      "Action": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "START",
-              "PAUSE",
-              "RESUME",
-              "TERMINATE",
-              "ANSWER"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublicCard"
+              },
+              {
+                "type": "object",
+                "additionalProperties": true,
+                "not": {
+                  "type": "object",
+                  "required": [
+                    "sourceType"
+                  ],
+                  "properties": {
+                    "sourceType": {
+                      "type": "string",
+                      "enum": [
+                        "workbench.step_card"
+                      ]
+                    }
+                  }
+                }
+              }
             ]
-          },
-          "expectedVersion": {
-            "type": "integer",
-            "format": "int64",
-            "description": "调用方提交时所见的整单版本。"
-          },
-          "idempotencyKey": {
-            "type": "string",
-            "description": "同一用户对本任务的一次动作键。"
-          },
-          "interactionId": {
-            "type": "string"
-          },
-          "answer": {
-            "$ref": "#/components/schemas/Answer"
           }
         },
         "required": [
-          "action",
-          "expectedVersion",
-          "idempotencyKey"
+          "partOrder",
+          "partType",
+          "sourceType",
+          "contentText",
+          "title",
+          "status",
+          "channel",
+          "displayHint",
+          "visible",
+          "payload"
         ],
-        "description": "仅 ANSWER 要求 interactionId 和 answer；DELETE 不通过此入口。expectedVersion 必须等于当前版本，网络重发须保持整份请求不变。"
+        "additionalProperties": false
+      },
+      "PublicCard": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "domain-agent"
+                ]
+              },
+              "sourceType": {
+                "type": "string",
+                "enum": [
+                  "workbench.step_card"
+                ]
+              },
+              "cardId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "outputSeq": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "REMOVE"
+                ]
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "SAAS",
+                  "HUMAN"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "sourceType",
+              "cardId",
+              "outputSeq",
+              "action",
+              "purpose"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "domain-agent"
+                ]
+              },
+              "sourceType": {
+                "type": "string",
+                "enum": [
+                  "workbench.step_card"
+                ]
+              },
+              "cardId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "outputSeq": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "UPSERT"
+                ]
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "SAAS"
+                ]
+              },
+              "appId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "sourceType",
+              "cardId",
+              "action",
+              "purpose",
+              "appId",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "domain-agent"
+                ]
+              },
+              "sourceType": {
+                "type": "string",
+                "enum": [
+                  "workbench.step_card"
+                ]
+              },
+              "cardId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "outputSeq": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "UPSERT"
+                ]
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "HUMAN"
+                ]
+              },
+              "appId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "cardType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "waitEventId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "sourceType",
+              "cardId",
+              "action",
+              "purpose",
+              "appId",
+              "cardType",
+              "data",
+              "waitEventId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StepProcess": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "STEP"
+            ]
+          },
+          "stepId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "WAITING_HUMAN",
+              "PAUSED",
+              "FAILED",
+              "COMPLETED",
+              "TERMINATED",
+              "SKIPPED"
+            ]
+          },
+          "stepVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "waitEventId": {
+            "type": "string",
+            "nullable": true
+          },
+          "summary": {
+            "type": "string",
+            "nullable": true
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            }
+          },
+          "lastOutputSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "scope",
+          "stepId",
+          "status",
+          "stepVersion",
+          "summary",
+          "operations",
+          "lastOutputSeq",
+          "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "task-event"
+            ]
+          },
+          "topicId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "event": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "STATE_CHANGE"
+                        ]
+                      },
+                      "taskVersion": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]*$"
+                      },
+                      "changes": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/PublicChange"
+                        }
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "taskVersion",
+                      "changes"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "TASK_OUTPUT",
+                          "STEP_OUTPUT"
+                        ]
+                      },
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                      },
+                      "outputSeq": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]*$"
+                      },
+                      "type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                      },
+                      "payload": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/PublicCard"
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "not": {
+                              "type": "object",
+                              "required": [
+                                "sourceType"
+                              ],
+                              "properties": {
+                                "sourceType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "workbench.step_card"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "operationId",
+                      "outputSeq",
+                      "type",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "STEP_OUTPUT"
+                        ]
+                      },
+                      "outputSeq": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]*$"
+                      },
+                      "refresh": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "outputSeq",
+                      "refresh"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "type",
+          "topicId",
+          "offset",
+          "details"
+        ],
+        "additionalProperties": false
+      },
+      "PublicChange": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "objectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "groupId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "nullable": true
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sortOrder": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "RUNNING",
+                  "WAITING_HUMAN",
+                  "PAUSED",
+                  "FAILED",
+                  "COMPLETED",
+                  "TERMINATED",
+                  "SKIPPED"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "nullable": true
+              },
+              "waitEventId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "refresh": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "包含未公开输入时标记；可与已投影的 data 同时出现。"
+          },
+          "executorsChanged": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "仅既有步骤在 upsert/updated 中执行者 ID 集合或授权代数实际变化。无名单，不由 refresh 推断。"
+          }
+        },
+        "required": [
+          "type",
+          "objectId"
+        ],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "not": {
+              "required": [
+                "executorsChanged"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step.updated",
+                  "step.upsert"
+                ]
+              }
+            }
+          }
+        ]
       },
       "Log": {
         "type": "object",
         "properties": {
-          "audit_id": {
-            "type": "string"
+          "auditId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
-          "actor_id": {
-            "type": "string"
+          "actorType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
-          "actor_type": {
-            "type": "string"
+          "actorName": {
+            "type": "string",
+            "minLength": 1
           },
-          "object_id": {
-            "type": "string"
+          "objectType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
-          "action_type": {
-            "type": "string"
+          "objectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
           "outcome": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
           },
-          "creation_date": {
-            "type": "string"
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "auditId",
+          "actorType",
+          "actorName",
+          "objectType",
+          "objectId",
+          "action",
+          "outcome",
+          "occurredAt"
+        ],
+        "additionalProperties": false
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "relationType": {
+            "type": "string",
+            "enum": [
+              "PERSONAL",
+              "SOURCE"
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "sessionId",
+          "relationType"
+        ],
+        "additionalProperties": false
+      },
+      "Run": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workbenchAction": {
+            "$ref": "#/components/schemas/WorkbenchAction"
+          }
+        },
+        "required": [
+          "sessionId",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "WorkbenchAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "START",
+                  "PAUSE",
+                  "RESUME"
+                ]
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "expectedTaskVersion": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              }
+            },
+            "required": [
+              "action",
+              "requestId",
+              "expectedTaskVersion"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "TERMINATE",
+                  "DELETE"
+                ]
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "expectedTaskVersion": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "confirmationToken": {
+                "type": "string",
+                "minLength": 1,
+                "writeOnly": true,
+                "pattern": "^[0-9]{1,12}\\.[A-Za-z0-9_-]{43}$",
+                "description": "可信界面在明确确认后经服务端签发；绑定用户、会话、任务、动作、请求号、版本及指派，5 分钟有效。"
+              }
+            },
+            "required": [
+              "action",
+              "requestId",
+              "expectedTaskVersion",
+              "confirmationToken"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "RunAck": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "userMessageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "firstSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "streamTopicId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "runId",
+          "sessionId",
+          "userMessageId",
+          "firstSeq",
+          "createdAt",
+          "streamTopicId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "格式或参数不合法",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E401": {
+        "description": "缺少可信身份",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "资源不存在或不可见",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E410": {
+        "description": "请求范围回放过期，重读快照",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409": {
+        "description": "幂等、状态、版本或序号冲突",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "已识别但未获授权",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E503": {
+        "description": "当前责任 Agent 缺少技能映射",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
           }
         }
       }
     }
-  },
-  "tags": [
-    {
-      "name": "工作台前端",
-      "externalDocs": {
-        "url": "../workbench-frontend-integration.md",
-        "description": "完整接入示例"
-      },
-      "description": "使用部署端已验证的企业用户身份；不接受从表单选择租户或用户。"
-    }
-  ],
-  "servers": [
-    {
-      "url": "/",
-      "description": "当前 ChatService 部署的业务入口；Agent 命令操作使用其独立服务器。"
-    }
-  ]
+  }
 }

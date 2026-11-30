@@ -14,7 +14,8 @@ info:
     `ApiErrorResponse.code=ACCESS_DENIED`，调用方必须同时检查响应体结构。
 
     `Cookie` 仅在标注的入口作为请求头内存透传给可信下游。不得把 Cookie、Token 或其他凭据
-    放入请求 body、metadata、事件、URL 或日志。
+    放入请求 body、metadata、事件、URL 或日志。工作台破坏性动作例外：短期确认凭据只出现在
+    Runs 请求的 workbenchAction.confirmationToken 中，不是登录凭证，不得写入日志或转发给 Agent。
 servers:
   - url: /
     description: 当前部署根路径；可由网关 context path 统一前置
@@ -183,6 +184,7 @@ paths:
         父专家范围；实际 assistant skillId 仍记录最终子技能。
 
         `Cookie` 只作为内存请求头快照透传给可信 Runtime，不得出现在 body 或 metadata。
+        已关联任务会话的显式控制走同一路径；完整目标契约与月结示例见 workbench-frontend-v1.json。
       parameters:
         - $ref: '#/components/parameters/OptionalCookie'
       requestBody:
@@ -2990,6 +2992,24 @@ components:
         统一 Run 请求。字段组合由 runMode 和 Interaction 类型共同约束；OpenAPI 结构保留全部可选字段，
         具体组合必须遵循 operation examples 和下方 x-interaction-rules。
       properties:
+        workbenchAction:
+          type: object
+          description: 仅限已关联任务的 NEXT Run。版本为十进制字符串；TERMINATE/DELETE 必须附短期确认凭据，其他动作不带凭据。
+          externalDocs:
+            description: 工作台前端目标契约（含两种确认报文）
+            url: ./workbench-frontend-v1.json
+          additionalProperties: false
+          required: [action, requestId, expectedTaskVersion]
+          properties:
+            action: {type: string, enum: [START, PAUSE, RESUME, TERMINATE, DELETE]}
+            requestId: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.-]{1,128}$'}
+            expectedTaskVersion: {type: string, pattern: '^[1-9][0-9]*$'}
+            confirmationToken: {type: string, writeOnly: true}
+          oneOf:
+            - properties: {action: {type: string, enum: [START, PAUSE, RESUME]}}
+              not: {required: [confirmationToken]}
+            - properties: {action: {type: string, enum: [TERMINATE, DELETE]}}
+              required: [confirmationToken]
         commandId:
           type: string
           maxLength: 128

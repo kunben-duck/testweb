@@ -1,0 +1,135 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.huawei.it.ex.one.application.service.workbench;
+
+import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
+import com.huawei.it.ex.one.domain.auth.UserContext;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+class WorkbenchTaskQueriesTest {
+    private final UserContext u = new UserContext("t", "member", "M");
+    private final WorkbenchQueryReadPort db = mock(WorkbenchQueryReadPort.class);
+    private final WorkbenchPublicOutputReader output = mock(WorkbenchPublicOutputReader.class);
+    private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
+    private final WorkbenchProperties properties = new WorkbenchProperties();
+    private final WorkbenchTaskQueries queries = new WorkbenchTaskQueries(db, output, json, new WorkbenchQueryCursor(json, properties));
+    private final Instant t0 = Instant.parse("2026-11-30T00:00:00Z");
+
+    @Test
+    void mergesStateAndOutputByFeedNotVersionAndFailsClosedOnAHole() {
+        when(db.feedHead(anyMap())).thenReturn(6L);
+        when(db.stateRange(anyMap())).thenReturn(List.of(args("feed_seq", 4, "task_version", 2, "source_event_id", "w", "changes_json",
+                """
+                [{"type":"step.updated","objectId":"s","executorsChanged":true,
+                  "data":{"waitEventId":"w","status":"WAITING_HUMAN","executingAgents":[{"id":"hidden"}]}},
+                 {"type":"step.upsert","objectId":"s2","executorsChanged":"true",
+                  "data":{"waitEventId":"old","status":"WAITING_HUMAN"}}]
+                """)));
+        var e = json.object().put("kind", "TASK_OUTPUT").put("outputSeq", "2");
+        when(output.range(u, "T", null, 2, 4)).thenReturn(List.of(new WorkbenchPublicOutputReader.Event(3, e)));
+        var page = queries.events(u, "T", null, 2, 2);
+        assertThat(page.path("nextAfterFeedSeq").textValue()).isEqualTo("4");
+        assertThat(page.path("hasMore").asBoolean()).isTrue();
+        assertThat(page.at("/items/0/offset").textValue()).isEqualTo("3");
+        assertThat(page.at("/items/1/details/event/taskVersion").textValue()).isEqualTo("2");
+        assertThat(page.at("/items/1/details/event/changes/0/data/waitEventId").textValue()).isEqualTo("w");
+        assertThat(page.at("/items/1/details/event/changes/0/executorsChanged").booleanValue()).isTrue();
+        assertThat(page.at("/items/1/details/event/changes/1/executorsChanged").isMissingNode()).isTrue();
+        assertThat(page.at("/items/1/details/event/changes/1/data/waitEventId").isMissingNode()).isTrue();
+        assertThat(page.toString()).doesNotContain("executingAgents", "hidden");
+        when(output.range(u, "T", null, 2, 4)).thenReturn(List.of());
+        assertThatThrownBy(() -> queries.events(u, "T", null, 2, 2)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+                f -> assertThat(f.status()).isEqualTo(410));
+    }
+
+    @Test
+    void waitingRoundIsIndependentOfOperationPagesAndSharedByDetailAndProcess() {
+        var waiting = args("step_id", "s", "status", "WAITING_HUMAN", "sort_order", 1, "step_version", 9, "last_output_seq", 0);
+        when(db.task(anyMap())).thenReturn(args("creation_date", t0, "status", "RUNNING"));
+        when(db.feedHead(anyMap())).thenReturn(11L);
+        when(db.step(anyMap())).thenReturn(waiting);
+        when(db.steps(anyMap())).thenReturn(List.of(waiting, args("step_id", "s2", "status", "RUNNING", "sort_order", 2)));
+        when(db.previousStates(anyMap())).thenReturn(List.of(
+                args("task_version", 9, "source_event_id", "note", "changes_json",
+                        "[{\"type\":\"step.updated\",\"objectId\":\"s\",\"data\":{\"status\":\"WAITING_HUMAN\"}}]"),
+                args("task_version", 8, "source_event_id", "round-2", "changes_json",
+                        "[{\"type\":\"step.upsert\",\"objectId\":\"s\",\"data\":{\"status\":\"WAITING_HUMAN\",\"waitEventId\":\"round-2\"}}]")));
+        var detail = queries.detail(u, "T", null);
+        var history = queries.process(u, "T", "s", null, 1);
+        assertThat(detail.at("/steps/0/waitEventId").textValue()).isEqualTo("round-2");
+        assertThat(detail.at("/steps/1/waitEventId").isMissingNode()).isTrue();
+        assertThat(history.path("operations")).isEmpty();
+        assertThat(history.path("waitEventId").textValue()).isEqualTo("round-2");
+        verifyNoInteractions(output);
+    }
+
+    @Test
+    void callerIsCheckedBeforeVersionsOrPrivateHistoryAreRead() {
+        when(db.feedHead(anyMap())).thenReturn(null);
+        when(db.stepHead(anyMap())).thenReturn(null);
+        assertThatThrownBy(() -> queries.events(u, "T", "other", Long.MAX_VALUE, 10)).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        assertThatThrownBy(() -> queries.process(u, "T", "s", "bad", 5)).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        verify(db, never()).stateRange(anyMap());
+        verifyNoInteractions(output);
+    }
+
+    @Test
+    void usesOnlySelectedOperationsAndPublicPartsWithNoActiveCards() {
+        when(db.feedHead(anyMap())).thenReturn(9L);
+        when(db.step(anyMap())).thenReturn(args("status", "RUNNING", "summary", null, "step_version", 2, "last_output_seq", 11));
+        when(db.operations(anyMap())).thenReturn(List.of(args("operation_id", "op", "started_at", t0, "status", "RUNNING")));
+        var visible = json.array().add(json.object().put("partType", "ANSWER"));
+        when(output.parts(u, "T", "s", List.of("op"))).thenReturn(Map.of("op", visible));
+        var view = queries.process(u, "T", "s", null, 2);
+        assertThat(view.path("lastOutputSeq").textValue()).isEqualTo("11");
+        assertThat(view.at("/operations/0/parts")).isEqualTo(visible);
+        assertThat(view.has("activeCards")).isFalse();
+        assertThat(view.path("nextCursor").isNull()).isTrue();
+    }
+
+    @Test
+    void listCursorIsBoundToPrincipalFiltersAndSchemaAndSeeksByTypedValue() {
+        properties.setSigningKey("a".repeat(32));
+        when(db.schema(anyMap())).thenReturn(args("schema_version", "1", "definition_json",
+                "{\"amount\":{\"type\":\"number\",\"sort\":true},\"name\":{\"type\":\"text\",\"search\":true}}"));
+        var one = args("task_id", "A", "creation_date", t0, "sort_value", new BigDecimal("2.11"));
+        var two = args("task_id", "B", "creation_date", t0, "sort_value", new BigDecimal("3.22"));
+        when(db.list(anyMap())).thenAnswer(call -> {
+            Map<String, Object> p = call.getArgument(0);
+            assertThat(p).containsEntry("tenant", "t").containsEntry("user", "member").containsEntry("take", 2);
+            assertThat((List<?>)p.get("conditions")).singleElement().isEqualTo(
+                    args("key", "name", "type", "TEXT", "value", "%a!_!%!!%", "search", true));
+            if (p.containsKey("afterId")) {
+                assertThat(p).containsEntry("afterId", "A").containsEntry("afterValue", new BigDecimal("2.11"));
+                return List.of(two);
+            }
+            return List.of(one, two);
+        });
+        var filters = new java.util.HashMap<>(Map.of("search.name", "a_%!", "sort", "amount", "appId", "finance"));
+        var first = queries.list(u, filters, 1);
+        String cursor = first.path("nextCursor").textValue();
+        assertThat(cursor).isNotBlank();
+        filters.put("cursor", cursor);
+        assertThat(queries.list(u, filters, 1).at("/items/0/taskId").textValue()).isEqualTo("B");
+        assertThatThrownBy(() -> queries.list(new UserContext("t", "other", "name"), filters, 1)).hasMessage("INVALID_cursor");
+        filters.put("direction", "desc");
+        assertThatThrownBy(() -> queries.list(u, filters, 1)).hasMessage("INVALID_cursor");
+        assertThatThrownBy(() -> queries.list(u, Map.of("sort", "notRegistered", "appId", "finance"), 1))
+                .hasMessage("INVALID_extensionField");
+    }
+}

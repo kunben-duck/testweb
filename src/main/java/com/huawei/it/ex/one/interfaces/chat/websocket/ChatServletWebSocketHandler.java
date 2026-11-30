@@ -165,6 +165,8 @@ public class ChatServletWebSocketHandler extends TextWebSocketHandler {
         ServletWebSocketOutboundQueue.OfferResult result = connection.outbound().offer(message);
         if (result == ServletWebSocketOutboundQueue.OfferResult.ACCEPTED) {
             scheduleDrain(connectionId, connection, message.notification());
+        } else if (result == ServletWebSocketOutboundQueue.OfferResult.TASK_REFRESH) {
+            throw WorkbenchTaskTopicSubscriptions.slowConsumer();
         } else if (result == ServletWebSocketOutboundQueue.OfferResult.SKIPPED_NOTIFICATION) {
             log.debug("Drop user notification because WebSocket outbound queue is busy");
         } else if (result == ServletWebSocketOutboundQueue.OfferResult.SKIPPED_HEARTBEAT) {
@@ -184,7 +186,8 @@ public class ChatServletWebSocketHandler extends TextWebSocketHandler {
                     .attribute("queueSize", snapshot.queueSize())
                     .attribute("queuedBytes", snapshot.queuedBytes())
                     .build());
-            closeConnection(connectionId, connection, "WS_OUTBOUND_OVERFLOW", CloseStatus.SERVICE_OVERLOAD);
+            closeConnection(connectionId, connection, "TASK_REFRESH_REQUIRED".equals(envelope.code())
+                    ? "TASK_REFRESH_REQUIRED" : "WS_OUTBOUND_OVERFLOW", CloseStatus.SERVICE_OVERLOAD);
         } else {
             log.debug("Drop WebSocket envelope because connection is closing, connectionId={}, envelopeType={}, topicId={}",
                     connectionId, message.envelopeType(), message.topicId());

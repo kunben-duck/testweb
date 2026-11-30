@@ -17,6 +17,7 @@
 | 显式、Intent 或候选选 Relay 专家 | WS config 后 chat_expert | 最终 roleName，NEW 或 RESUME；[专家](#relay-expert) |
 | `CONTINUE_INTERACTION` 回答或忽略问卷 | DomainAgent HTTP approval-response / Relay WS approval-response | 原下游 session，新 Run；[问卷](#questionnaires) |
 | 活动 Run Stop（含 DomainAgent ASYNC_WAITING） | DomainAgent POST stop-path / Relay stop_all_agents | [停止](#stop) |
+| 工作台任务私聊与受控动作（目标契约） | 从真实任务会话创建 Run，按租户映射当前主责 Agent 的 skillId；出站前复核归属和指派 | 仅服务端可构造可信 workbenchAction 上下文，不从普通 metadata 透传；TERMINATE/DELETE 需明确确认。业务变化由 Agent 另行同步。[来源会话到下游的完整报文](architecture/workbench/workbench-task-redesign.md#tx17) |
 | 尚无活动续跑 Run 的 Ask User Stop | 先取消本地 Interaction，再后台尽力取消下游 | 不向 Agent 提交问卷答案或 ignore |
 | 会话 promote / 历史读取 / 消息 channel | 无对应新增 Agent 请求 | 不修改当前 Binding，不自动在出站 body 中新增 channel |
 

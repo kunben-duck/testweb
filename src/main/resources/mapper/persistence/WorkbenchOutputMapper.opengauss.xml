@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchOutputMapper">
+    <sql id="taskColumns">
+        app_id, responsible_agent_id, status, assignment_version, last_feed_seq, last_task_output_seq,
+        owner_id, task_version
+    </sql>
+    <sql id="stepColumns">
+        status, last_output_seq, executing_agents_json, executor_assignment_version, removed_at
+    </sql>
+    <!-- 只在当前责任人或成员可见时返回未删除任务的权限和水位。 入参：tenant、user、taskId。 -->
+    <select id="visibleTask" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Task">
+        SELECT <include refid="taskColumns"/> FROM fin_ex_wb_task_t t
+        WHERE t.task_id=#{taskId} AND t.tenant_id=#{tenant} AND t.deleted_at IS NULL
+        AND (t.owner_id=#{user} OR EXISTS (SELECT 1 FROM fin_ex_wb_task_member_t m
+            WHERE m.task_id=t.task_id AND m.tenant_id=t.tenant_id AND m.user_id=#{user}))
+    </select>
+    <!-- 步骤输出共享锁定任务；任务输出排他锁定同一行以分配详情流序号。 入参：tenant、taskId、exclusive。 -->
+    <select id="lockTask" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Task">
+        SELECT <include refid="taskColumns"/> FROM fin_ex_wb_task_t
+        WHERE task_id=#{taskId} AND tenant_id=#{tenant} AND deleted_at IS NULL
+        <choose><when test="exclusive">FOR UPDATE</when><otherwise>FOR SHARE</otherwise></choose>
+    </select>
+    <!-- 在任务锁内读取当前参与人，以校验卡片受众；责任人另取自主表。 入参：tenant、taskId。 -->
+    <select id="members" resultType="string">
+        SELECT user_id FROM fin_ex_wb_task_member_t WHERE tenant_id=#{tenant} AND task_id=#{taskId}
+    </select>
+    <sql id="oneStep">SELECT <include refid="stepColumns"/> FROM fin_ex_wb_task_step_t
+        WHERE task_id=#{taskId} AND step_id=#{stepId}</sql>
+    <!-- 读取步骤状态、水位和执行授权，保留移出标志供历史脱敏。 入参：taskId、stepId。 -->
+    <select id="step" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Step">
+        <include refid="oneStep"/>
+    </select>
+    <!-- 排他锁定本步骤，防止两个操作争用同一个步骤展示序号。 入参：taskId、stepId。 -->
+    <select id="lockStep" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Step">
+        <include refid="oneStep"/> FOR UPDATE
+    </select>
+    <!-- 在任务及步骤锁之后锁定操作，读取不可变归属、检查点及输入水位。 入参：key。 -->
+    <select id="lockOperation" resultType="com.huawei.it.ex.one.domain.workbench.WorkbenchTaskOperation">
+        SELECT scope, step_id, agent_id, assignment_version, status, last_frame_no, input_bytes, checkpoint_json
+        FROM fin_ex_wb_task_operation_t WHERE task_id=#{taskId} AND operation_id=#{operationId} FOR UPDATE
+    </select>
+    <!-- 争用任务级唯一操作号；若其他步骤已抢占，由调用方复核原归属。 入参：key。 -->
+    <insert id="reserve">
+        INSERT INTO fin_ex_wb_task_operation_t (task_id,operation_id,scope,step_id,agent_id,assignment_version,status,
+            last_frame_no,content,checkpoint_json,input_bytes,started_at,creation_date,last_update_date)
+        VALUES (#{taskId},#{operationId},#{scope},#{stepId},#{agentId},#{assignment},'RUNNING',0,NULL,'{}',0,
+            #{now},#{now},#{now})
+        ON DUPLICATE KEY UPDATE NOTHING
+    </insert>
+    <!-- 按输入批首帧返回原指纹和回执，不依赖可过期的回放缓存。 入参：key。 -->
+    <select id="receipt" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter$Receipt">
+        SELECT payload_hash,ack_json FROM fin_ex_wb_task_output_frame_t
+        WHERE task_id=#{taskId} AND operation_id=#{operationId} AND first_frame_no=#{firstFrame}
+    </select>
+    <!-- 原子替换操作正文及检查点；只有收到结束事件才写收口时间。 入参：update。 -->
+    <update id="saveOperation">
+        UPDATE fin_ex_wb_task_operation_t SET last_frame_no=#{lastFrame},input_bytes=#{inputBytes},
+        content=#{content},checkpoint_json=#{checkpoint},last_update_date=#{key.now}
+        <if test="finished">,status='COMPLETED',finished_at=#{key.now}</if>
+        WHERE task_id=#{key.taskId} AND operation_id=#{key.operationId} AND status='RUNNING'
+    </update>
+    <!-- 按操作内序号写展示分段；跨批未闭合段续写且保留创建时间。 入参：row。 -->
+    <insert id="savePart">
+        INSERT INTO fin_ex_wb_task_op_part_t (task_id,operation_id,part_order,part_type,source_type,content_text,title,
+            status,channel,display_hint,visible,payload_json,creation_date,last_update_date)
+        VALUES (#{key.taskId},#{key.operationId},#{part.partOrder},#{part.partType},#{part.sourceType},
+            #{part.contentText},#{part.title},#{part.status},#{part.channel},#{part.displayHint},#{part.visible},
+            #{part.payloadJson},#{key.now},#{key.now})
+        ON DUPLICATE KEY UPDATE content_text=EXCLUDED.content_text,payload_json=EXCLUDED.payload_json,
+            title=EXCLUDED.title,status=EXCLUDED.status,last_update_date=EXCLUDED.last_update_date
+    </insert>
+    <!-- 登记不可变的幂等证据和本批展示范围；不可展示的批不占序号。 入参：row。 -->
+    <insert id="insertBatch">
+        INSERT INTO fin_ex_wb_task_output_frame_t (task_id,operation_id,step_id,first_frame_no,last_frame_no,
+            payload_hash,first_output_seq,last_output_seq,first_feed_seq,last_feed_seq,ack_json,events_json,
+            expires_at,creation_date,last_update_date)
+        VALUES (#{key.taskId},#{key.operationId},#{key.stepId},#{key.firstFrame},#{lastFrame},#{hash},#{firstOutput},
+            #{lastOutput},#{firstFeed},#{lastFeed},#{ack},#{events},#{expiresAt},#{key.now},#{key.now})
+    </insert>
+    <!-- 在同一行推进任务输出和详情流水位，不推进业务版本。 入参：row。 -->
+    <update id="advanceTask">
+        UPDATE fin_ex_wb_task_t SET last_feed_seq=#{lastFeed},last_task_output_seq=#{lastOutput},
+            last_update_date=#{key.now} WHERE task_id=#{key.taskId}
+    </update>
+    <!-- 仅推进步骤自己的输出水位，不触碰任务详情流。 入参：row。 -->
+    <update id="advanceStep">
+        UPDATE fin_ex_wb_task_step_t SET last_output_seq=#{lastOutput},last_update_date=#{key.now}
+        WHERE task_id=#{key.taskId} AND step_id=#{key.stepId}
+    </update>
+    <sql id="scope">
+        <choose><when test="stepId != null">step_id=#{stepId}</when><otherwise>step_id IS NULL</otherwise></choose>
+    </sql>
+    <!-- 只取本页操作在指定范围内的持久化分段；卡片还需应用层授权。 入参：taskId、stepId、operations。 -->
+    <select id="parts" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Part">
+        SELECT p.operation_id,p.part_order,p.part_type,p.source_type,p.content_text,p.title,p.status,p.channel,
+            p.display_hint,p.visible,p.payload_json FROM fin_ex_wb_task_op_part_t p JOIN fin_ex_wb_task_operation_t o
+            ON o.task_id=p.task_id AND o.operation_id=p.operation_id
+        WHERE p.task_id=#{taskId} AND <include refid="scope"/> AND p.operation_id IN
+        <foreach collection="operations" item="op" open="(" separator="," close=")">#{op}</foreach>
+        ORDER BY p.operation_id,p.part_order
+    </select>
+    <!-- 限定本步后按卡片 ID 和数值序号取最新修订。撤回及收窄受众参与排序。入参：taskId、stepId、cardId。 -->
+    <select id="latestCard" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Card">
+        SELECT operation_id,agent_id,assignment_version,payload_json FROM (
+            SELECT o.operation_id,o.agent_id,o.assignment_version,p.payload_json,
+                CAST(p.payload_json AS json) -&gt;&gt; 'cardId' AS card_id,
+                CAST(CAST(p.payload_json AS json) -&gt;&gt; 'outputSeq' AS BIGINT) AS output_seq
+            FROM fin_ex_wb_task_operation_t o JOIN fin_ex_wb_task_op_part_t p
+              ON p.task_id=o.task_id AND p.operation_id=o.operation_id
+            WHERE o.task_id=#{taskId} AND o.step_id=#{stepId} AND o.scope='STEP'
+              AND p.part_type='CARD' AND p.source_type='workbench.step_card'
+        ) revisions WHERE card_id=#{cardId} ORDER BY output_seq DESC LIMIT 1
+    </select>
+    <!-- 对本步投影等待进出及实际换权。同批按数组位置裁决，只返回一行权限边界。入参：taskId、stepId。 -->
+    <select id="cardBoundary" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$CardBoundary">
+        WITH task_batches AS (
+            SELECT task_version,source_event_id,CAST(changes_json AS jsonb) AS batch
+            FROM fin_ex_wb_task_event_t WHERE task_id=#{taskId}
+        ), positions AS (
+            SELECT task_version,source_event_id,batch,generate_series(0,jsonb_array_length(batch)-1) AS pos
+            FROM task_batches
+        ), step_changes AS (
+            SELECT c.task_version,c.source_event_id,c.pos,
+                (c.item -&gt; 'executorsChanged') = 'true'::jsonb AS grant_changed,
+                (c.item -&gt; 'data' -&gt; 'status') &lt;&gt; '"WAITING_HUMAN"'::jsonb AS left_wait,
+                (c.item -&gt; 'data' -&gt;&gt; 'status') = 'WAITING_HUMAN'
+                    AND jsonb_typeof(c.item -&gt; 'data' -&gt; 'waitEventId') = 'string'
+                    AND (c.item -&gt; 'data' -&gt;&gt; 'waitEventId') = c.source_event_id AS entered_wait
+            FROM (SELECT task_version,source_event_id,pos,batch -&gt; pos AS item FROM positions) c
+            WHERE (c.item -&gt;&gt; 'objectId')=#{stepId}
+                AND (c.item -&gt;&gt; 'type') IN ('step.updated','step.upsert')
+        )
+        SELECT (SELECT CASE WHEN entered_wait THEN source_event_id END FROM step_changes
+                WHERE entered_wait OR left_wait ORDER BY task_version DESC,pos DESC LIMIT 1) AS wait_event_id,
+            COALESCE(MAX(CASE WHEN grant_changed THEN task_version END),0) AS invalidated_at
+        FROM step_changes
+    </select>
+    <sql id="firstOffset"><choose><when test="stepId != null">first_output_seq</when>
+        <otherwise>first_feed_seq</otherwise></choose></sql>
+    <sql id="lastOffset"><choose><when test="stepId != null">last_output_seq</when>
+        <otherwise>last_feed_seq</otherwise></choose></sql>
+    <!-- 只取与请求区间相交的本范围批次；到期后保留区间但不读回载荷。 入参：range。 -->
+    <select id="outputRange" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Batch">
+        SELECT operation_id,first_output_seq,last_output_seq,<include refid="firstOffset"/> AS start_offset,
+            <include refid="lastOffset"/> AS end_offset,CASE WHEN expires_at &gt; #{now} THEN events_json END AS events_json
+        FROM fin_ex_wb_task_output_frame_t WHERE task_id=#{taskId} AND <include refid="scope"/>
+        AND <include refid="lastOffset"/> &gt; #{after} AND <include refid="firstOffset"/> &lt;= #{through}
+        ORDER BY start_offset
+    </select>
+    <!-- 分批清空到期回放载荷；保留原回执、指纹、正文和撤回标记。 入参：now。 -->
+    <update id="prune">
+        UPDATE fin_ex_wb_task_output_frame_t SET events_json=NULL,last_update_date=#{now}
+        WHERE events_json IS NOT NULL AND expires_at &lt;= #{now} AND (task_id,operation_id,first_frame_no) IN (
+            SELECT task_id,operation_id,first_frame_no FROM fin_ex_wb_task_output_frame_t
+            WHERE events_json IS NOT NULL AND expires_at &lt;= #{now}
+            ORDER BY expires_at,task_id,operation_id,first_frame_no LIMIT 256)
+    </update>
+</mapper>

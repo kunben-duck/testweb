@@ -66,8 +66,8 @@ final class RouteResolutionCoordinator {
         // 显式目标优先；否则 forceReroute 清除续接资格，普通请求才尝试当前专家范围内的 ACTIVE Binding。
         ExplicitRuntimeTarget explicitTarget = preparation.explicitRuntimeTarget();
         if (workbenchTaskBinding != null) {
-            String agent = workbenchTaskBinding.target(preparation.user(), preparation.session().id());
-            if (agent != null) explicitTarget = new ExplicitRuntimeTarget(ExplicitRuntimeTarget.Type.DOMAIN_AGENT, agent);
+            String skillId = workbenchTaskBinding.target(preparation.user(), preparation.session().id());
+            if (skillId != null) explicitTarget = new ExplicitRuntimeTarget(ExplicitRuntimeTarget.Type.DOMAIN_AGENT, skillId);
         }
         if (explicitTarget != null && explicitTarget.domainAgent()) {
             prepareExplicitDomainAgent(preparation, explicitTarget);

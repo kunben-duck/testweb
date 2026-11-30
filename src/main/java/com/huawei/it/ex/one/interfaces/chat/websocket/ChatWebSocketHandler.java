@@ -6,6 +6,7 @@ package com.huawei.it.ex.one.interfaces.chat.websocket;
 
 import com.huawei.it.ex.one.application.config.ChatWebSocketProperties;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
+import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.interfaces.chat.dto.ChatWebSocketEnvelopeDto;
 
@@ -42,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ChatWebSocketHandler implements WebSocketHandler {
     private final ChatWebSocketProtocolService protocolService;
     private final AuthContextProvider auth;
+    private final WorkbenchIdentityTrust verifiedIdentity;
     private final ObjectMapper objectMapper;
     private final ChatWebSocketProperties properties;
 
@@ -51,6 +53,7 @@ public class ChatWebSocketHandler implements WebSocketHandler {
                                 ChatWebSocketProperties properties) {
         this.protocolService = protocolService;
         this.auth = auth;
+        this.verifiedIdentity = new WorkbenchIdentityTrust(auth);
         this.objectMapper = objectMapper;
         this.properties = properties;
     }
@@ -69,15 +72,35 @@ public class ChatWebSocketHandler implements WebSocketHandler {
                     ChatWebSocketEnvelopeDto.error(null, "WS_ORIGIN_FORBIDDEN", "WebSocket Origin 不在允许列表"))))
                     .then(session.close(CloseStatus.POLICY_VIOLATION));
         }
+        if (verifiedIdentity.verified()) {
+            return verifiedIdentity.requireUserReactive()
+                    .onErrorResume(ignored -> rejectIdentity(session).then(Mono.empty()))
+                    .flatMap(user -> open(session, user));
+        }
+        // Existing chat providers do not grant access to workbench subscriptions.
         UserContext user;
         try {
             user = auth.resolve();
+        } catch (RuntimeException ex) {
+            return session.send(Flux.just(toMessage(session,
+                    ChatWebSocketEnvelopeDto.error(null, "WS_AUTH_FAILED", ex.getMessage()))));
+        }
+        return open(session, user);
+    }
+
+    private Mono<Void> rejectIdentity(WebSocketSession session) {
+        return session.send(Flux.just(toMessage(session,
+                ChatWebSocketEnvelopeDto.error(null, "WS_AUTH_FAILED", "Verified user identity required"))))
+                .then(session.close(CloseStatus.POLICY_VIOLATION));
+    }
+
+    private Mono<Void> open(WebSocketSession session, UserContext user) {
+        try {
             protocolService.open(session.getId(), user);
         } catch (RuntimeException ex) {
             return session.send(Flux.just(toMessage(session,
                     ChatWebSocketEnvelopeDto.error(null, "WS_AUTH_FAILED", ex.getMessage()))));
         }
-
         OutboundStreams outbound = new OutboundStreams(Sinks.many().unicast()
                 .onBackpressureBuffer(Queues.<WebSocketMessage>get(properties.normalizedOutboundQueueSize()).get()),
                 Sinks.many().multicast().directBestEffort(), Sinks.empty());
@@ -155,7 +178,11 @@ public class ChatWebSocketHandler implements WebSocketHandler {
     private void emitAccepted(WebSocketSession session, OutboundStreams outbound,
                               UserContext user, ChatWebSocketEnvelopeDto dto) {
         boolean notification = "notification".equals(dto.type());
-        Integer buffered = notification ? outbound.events().scan(Scannable.Attr.BUFFERED) : null;
+        boolean taskEvent = "task-event".equals(dto.type());
+        Integer buffered = notification || taskEvent ? outbound.events().scan(Scannable.Attr.BUFFERED) : null;
+        if (taskEvent && buffered != null && buffered >= Math.max(1, properties.normalizedOutboundQueueSize() - 1)) {
+            throw WorkbenchTaskTopicSubscriptions.slowConsumer();
+        }
         if (notification && buffered != null && buffered > 0) {
             return;
         }
@@ -179,7 +206,9 @@ public class ChatWebSocketHandler implements WebSocketHandler {
         }
         if (result.isFailure()) {
             message.release();
-            closeOverloaded(session, outbound, user);
+            if (taskEvent && result == Sinks.EmitResult.FAIL_OVERFLOW) throw WorkbenchTaskTopicSubscriptions.slowConsumer();
+            closeOverloaded(session, outbound, user, "TASK_REFRESH_REQUIRED".equals(dto.code())
+                    ? CloseStatus.SERVICE_OVERLOAD.withReason("TASK_REFRESH_REQUIRED") : CloseStatus.SERVICE_OVERLOAD);
         }
     }
 
@@ -190,9 +219,13 @@ public class ChatWebSocketHandler implements WebSocketHandler {
     }
 
     private void closeOverloaded(WebSocketSession session, OutboundStreams outbound, UserContext user) {
+        closeOverloaded(session, outbound, user, CloseStatus.SERVICE_OVERLOAD);
+    }
+
+    private void closeOverloaded(WebSocketSession session, OutboundStreams outbound, UserContext user, CloseStatus status) {
         outbound.abort();
         closeSubscriptions(session, outbound, user);
-        session.close(CloseStatus.SERVICE_OVERLOAD).subscribe();
+        session.close(status).subscribe();
     }
 
     private WebSocketMessage toMessage(WebSocketSession session, ChatWebSocketEnvelopeDto dto) {

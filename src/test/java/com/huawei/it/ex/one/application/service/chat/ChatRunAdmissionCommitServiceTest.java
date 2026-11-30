@@ -49,6 +49,38 @@ class ChatRunAdmissionCommitServiceTest {
             new IntentExpertScope("expert-b", "专家B", "expert_b_entry");
 
     @Test
+    void failedActualRunAdmissionRollsBackTheControlTransactionAfterLockingSessionFirst() {
+        Fixture f = fixture();
+        var wb = mock(com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding.class);
+        f.service().setWorkbench(wb);
+        var session = session(null);
+        when(f.sessionService().lockAndReloadForMessageMutation("tenant1", "user1", session)).thenReturn(session);
+        var command = mock(ChatCommand.class);
+        var action = new com.huawei.it.ex.one.domain.chat.WorkbenchAction("START", "key", "1", null);
+        when(command.workbenchAction()).thenReturn(action);
+        when(f.runService().insertRunning(any())).thenThrow(new IllegalStateException("active run"));
+        var tx = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        var status = new org.springframework.transaction.support.SimpleTransactionStatus();
+        when(tx.getTransaction(any())).thenReturn(status);
+        var advice = new org.springframework.transaction.interceptor.TransactionInterceptor();
+        advice.setTransactionManager(tx);
+        var attributes = new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource();
+        attributes.setEmbeddedValueResolver(value -> "10");
+        advice.setTransactionAttributeSource(attributes);
+        var factory = new org.springframework.aop.framework.ProxyFactory(f.service());
+        factory.addAdvice(advice);
+        var service = (ChatRunAdmissionCommitService) factory.getProxy();
+        assertThatThrownBy(() -> service.commit(USER, command, session, "run1", List.of())).hasMessage("active run");
+        var order = org.mockito.Mockito.inOrder(tx, f.sessionService(), wb, f.runService());
+        order.verify(tx).getTransaction(any());
+        order.verify(f.sessionService()).lockAndReloadForMessageMutation("tenant1", "user1", session);
+        order.verify(wb).admit(USER, command, "run1");
+        order.verify(f.runService()).insertRunning(any());
+        order.verify(tx).rollback(status);
+        verify(tx, never()).commit(any());
+    }
+
+    @Test
     void standardAdmissionUsesScopeFromLockedSessionSnapshot() {
         Fixture fixture = fixture();
         ChatSession stale = session(EXPERT_A);

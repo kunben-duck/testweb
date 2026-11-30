@@ -1,0 +1,164 @@
+// OpenAPI structure lives here; wire examples come exclusively from the design ledger.
+import { alternativeAcks, alternatives, blocks, executorPage, live, reads, sections, tx } from './workbench-baseline.mjs';
+
+const str = { type: 'string' }, text = { ...str, minLength: 1 };
+const id = { ...text, maxLength:128, pattern:'^[A-Za-z0-9_.-]{1,128}$' };
+const title = { ...text, maxLength:300 }, stepTitle = { ...text, maxLength:100 };
+const integer = { type: 'integer', minimum: 0 }, bool = { type: 'boolean' };
+const seq = { ...str, pattern: '^(0|[1-9][0-9]*)$' }, positive = { ...str, pattern: '^[1-9][0-9]*$' };
+const date = { ...str, format: 'date-time' }, minute = { ...str, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$', description: '北京时间 YYYY-MM-DDTHH:mm' };
+const dict = { type: 'object', additionalProperties: true };
+const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, ...(required.length && { required }), additionalProperties: false });
+const arr = items => ({ type: 'array', items }), nonempty = items => ({ ...arr(items), minItems: 1 });
+const ref = name => ({ $ref: '#/components/schemas/' + name });
+const enums = (...values) => ({ ...str, enum: values });
+const one = (...schemas) => ({ oneOf: schemas });
+const nullable = schema => ({ ...schema, nullable: true });
+const named = obj({ id, name:text }), display = obj({ name:text }), creator = obj({ type: enums('PRODUCT','USER'), id, name:text });
+const taskStatus = enums('PENDING','RUNNING','WAITING_HUMAN','PAUSED','FAILED','COMPLETED','TERMINATED');
+const stepStatus = enums(...taskStatus.enum, 'SKIPPED');
+const plan = { plannedStart: nullable(minute), plannedEnd: nullable(minute) };
+const edit = { title, description: nullable({ ...str, maxLength:1000 }), statusDescription:nullable({ ...str,maxLength:8192 }),
+  progressSummary: nullable({ ...str, maxLength:1000 }), status: taskStatus, executingAgents: arr(named), owner: named, participants: arr(named),
+  collaboratingAgents: arr(named), recommendedSkills: arr(named), tags: arr(str), extensions: dict, taskContext: nullable(dict),
+  businessCode:nullable({ ...str,maxLength:128 }), agentExecutionStatus:{...text,maxLength:128}, ...plan };
+const create = { ...edit, status: enums('PENDING'), requestId: id, locale: enums('zh','en'), appId: id, appName:{...text,maxLength:256}, creator, responsibleAgent: named };
+const createRequired = 'requestId channel locale appId appName owner responsibleAgent creator title status agentExecutionStatus executingAgents'.split(' ');
+const action = enums('START','PAUSE','RESUME','TERMINATE','DELETE');
+const ctl = { requestId: id, expectedTaskVersion: positive };
+const change = (type, data) => obj({ type: enums(type), data });
+const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,maxLength:8192}), groupId:nullable(id), sortOrder:integer, status:stepStatus,
+  executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), ...plan };
+const baseCard = { type: enums('workbench.step_card'), cardId: id };
+const audience = nonempty(id);
+const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
+const publicBase = {source:enums('domain-agent'),sourceType:enums('workbench.step_card'),cardId:id,outputSeq:positive};
+const publicPayload = one(ref('PublicCard'),{...dict,not:{type:'object',required:['sourceType'],properties:{sourceType:enums('workbench.step_card')}}});
+const frame = one(ref('StepCard'),
+  { ...dict, not: { type:'object', required:['type'], properties:{ type:enums('workbench.step_card') } } });
+const batch = { kind: enums('OUTPUT_FRAMES'), agentId: id, assignmentVersion: positive, operationId: id,
+  firstFrameNo: positive, frames: { ...nonempty(frame), maxItems: 128 } };
+const progress = obj({ completed: integer, total: integer });
+const publicTask = { taskId:id, title, status:taskStatus, owner:named, appId:id, appName:text, progress, responsibleAgent:display, createdAt:date };
+const page = (key, item) => obj({ [key]:arr(item), nextCursor:nullable(str) });
+const process = { operations: arr(ref('Operation')), lastOutputSeq: seq, nextCursor: nullable(str) };
+const wait = { status: stepStatus, stepVersion: positive, waitEventId: nullable(str) };
+const schema = {
+  Create: one(obj({ ...create, channel: enums('EXTERNAL','AGENT','SCHEDULED') }, createRequired),
+    obj({ ...create, channel: enums('CHAT'), taskCreationContext:{...text,maxLength:4096} }, [...createRequired, 'taskCreationContext'])),
+  CreateAck: obj({taskId:id, status:enums('PENDING'), taskVersion:positive, assignmentVersion:positive, feedSeq:positive, referenceToken:text},
+    ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
+  Change: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
+    change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
+    change('group.removed',obj({groupId:id})), ...['step.upsert','step.updated'].map(t => change(t,obj(stepPatch,['stepId']))),
+    change('step.removed',obj({stepId:id}))),
+  StateBatch: obj({kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive,
+    expectedTaskVersion:positive, changes:nonempty(ref('Change'))}),
+  StateAck: obj({ eventId:id, taskVersion:positive, assignmentVersion:positive, feedSeq:positive }),
+  StepCard: one(obj({...baseCard,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
+    obj({...upsert,purpose:enums('SAAS'),title:str,url:{...str,format:'uri',pattern:'^https://'},visibleUserIds:audience},
+      [...Object.keys(upsert),'purpose','url']),
+    obj({...upsert,purpose:enums('HUMAN'),title:str,cardType:id,data:dict,waitEventId:id,visibleUserIds:audience},
+      [...Object.keys(upsert),'purpose','cardType','data','waitEventId','visibleUserIds'])),
+  PublicCard:one(obj({...publicBase,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
+    obj({...publicBase,action:enums('UPSERT'),purpose:enums('SAAS'),appId:id,url:{...str,format:'uri'},title:str},
+      ['source','sourceType','cardId','action','purpose','appId','url']),
+    obj({...publicBase,action:enums('UPSERT'),purpose:enums('HUMAN'),appId:id,cardType:id,data:dict,waitEventId:id,title:str},
+      ['source','sourceType','cardId','action','purpose','appId','cardType','data','waitEventId'])),
+  OutputBatch: one(obj({...batch,scope:enums('TASK'),frames:{...nonempty(frame.oneOf[1]),maxItems:128}}),
+    obj({...batch,scope:enums('STEP'),stepId:id})),
+  OutputAck: obj({lastAcceptedFrameNo:positive,lastOutputSeq:seq,lastFeedSeq:seq},['lastAcceptedFrameNo','lastOutputSeq']),
+  TaskSummary:obj(publicTask),
+  Task:obj({...publicTask, locale:str, creator, participants:arr(named), collaboratingAgents:arr(display), executingAgents:arr(display),
+    recommendedSkills:arr(display), tags:arr(str), extensions:dict, description:str, statusDescription:str, progressSummary:str,
+    businessCode:str, ...plan, remainingSeconds:integer, startedAt:date, finishedAt:date, elapsedSeconds:integer,
+    taskVersion:positive, assignmentVersion:positive, feedSeq:positive,lastTaskOutputSeq:seq,
+    groups:arr(obj({groupId:id,title:stepTitle,sortOrder:integer,progress})), steps:arr(ref('Step')),
+    currentStepIds:arr(id), allowedActions:arr(action), taskProcess:ref('TaskProcess')},
+    [...Object.keys(publicTask),'taskVersion','assignmentVersion','feedSeq','lastTaskOutputSeq','groups','steps','currentStepIds','allowedActions']),
+  Step:obj({stepId:id,groupId:nullable(id),title:stepTitle,description:nullable(str),sortOrder:integer,...wait,lastOutputSeq:seq,summary:nullable(str),
+    startedAt:date,finishedAt:date,...plan,remainingSeconds:integer,statusDescription:str},
+    ['stepId','title','sortOrder','status','stepVersion','lastOutputSeq']),
+  Part:obj({partOrder:integer,partType:id,sourceType:id,contentText:nullable(str),title:str,status:id,channel:id,
+    displayHint:id,visible:bool,payload:publicPayload}),
+  Operation:obj({operationId:id,status:enums('RUNNING','COMPLETED','INTERRUPTED'),content:str,startedAt:date,
+    finishedAt:nullable(date),parts:arr(ref('Part'))}, ['operationId','status','content','startedAt','parts']),
+  TaskProcess:obj({scope:enums('TASK'),...process}),
+  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),...process},
+    ['scope','stepId','status','stepVersion','summary',...Object.keys(process)]),
+  PublicChange:{...obj({type:id,objectId:id,
+    data:obj({groupId:nullable(id),title:text,sortOrder:integer,status:stepStatus,summary:nullable(str),waitEventId:id},[]),
+    refresh:{type:'boolean',enum:[true],description:'包含未公开输入时标记；可与已投影的 data 同时出现。'},
+    executorsChanged:{type:'boolean',enum:[true],description:'仅既有步骤在 upsert/updated 中执行者 ID 集合或授权代数实际变化。无名单，不由 refresh 推断。'}},['type','objectId']),
+    anyOf:[{not:{required:['executorsChanged']}},{properties:{type:enums('step.updated','step.upsert')}}]},
+  Event:obj({type:enums('task-event'),topicId:text,offset:positive,details:obj({event:one(
+    obj({kind:enums('STATE_CHANGE'),taskVersion:positive,changes:arr(ref('PublicChange'))}),
+    obj({kind:enums('TASK_OUTPUT','STEP_OUTPUT'),operationId:id,outputSeq:positive,type:id,payload:publicPayload}),
+    obj({kind:enums('STEP_OUTPUT'),outputSeq:positive,refresh:{type:'boolean',enum:[true]}}))})}),
+  Session:obj({taskId:id,sessionId:id,relationType:enums('PERSONAL','SOURCE')}),
+  Log:obj({auditId:id,actorType:id,actorName:text,objectType:id,objectId:id,action:id,outcome:id,occurredAt:date}),
+  WorkbenchAction:one(obj({action:enums('START','PAUSE','RESUME'),...ctl}),
+    obj({action:enums('TERMINATE','DELETE'),...ctl,confirmationToken:{...text,writeOnly:true,pattern:'^[0-9]{1,12}\\.[A-Za-z0-9_-]{43}$',
+      description:'可信界面在明确确认后经服务端签发；绑定用户、会话、任务、动作、请求号、版本及指派，5 分钟有效。'}})),
+  Run:obj({sessionId:id,message:text,workbenchAction:ref('WorkbenchAction')},['sessionId','message']),
+  RunAck:obj({runId:id,sessionId:id,userMessageId:id,firstSeq:integer,createdAt:date,streamTopicId:text}),
+  Error:{ type:'object',properties:{code:id}, required:['code'], additionalProperties:true },
+};
+const examples = values => Object.fromEntries(Object.entries(values).map(([name,value])=>[name,{value}]));
+const media = (schema, values) => ({ 'application/json': {schema, ...(values && { examples:examples(values) })} });
+const body = (schema, values) => ({required:true,content:media(schema,values)});
+const response = (description,schema,values) => ({description,content:media(schema,values)});
+const examplesFor = (entries, field) => Object.fromEntries(entries.map(t => ['tx'+t.id, t[field]]));
+const p = (name,schema,required=false,where='query') => ({name,in:where,required,schema});
+const pagination = [p('cursor',text),p('limit',{type:'integer',minimum:1,maximum:200,default:50})];
+const limit = pagination[1], task = '/v1/chat/tasks/{taskId}', paths = {};
+function operation(path, method, operationId, summary, description, parameters, requestBody, responses, errors) {
+  const tag = path.includes('/internal/') ? 'Agent' : '前端';
+  const params = [...path.matchAll(/{(\w+)}/g)].map(m=>p(m[1],id,true,'path')).concat(parameters);
+  (paths[path] ??= {})[method] = {tags:[tag],operationId,summary,description,
+    'x-enterprise-authentication': tag === 'Agent' ? '逐请求可信租户、应用、可代理 Agent 和代用户范围；访问原 ACK 仍需授权。' : '企业登录态，按当前租户和用户检查成员、会话及动作权限。',
+    ...(params.length && {parameters:params}), ...(requestBody && {requestBody}), responses:{...responses,...Object.fromEntries(errors.map(n=>[n,{$ref:'#/components/responses/E'+n}]))}};
+}
+const created = [tx[1],tx[16]], sync = tx.filter(t=>t.request.kind), createAcks = examplesFor(created,'response');
+const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','同租户、应用、requestId 去重。CHAT 要求原 Run 建单凭据；重取回执前仍检查授权。',[],
+  body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks)},[400,401,403,409]);
+operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','一次只用一种 kind。原键原内容取原 ACK；新写需当前指派。STEP 卡只由获授权执行方上报。',[],
+  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted}),
+  {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
+    terminated:terminatedAck,deleted:deletedAck,...alternativeAcks})},[400,401,403,404,409,413]);
+function get(path,name,title,description,params,schema,example,errors=[400,401,404]) {
+  operation(path,'get',name,title,description,params,null,{200:response('一致读',schema,{monthlyClose:example})},errors);
+}
+get('/v1/chat/tasks','listWorkbenchTasks','查询我的任务','在成员范围内精确筛选；默认创建时间倒序。登记的扩展字段才可查。',[
+  p('relation',{...enums('ALL','OWNER','PARTICIPANT'),default:'ALL'}),p('status',taskStatus),p('appId',id),
+  p('field',id),p('op',enums('filter','search','sort')),p('value',str),p('sort',id),p('direction',enums('asc','desc')),
+  p('schemaVersion',id),...pagination],page('items',ref('TaskSummary')),reads.list);
+get(task,'getWorkbenchTask','读取任务基线','任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。',
+  [p('include',enums('taskProcess'))],ref('Task'),reads.detail);
+get(task+'/process','getWorkbenchTaskProcess','任务级过程','按 startedAt、operationId 稳定分页。',pagination,ref('TaskProcess'),reads.taskProcess);
+get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。前端取完所有页，跨操作按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。',
+  pagination,ref('StepProcess'),reads.stepProcess);
+get(task+'/events','readWorkbenchFeed','补读任务 feed','afterFeedSeq 之后的状态与 TASK 输出，不含步骤卡。',
+  [p('afterFeedSeq',seq,true),limit],obj({items:arr(ref('Event')),nextAfterFeedSeq:seq,hasMore:bool}),reads.events,[400,401,404,410]);
+paths[task+'/events'].get.responses[200].content['application/json'].examples.executorChange = {value:executorPage};
+get(task+'/logs','readWorkbenchLogs','公开审计','不含凭据、私聊或卡片私有数据。',pagination,page('items',ref('Log')),reads.logs);
+get(task+'/sessions','listWorkbenchSessions','我的任务会话','仅返回当前用户有效关联。',pagination,page('items',ref('Session')),reads.sessions);
+operation(task+'/sessions','post','openWorkbenchSession','打开个人讨论','按任务、用户和 requestId 去重；新键可开新会话。',[],
+  body(obj({requestId:id}),{tx08:tx[8].request}),{201:response('新会话',ref('Session'),{tx08:tx[8].response}),
+    200:response('原会话',ref('Session'),{tx08:tx[8].response})},[400,401,404,409]);
+const [terminate,del] = blocks(sections.confirm);
+operation('/v1/chat/runs','post','createChatRun','任务私聊或受控动作','这里只描述已关联任务会话的 Runs 用法。按真实归属和当前主责路由；受理不代表任务变化。TERMINATE/DELETE 需确认凭据。',[],
+  body(ref('Run'),{question:reads.question,start:tx[17].request,terminate,delete:del}),
+  {200:response('Run 启动回执；firstSeq 沿用聊天协议',ref('RunAck'),{question:reads.run,start:tx[17].response})},[400,401,403,404,409,503]);
+operation(task+'/events/stream','get','streamWorkbenchEvents','从同一游标续读 SSE','只订阅一个范围；STEP 必传 stepId；Last-Event-ID 优先于 afterSeq。已开流再遇缺口发 refresh-required 后断开。',
+  [p('scope',enums('TASK','STEP'),true),p('stepId',id),p('afterSeq',seq),p('Last-Event-ID',seq,false,'header')],null,
+  {200:{description:'同一 WS 信封；id 与 topic offset 相同',content:{'text/event-stream':{schema:str,
+    example:'id: 5\nevent: task-event\ndata: '+JSON.stringify(reads.events.items[0])+'\n\n'}}}},[400,401,404,410]);
+const errors={400:'格式或参数不合法',401:'缺少可信身份',403:'已识别但未获授权',404:'资源不存在或不可见',409:'幂等、状态、版本或序号冲突',
+  410:'请求范围回放过期，重读快照',413:'批大小或操作配额超限',503:'当前责任 Agent 缺少技能映射'};
+export const contract = {openapi:'3.0.3', info:{title:'FinanceEX 智能工作台任务目标契约',version:'1.0',
+  description:'月结目标设计示例，不代表线上实现。认证依赖企业可信转发或登录态，不接受自报身份。'},tags:[{name:'Agent'},{name:'前端'}],
+  'x-workbench-websocket':{path:'/v1/chat/ws',taskOffset:'feedSeq',stepOffset:'outputSeq',examples:live,
+    retraction:blocks(sections.retraction)[0]},paths,
+  components:{schemas:schema,responses:Object.fromEntries(Object.entries(errors).map(([n,d])=>['E'+n,response(d,ref('Error'))]))}};

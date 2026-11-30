@@ -6,191 +6,221 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
-import com.huawei.it.ex.one.application.config.WorkbenchProperties;
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
+import com.huawei.it.ex.one.domain.workbench.WorkbenchChangeKind;
+import com.huawei.it.ex.one.domain.workbench.WorkbenchPlan;
+import com.huawei.it.ex.one.domain.workbench.WorkbenchStatus;
+import com.huawei.it.ex.one.domain.workbench.WorkbenchTask;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class WorkbenchTaskStateChanges {
+    private static final Set<String> PATCH = Set.of("title", "description", "businessCode", "tags", "owner",
+            "participants", "progressSummary", "statusDescription", "executingAgents", "collaboratingAgents",
+            "recommendedSkills", "taskContext", "plannedStart", "plannedEnd", "agentExecutionStatus", "extensions",
+            "status");
+    private final WorkbenchTaskRepository store;
     private final WorkbenchTaskLedger ledger;
-    private final WorkbenchProperties settings;
-    public WorkbenchTaskStateChanges(WorkbenchTaskLedger ledger, WorkbenchProperties settings) {
+    private final WorkbenchTaskExtensions extensions;
+    private final WorkbenchPlanChanges plans;
+    private final WorkbenchTaskJson json;
+
+    public WorkbenchTaskStateChanges(WorkbenchTaskRepository store, WorkbenchTaskLedger ledger,
+            WorkbenchTaskExtensions extensions, WorkbenchPlanChanges plans, WorkbenchTaskJson json) {
+        this.store = store;
         this.ledger = ledger;
-        this.settings = settings;
+        this.extensions = extensions;
+        this.plans = plans;
+        this.json = json;
     }
 
     @Transactional
-    public ObjectNode sync(WorkbenchTaskAccess.Caller c, String taskId, ObjectNode body) {
-        ObjectNode t = ledger.load(c.tenant(), taskId, true);
-        c.app(WorkbenchTaskModel.app(t));
+    public ObjectNode sync(WorkbenchTaskAccess.Caller caller, String taskId, ObjectNode body) {
+        WorkbenchTaskJson.only(body,
+                Set.of("kind", "eventId", "expectedTaskVersion", "assignmentVersion", "agentId", "changes"));
+        String sender = WorkbenchTaskJson.id(body, "agentId");
+        caller.agent(sender);
+        var task = store.lockTask(args("task_id", taskId, "tenant_id", caller.tenant()));
+        if (task == null) {
+            throw WorkbenchTaskJson.missing();
+        }
+        caller.app((String) task.get("app_id"));
         String event = WorkbenchTaskJson.id(body, "eventId");
-        String hash = ledger.json.hash(body);
-        var prior = ledger.db.findEvent(args("taskId", taskId, "caller", c.id(), "eventId", event));
-        if (prior != null) return ledger.replay(prior, hash, "payload_hash", "ack_json");
-        boolean lead = c.grant().agents().contains(WorkbenchTaskModel.agent(t));
-        WorkbenchTaskLedger.assignment(t, body);
-        if (body.has("expectedVersion") && WorkbenchTaskJson.positive(body, "expectedVersion") != t.path("taskVersion").longValue()) {
+        String hash = json.hash(body);
+        var prior = store.findEvent(args("task_id", taskId, "source_event_id", event));
+        if (prior != null) {
+            if (!sender.equals(prior.get("actor_id")) && !sender.equals(task.get("responsible_agent_id"))) {
+                throw WorkbenchTaskJson.denied();
+            }
+            return ledger.replay(prior, hash, "EVENT_CONFLICT");
+        }
+        if (task.get("deleted_at") != null) {
+            throw WorkbenchTaskJson.missing();
+        }
+        var state = WorkbenchSnapshotFields.task(task);
+        if (state.assignment() != WorkbenchTaskJson.positive(body, "assignmentVersion")) {
+            throw WorkbenchTaskJson.conflict("STALE_ASSIGNMENT");
+        }
+        if (state.version() != WorkbenchTaskJson.positive(body, "expectedTaskVersion")) {
             throw WorkbenchTaskJson.conflict("STALE_TASK_VERSION");
         }
-        if (WorkbenchTaskModel.terminal(t)) throw WorkbenchTaskJson.conflict("TERMINAL");
-        ArrayNode changes = WorkbenchTaskJson.items(body, "changes", 128);
-        if (changes.isEmpty()) throw WorkbenchTaskJson.bad("changes");
-        ArrayNode publicChanges = ledger.json.array();
-        boolean planChanged = false;
-        for (int i = 0; i < changes.size(); i++) {
-            JsonNode ch = changes.get(i);
-            String type = WorkbenchTaskJson.text(ch, "type", 64);
-            ObjectNode data = WorkbenchTaskJson.object(ch.path("data"));
-            planChanged |= type.startsWith("step.");
-            if (!lead) requireStepExecutor(c, t, type, data);
-            if (WorkbenchTaskModel.terminal(t)) throw WorkbenchTaskJson.conflict("TERMINAL");
-            if ("task.assigned".equals(type) && i != changes.size() - 1) throw WorkbenchTaskJson.bad("HANDOFF_MUST_BE_LAST");
-            ObjectNode notice = apply(t, c, type, data);
-            publicChanges.add(notice);
-            ledger.audit(taskId, c.id(), "SERVICE", notice.path("objectId").asText(taskId), type);
+        var batch = new WorkbenchPlanChanges.Batch(task, sender, event, new WorkbenchPlan(), Instant.now());
+        var changes = applyBatch(batch, body, caller);
+        plans.validateFinalPlan(batch);
+        checkSettlement(batch);
+        long version = Math.incrementExact(state.version());
+        long feed = Math.incrementExact(WorkbenchSnapshotFields.number(task, "last_feed_seq"));
+        task.putAll(args("task_version", version, "last_feed_seq", feed, "previous", state.version(),
+                "last_update_date", batch.now()));
+        if (store.updateTask(task) != 1) {
+            throw WorkbenchTaskJson.conflict("STALE_TASK_VERSION");
         }
-        if (planChanged) refreshProgress(t);
-        ledger.persist(t);
-        ledger.event(t, c.id(), event, hash, publicChanges);
-        return ledger.ack(t);
+        var ack = json.object().put("eventId", event).put("taskVersion", Long.toString(version))
+                .put("assignmentVersion", task.get("assignment_version").toString())
+                .put("feedSeq", Long.toString(feed));
+        ledger.record(task, new WorkbenchTaskLedger.Event(event, hash, changes, ack), sender, "AGENT", "APPLY_CHANGES");
+        return ack;
     }
-    private void requireStepExecutor(WorkbenchTaskAccess.Caller c, ObjectNode task, String type, ObjectNode data) {
-        boolean questionnaire = "interaction.requested".equals(type);
-        if (!"step.updated".equals(type) && !questionnaire) throw WorkbenchTaskJson.denied();
-        var fields = data.fieldNames();
-        var permitted = java.util.Set.of("stepId", "status", "summary", "statusDescription");
-        if (!questionnaire) {
-            while (fields.hasNext()) if (!permitted.contains(fields.next())) throw WorkbenchTaskJson.denied();
+
+    private ArrayNode applyBatch(WorkbenchPlanChanges.Batch b, ObjectNode body, WorkbenchTaskAccess.Caller caller) {
+        var input = WorkbenchTaskJson.items(body, "changes", 128);
+        if (input.isEmpty()) {
+            throw WorkbenchTaskJson.bad("changes");
         }
-        var step = entity(ledger.db.findStep(args("taskId", task.path("taskId").textValue(), "id", WorkbenchTaskJson.id(data, "stepId"))), true);
-        if (step.path("executorAssignmentVersion").asLong() != task.path("assignmentVersion").asLong()) throw WorkbenchTaskJson.denied();
-        String sender = questionnaire ? WorkbenchTaskJson.id(data, "agentId") : null;
-        for (JsonNode agent : step.path("executingAgents")) {
-            String executor = agent.path("id").asText();
-            if (c.grant().agents().contains(executor) && (sender == null || sender.equals(executor))) return;
+        var result = json.array();
+        b.task().put("last_update_date", b.now());
+        for (int i = 0; i < input.size(); i++) {
+            var change = input.get(i);
+            WorkbenchTaskJson.only(change, Set.of("type", "data"));
+            var data = WorkbenchTaskJson.object(change.get("data"));
+            var current = b.authority().status();
+            var kind = WorkbenchChangeKind.fromWireType(WorkbenchTaskJson.text(change, "type", 64))
+                    .orElseThrow(() -> current.settled() ? WorkbenchTaskJson.conflict("TERMINAL")
+                            : WorkbenchTaskJson.bad("changeType"));
+            if (current.settled() && !kind.permitsStatus(current)) {
+                throw WorkbenchTaskJson.conflict("TERMINAL");
+            }
+            if (kind != WorkbenchChangeKind.TASK_UPDATED) {
+                requirePlacement(kind, current, i, input.size());
+            }
+            var notice = switch (kind) {
+                case GROUP_UPSERT, GROUP_REMOVED -> plans.group(b, kind, data);
+                case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> plans.step(b, kind, data, caller);
+                case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data, caller);
+            };
+            if (kind == WorkbenchChangeKind.TASK_UPDATED) {
+                requirePlacement(kind, b.authority().status(), i, input.size());
+            }
+            result.add(notice);
         }
-        throw WorkbenchTaskJson.denied();
+        return result;
     }
-    private void refreshProgress(ObjectNode t) {
-        Map<String, Object> counts = ledger.db.stepCounts(args("taskId", t.path("taskId").asText()));
-        long total = ((Number)counts.get("total")).longValue();
-        if (total == 0) t.remove("progress");
-        else t.putObject("progress").put("total", total).put("completed", ((Number)counts.get("completed")).longValue());
-    }
-    private ObjectNode apply(ObjectNode t, WorkbenchTaskAccess.Caller c, String type, ObjectNode data) {
-        String id = t.path("taskId").asText();
-        String object = switch (type) {
-            case "task.updated" -> update(t, c, data);
-            case "task.assigned" -> assign(t, c, data);
-            case "group.upsert", "group.removed" -> group(id, data, type.endsWith("removed"));
-            case "step.updated", "step.upsert", "step.removed" -> step(t, data, type);
-            case "interaction.requested" -> interaction(t, c, data);
-            default -> throw WorkbenchTaskJson.bad("changeType");
-        };
-        ObjectNode notice = ledger.json.object().put("type", type).put("objectId", object);
-        // Only copy public deltas: a member may see the state change without seeing the questionnaire.
-        ObjectNode delta = notice.putObject("data");
-        WorkbenchTaskModel.copy(delta, data, "title", "description", "status", "statusDescription", "progressSummary",
-                "responsibleAgent", "executingAgents", "groupId", "stepId", "sortOrder", "summary", "interactionId");
-        return notice;
-    }
-    private String update(ObjectNode t, WorkbenchTaskAccess.Caller c, ObjectNode d) {
-        WorkbenchTaskModel.copy(t, d, "title", "description", "progressSummary", "executingAgents", "participants",
-                "collaboratingAgents", "recommendedSkills", "statusDescription", "plannedStart", "plannedEnd",
-                "agentExecutionStatus", "taskContext", "tags", "extensions");
-        WorkbenchTaskModel.validate(t);
-        if (d.has("status")) WorkbenchTaskModel.transition(t, WorkbenchTaskJson.text(d, "status", 32), false);
-        if (d.has("participants")) ledger.members(t, c);
-        if (d.has("extensions")) ledger.extensions.save(t, c.tenant());
-        String taskId = t.path("taskId").asText();
-        if (WorkbenchTaskModel.terminal(t)) ledger.db.cancelWaits(args("taskId", taskId));
-        return taskId;
-    }
-    private String assign(ObjectNode t, WorkbenchTaskAccess.Caller caller, ObjectNode d) {
-        WorkbenchTaskModel.named(d.path("responsibleAgent"));
-        String target = WorkbenchTaskModel.agent(d);
-        if (settings.getClients().values().stream().noneMatch(grant -> caller.tenant().equals(grant.tenant())
-                && grant.apps().contains(WorkbenchTaskModel.app(t)) && grant.agents().contains(target))) throw WorkbenchTaskJson.bad("UNREGISTERED_AGENT");
-        boolean changed = !target.equals(WorkbenchTaskModel.agent(t));
-        WorkbenchTaskModel.copy(t, d, "responsibleAgent");
-        if (!changed) return t.path("taskId").asText();
-        t.put("assignmentVersion", Math.incrementExact(t.path("assignmentVersion").longValue()));
-        String id = t.path("taskId").asText();
-        ledger.db.cancelWaits(args("taskId", id));
-        return id;
-    }
-    private String group(String task, ObjectNode d, boolean remove) {
-        String id = WorkbenchTaskJson.id(d, "groupId");
-        var key = args("taskId", task, "id", id);
-        ObjectNode g = entity(ledger.db.findGroup(key), remove);
-        if (remove && ledger.db.groupInUse(key) > 0) throw WorkbenchTaskJson.conflict("GROUP_HAS_STEPS");
-        WorkbenchTaskModel.copy(g, d, "groupId", "title", "sortOrder");
-        WorkbenchTaskModel.optionalText(g, "title", 100);
-        if (!g.has("sortOrder")) g.put("sortOrder", 0);
-        g.put("removed", remove);
-        ledger.db.saveGroup(args("taskId", task, "id", id, "sort", order(g), "removed", remove, "json", g.toString()));
-        return id;
-    }
-    private String step(ObjectNode t, ObjectNode d, String type) {
-        String task = t.path("taskId").asText();
-        String id = WorkbenchTaskJson.id(d, "stepId");
-        boolean removed = "step.removed".equals(type);
-        ObjectNode s = entity(ledger.db.findStep(args("taskId", task, "id", id)), !"step.upsert".equals(type));
-        WorkbenchTaskModel.copy(s, d, "stepId", "groupId", "title", "sortOrder", "description", "renderRef", "statusDescription",
-                "summary", "executingAgents", "plannedStart", "plannedEnd");
-        WorkbenchTaskJson.text(s, "title", 100);
-        WorkbenchTaskPlanTime.validate(s);
-        if (s.has("executingAgents")) WorkbenchTaskModel.names(s, "executingAgents");
-        if (d.has("executingAgents")) s.put("executorAssignmentVersion", t.path("assignmentVersion").longValue());
-        String group = s.path("groupId").textValue();
-        if (s.hasNonNull("groupId")) entity(ledger.db.findGroup(args("taskId", task, "id", WorkbenchTaskJson.id(s, "groupId"))), true);
-        if (d.has("status")) WorkbenchTaskModel.transition(s, WorkbenchTaskJson.text(d, "status", 32), true);
-        String status = WorkbenchTaskJson.text(s, "status", 32);
-        long version = s.path("stepVersion").asLong() + 1;
-        s.put("removed", removed).put("stepVersion", version);
-        ledger.db.saveStep(args("taskId", task, "id", id, "sort", order(s), "removed", removed, "group", group,
-                "version", version, "status", status, "json", s.toString()));
-        return id;
-    }
-    private int order(ObjectNode o) {
-        JsonNode n = o.path("sortOrder");
-        if (!n.isIntegralNumber() || !n.canConvertToInt() || n.intValue() < 0) throw WorkbenchTaskJson.bad("sortOrder");
-        return n.intValue();
-    }
-    private ObjectNode entity(String existing, boolean required) {
-        if (existing == null && required) throw WorkbenchTaskJson.missing();
-        ObjectNode n = existing == null ? ledger.json.object() : ledger.json.read(existing);
-        if (n.path("removed").asBoolean()) throw WorkbenchTaskJson.conflict("PLAN_ITEM_REMOVED");
-        return n;
-    }
-    private String interaction(ObjectNode t, WorkbenchTaskAccess.Caller caller, ObjectNode d) {
-        String task = t.path("taskId").asText();
-        String id = WorkbenchTaskJson.id(d, "interactionId");
-        WorkbenchTaskJson.text(d, "interactionId", 64);
-        if (d.has("stepId")) entity(ledger.db.findStep(args("taskId", task, "id", WorkbenchTaskJson.id(d, "stepId"))), true);
-        WorkbenchTaskQuestions.definitions(d);
-        String agent = d.has("agentId") ? WorkbenchTaskJson.id(d, "agentId") : WorkbenchTaskModel.agent(t);
-        caller.agent(agent);
-        if (!WorkbenchTaskModel.agent(t).equals(agent)) requireStepExecutor(caller, t, "interaction.requested", d);
-        if (d.has("operationId")) {
-            var op = ledger.db.operation(args("taskId", task, "operation", WorkbenchTaskJson.id(d, "operationId")));
-            String scope = d.has("stepId") ? "s:" + d.path("stepId").asText() : "task";
-            if (op == null || !scope.equals(op.get("scope_key")) || !agent.equals(op.get("agent_id"))) throw WorkbenchTaskJson.bad("operationId");
+
+    private void requirePlacement(WorkbenchChangeKind kind, WorkbenchStatus status, int index, int size) {
+        var rule = kind.placement(status, index, size);
+        if (rule != WorkbenchChangeKind.Placement.ALLOWED) {
+            throw WorkbenchTaskJson.bad(rule.name());
         }
-        for (JsonNode user : WorkbenchTaskJson.items(d, "answerUserIds", 128)) {
-            if (!user.isTextual()) throw WorkbenchTaskJson.bad("answerUserIds");
-            ledger.requireMember(t, user.textValue());
+    }
+
+    private ObjectNode taskChange(WorkbenchPlanChanges.Batch b, WorkbenchChangeKind kind, ObjectNode data,
+            WorkbenchTaskAccess.Caller caller) {
+        b.requireReporter(kind, null);
+        switch (kind) {
+            case TASK_UPDATED -> patch(b, data, caller);
+            case TASK_ASSIGNED -> handoff(b, data, caller);
+            case TASK_DELETED -> delete(b, data);
+            default -> throw new IllegalArgumentException("Not a task change: " + kind);
         }
-        ledger.db.insertInteraction(args("taskId", task, "id", id, "agent", agent,
-                "assignment", t.path("assignmentVersion").longValue(), "external", WorkbenchTaskJson.id(d, "requestId"),
-                "step", d.path("stepId").textValue(), "operation", d.path("operationId").textValue(), "json", d.toString()));
-        return id;
+        return plans.notice(kind, b.taskId(), data);
+    }
+
+    private void patch(WorkbenchPlanChanges.Batch b, ObjectNode data, WorkbenchTaskAccess.Caller caller) {
+        if (data.isEmpty()) {
+            throw WorkbenchTaskJson.bad("task.updated");
+        }
+        WorkbenchTaskJson.only(data, PATCH);
+        if (data.has("owner")) {
+            caller.user(WorkbenchTaskJson.id(data.path("owner"), "id"));
+        }
+        WorkbenchSnapshotFields.patchTask(b.task(), data);
+        WorkbenchStatus before = b.authority().status();
+        WorkbenchSnapshotFields.transition(b.task(), data, false, b.now());
+        if (before != WorkbenchStatus.FAILED && b.authority().status() == WorkbenchStatus.FAILED) {
+            store.interruptOperations(args("task_id", b.taskId(), "now", b.now()));
+        }
+        if (data.has("participants")) {
+            WorkbenchSnapshotFields.names(data, "participants");
+            ledger.authorizeMembers(caller, data.path("participants"));
+            ledger.replaceMembers(b.task(), data.get("participants"));
+        }
+        if (data.has("extensions")) {
+            extensions.replace(b.task(), extensions.dictionary(b.task()), data.get("extensions"));
+        }
+    }
+
+    private void handoff(WorkbenchPlanChanges.Batch b, ObjectNode data, WorkbenchTaskAccess.Caller caller) {
+        WorkbenchTaskJson.only(data, Set.of("responsibleAgent"));
+        String target = WorkbenchTaskJson.id(data.path("responsibleAgent"), "id");
+        WorkbenchTask state = b.authority();
+        if (!state.leads(target)) {
+            caller.handoff(target);
+            var key = args("task_id", b.taskId());
+            if (!store.openOperations(key).isEmpty()) {
+                throw WorkbenchTaskJson.conflict("HANDOFF_HAS_OPEN_OPERATIONS");
+            }
+            b.task().put("assignment_version", state.assign(target));
+        }
+        WorkbenchSnapshotFields.identity(b.task(), data.path("responsibleAgent"), "responsible_agent");
+    }
+
+    private void delete(WorkbenchPlanChanges.Batch b, ObjectNode data) {
+        WorkbenchTaskJson.only(data, Set.of("requestId"));
+        if (!WorkbenchChangeKind.TASK_DELETED.permitsStatus(b.authority().status())) {
+            throw WorkbenchTaskJson.conflict("TASK_NOT_SETTLED");
+        }
+        var intent = store
+                .deleteIntent(args("task_id", b.taskId(), "request_id", WorkbenchTaskJson.id(data, "requestId"),
+                        "owner_id", b.authority().owner(), "confirmedAfter", b.now().minusSeconds(300)));
+        if (intent == null) {
+            throw WorkbenchTaskJson.denied();
+        }
+        var proof = json.read((String) intent.get("detail_json"));
+        String expiry = proof.path("confirmationExpiresAt").textValue();
+        if (expiry == null || !Instant.parse(expiry).isAfter(b.now())) {
+            throw WorkbenchTaskJson.denied();
+        }
+        if (!proof.path("confirmed").asBoolean(false) || !b.authority()
+                .current(proof.path("expectedTaskVersion").asLong(-1), proof.path("assignmentVersion").asLong(-1))) {
+            throw WorkbenchTaskJson.denied();
+        }
+        b.task().put("deleted_at", b.now());
+    }
+
+    private void checkSettlement(WorkbenchPlanChanges.Batch b) {
+        if (b.task().get("deleted_at") != null) {
+            return;
+        }
+        var status = b.authority().status();
+        var key = args("task_id", b.taskId(), "now", b.now());
+        if (status == WorkbenchStatus.TERMINATED) {
+            key.put("revisedSteps", b.plan().revisedSteps());
+            store.terminateSteps(key);
+            store.interruptOperations(key);
+        } else if (status == WorkbenchStatus.COMPLETED) {
+            var settlement = new WorkbenchTask.Settlement(store.blockedSteps(key), store.openOperations(key));
+            if (!settlement.complete()) {
+                throw WorkbenchTaskFault.unsettled(b.taskId(), b.authority().version(), settlement);
+            }
+        }
     }
 }

@@ -4,6 +4,8 @@
 
 package com.huawei.it.ex.one.infrastructure.notification;
 
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskLive.Topic;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskSignals;
 
 import jakarta.annotation.PostConstruct;
@@ -52,7 +54,11 @@ public final class WorkbenchTaskTopicHints {
         if (hint == null || hint.length() > 256 || hint.startsWith(sender)) return;
         int split = hint.indexOf('/');
         if (split != 36 || !hint.startsWith("task:", split + 1)) return;
-        signals.hint(hint.substring(split + 1));
+        try {
+            signals.hint(Topic.parse(hint.substring(split + 1)).id());
+        } catch (WorkbenchTaskFault ignored) {
+            // Ignore old :process topics and malformed messages on a shared Redis channel.
+        }
     }
     @TransactionalEventListener
     public void send(WorkbenchTaskSignals.Wake wake) {
