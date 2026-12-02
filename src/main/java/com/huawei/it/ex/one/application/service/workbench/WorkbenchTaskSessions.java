@@ -6,7 +6,6 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository.*;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -27,17 +26,15 @@ public class WorkbenchTaskSessions {
     private final WorkbenchConversationRepository store;
     private final ChatSessionFacade chats;
     private final SessionRepository sessions;
-    private final WorkbenchIdentityTrust identity;
     private final TransactionTemplate transactions;
     private final WorkbenchQueryCursor cursors;
 
     public WorkbenchTaskSessions(WorkbenchConversationRepository store, @Lazy ChatSessionFacade chats,
-            SessionRepository sessions, WorkbenchIdentityTrust identity, PlatformTransactionManager manager,
+            SessionRepository sessions, PlatformTransactionManager manager,
             WorkbenchQueryCursor cursors) {
         this.store = store;
         this.chats = chats;
         this.sessions = sessions;
-        this.identity = identity;
         this.cursors = cursors;
         this.transactions = new TransactionTemplate(manager);
     }
@@ -45,14 +42,7 @@ public class WorkbenchTaskSessions {
     public record OpenResult(boolean created, Link session) { }
     public record SessionPage(List<Link> items, String nextCursor) { }
 
-    public void requireVerified() {
-        if (!identity.verified()) throw new WorkbenchTaskFault(403, "VERIFIED_USER_IDENTITY_REQUIRED");
-    }
-
-    boolean verified() { return identity.verified(); }
-
     public OpenResult open(UserContext user, String taskId, String requestId) {
-        requireVerified();
         if (requestId == null || requestId.isBlank() || requestId.length() > 128) throw WorkbenchTaskJson.bad("requestId");
         var key = new OpenKey(user.tenantId(), user.ownerUserId(), taskId, requestId);
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -80,7 +70,6 @@ public class WorkbenchTaskSessions {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SessionPage list(UserContext user, String taskId, String cursor, int limit) {
-        requireVerified();
         requireVisible(user, taskId, false);
         if (limit < 1 || limit > 200) throw WorkbenchTaskJson.bad("limit");
         String scope = cursors.binding(user, "sessions", java.util.Map.of("taskId", taskId));
@@ -119,7 +108,6 @@ public class WorkbenchTaskSessions {
         Link link = store.findLink(new SessionKey(user.tenantId(), user.ownerUserId(), sessionId));
         if (link == null) throw WorkbenchTaskJson.missing();
         if (link.taskId() == null) return null;
-        requireVerified();
         return requireVisible(user, link.taskId(), lockTask);
     }
 }

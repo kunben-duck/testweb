@@ -22,7 +22,6 @@ import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizat
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 import com.huawei.it.ex.one.domain.auth.UserContext;
-import com.huawei.it.ex.one.infrastructure.security.ApplicationAuthContextProvider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -50,7 +49,6 @@ class WorkbenchAuthorizationBoundaryTest {
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final WorkbenchAuthorizationPort port = mock(WorkbenchAuthorizationPort.class);
     private final UserContext user = new UserContext("tenant", "user", "User");
-    private final WorkbenchIdentityTrust trust = new WorkbenchIdentityTrust((VerifiedWorkbenchIdentity) () -> user);
     private final DomainAgentRequest request = new DomainAgentRequest(user, "session", "run", "skill", "remote", "Q",
             List.of(), Map.of("agentId", "injected", "tenant", "untrusted"), RuntimeForwardHeaders.empty());
 
@@ -61,8 +59,8 @@ class WorkbenchAuthorizationBoundaryTest {
         config.setAgentSkillMappings(Map.of("tenant", Map.of("A", "skill"), "other", Map.of("A", "skill")));
     }
 
-    private WorkbenchTaskAccess access(WorkbenchIdentityTrust identity) {
-        return new WorkbenchTaskAccess(config, json, new WorkbenchAgentSkills(config), Optional.of(port), identity);
+    private WorkbenchTaskAccess access() {
+        return new WorkbenchTaskAccess(config, json, new WorkbenchAgentSkills(config), Optional.of(port));
     }
 
     @Test
@@ -70,21 +68,18 @@ class WorkbenchAuthorizationBoundaryTest {
         var access = new WorkbenchTaskAccess(config, json, new WorkbenchAgentSkills(config));
         assertThat(access.authenticate(List.of("tenant")).tenant()).isEqualTo("tenant");
         assertThat(access.issue(request)).isNull();
-        var fixed = new WorkbenchIdentityTrust(new ApplicationAuthContextProvider());
-        assertThatThrownBy(fixed::requireUser).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
-        StepVerifier.create(fixed.requireUserReactive()).expectErrorMessage("VERIFIED_USER_IDENTITY_REQUIRED").verify();
-        when(port.creationApp(new CreationScope(user, "session", "run", "A", "skill"))).thenReturn(Optional.of("app"));
-        assertThat(access(fixed).issue(request)).isNull();
+        verifyNoInteractions(port);
     }
 
     @Test
-    void userCaptureRequiresVerifiedNonblankIdentityAndReactiveSubscriberContext() {
-        assertThat(trust.requireUser()).isEqualTo(user);
+    void userCaptureRequiresNonblankIdentityAndPreservesReactiveSubscriberContext() {
         var current = new AtomicReference<>(user);
-        var captured = new WorkbenchIdentityTrust((VerifiedWorkbenchIdentity) current::get).captureUser();
+        var captured = new WorkbenchIdentityTrust(current::get).captureUser();
+        var webflux = new WorkbenchIdentityTrust(current::get, mock(ReactiveWebApplicationContext.class)).captureUser();
         current.set(null);
         StepVerifier.create(captured).expectNext(user).verifyComplete();
-        var empty = new WorkbenchIdentityTrust((VerifiedWorkbenchIdentity) () -> new UserContext("tenant", " ", "x"));
+        StepVerifier.create(webflux).expectNext(user).verifyComplete();
+        var empty = new WorkbenchIdentityTrust(() -> new UserContext("tenant", " ", "x"));
         assertThatThrownBy(empty::requireUser).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
         var reactive = new WorkbenchIdentityTrust(new VerifiedWorkbenchIdentity() {
             public UserContext resolve() { throw new AssertionError("not a servlet request"); }
@@ -98,7 +93,7 @@ class WorkbenchAuthorizationBoundaryTest {
 
     @Test
     void tenantHeaderUsesTheFullBusinessIdRangeWithoutARegisteredCaller() {
-        var access = access(trust);
+        var access = access();
         for (var tenant : List.of("A", "aB0_.-".repeat(21) + "Z9")) {
             assertThat(access.authenticate(List.of(tenant)).tenant()).isEqualTo(tenant);
         }
@@ -111,7 +106,7 @@ class WorkbenchAuthorizationBoundaryTest {
         var outputs = mock(WorkbenchTaskOutputs.class);
         var ingress = new WorkbenchTaskIngress(changes, outputs, new StaticListableBeanFactory()
                 .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
-        var caller = access(trust).authenticate(List.of("tenant"));
+        var caller = access().authenticate(List.of("tenant"));
         var state = json.object().put("kind", "STATE_CHANGE").put("agentId", "B");
         var frames = json.object().put("kind", "OUTPUT_FRAMES").put("agentId", "C");
         when(changes.sync(caller, "T", state)).thenReturn(state);
@@ -123,7 +118,7 @@ class WorkbenchAuthorizationBoundaryTest {
 
     @Test
     void chatCredentialBindsTenantAppAgentAndUserAtRedemption() throws Exception {
-        var access = access(trust);
+        var access = access();
         var caller = access.authenticate(List.of("tenant"));
         assertThat(access.issue(request)).isNull();
         when(port.creationApp(new CreationScope(user, "session", "run", "A", "skill"))).thenReturn(Optional.of("app"));
@@ -146,12 +141,12 @@ class WorkbenchAuthorizationBoundaryTest {
         String expired = data + "." + encoder.encodeToString(mac.doFinal(("create:" + data).getBytes(StandardCharsets.UTF_8)));
         assertThatThrownBy(() -> access.verify(expired, caller, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
         config.setAgentSkillMappings(Map.of("tenant", Map.of("A", "remapped")));
-        assertThatThrownBy(() -> access(trust).verify(token, caller, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access().verify(token, caller, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
     }
 
     @Test
     void foreignChatCredentialCannotCreateOrRecoverTheLegitimateCreationAck() {
-        var access = access(trust);
+        var access = access();
         when(port.creationApp(new CreationScope(user, "session", "run", "A", "skill"))).thenReturn(Optional.of("app"));
         var body = json.read("""
                 {"channel":"CHAT","appId":"app","appName":"App","requestId":"request","locale":"en","title":"Review",
@@ -193,7 +188,7 @@ class WorkbenchAuthorizationBoundaryTest {
 
     @Test
     void proofsCannotCrossPurposeRunSessionVersionOrDisabledBoundary() {
-        var access = access(trust);
+        var access = access();
         String task = WorkbenchTaskJson.newId("task");
         String ref = access.receipt(task, "a:b", "c");
         String action = access.actionProof(task, "a:b", "c", 1);

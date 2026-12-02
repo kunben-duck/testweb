@@ -5,7 +5,7 @@
 流式事件的事实源、批量落库、Redis 跨实例扇出、WebSocket 队列及跨浏览器恢复原理，参见
 [Chat 流式输出、断点续传与跨浏览器恢复设计](architecture/chat-streaming-and-resume.md)。
 
-智能工作台的[前端手册](architecture/workbench/workbench-frontend-integration.md)与[前端 Swagger](openapi/workbench-frontend-v1.json)描述任务目标契约。工作台用户请求（含订阅）复用对话的 `AuthContextProvider` Bean；固定 `1111` 开发身份会被拒绝。不要在浏览器发送 `X-Tenant-Id`：只有网关向机器建单和同步接口注入此头，它不能选择用户的租户。控制走已关联会话的 Runs，受理不等于状态迁移。任务 topic 用 feedSeq、展开的步骤用本步 outputSeq，WS/SSE 同范围恢复；Run 保留自己的游标。卡片只从授权步骤帧和 Parts 读取。
+智能工作台的[前端手册](architecture/workbench/workbench-frontend-integration.md)与[前端 Swagger](openapi/workbench-frontend-v1.json)描述任务目标契约。工作台用户请求（含订阅）复用对话的 `AuthContextProvider` Bean；无需工作台专用身份接口。不要在浏览器发送 `X-Tenant-Id`：只有网关向机器建单和同步接口注入此头，它不能选择用户的租户。控制走已关联会话的 Runs，受理不等于状态迁移。任务 topic 用 feedSeq、展开的步骤用本步 outputSeq，WS/SSE 同范围恢复；Run 保留自己的游标。卡片只从授权步骤帧和 Parts 读取。
 
 聊天公开接口的 OpenAPI 3.0.3 定义见
 [FinanceEX ChatService OpenAPI](openapi/financeex-chatservice-v1.yaml)。Swagger 文档中的命名 examples
@@ -47,7 +47,7 @@ Binding、澄清/问卷、拒答/候选切换、附件拒绝、异步回填、St
 - 前端只把 `sequence` 当作不透明数字游标，不要自行推算生成方式；服务端以事件表事实源保证同一会话内的恢复顺序。
 - 前端不要传 `tenantId`、`userId`，也不要通过 Header/Query/Body 伪造用户身份；身份由后端请求入口通过 `AuthContextProvider` 从服务端上下文解析一次，后台 run 不会再次读取请求 ThreadLocal。
 - 本文档中的 WebSocket 默认指前端到 FinanceEXChatService 的 `/v1/chat/ws` 连接。FinanceEXChatService 到下游 Relay 使用另一条服务端出站 WebSocket，承载普通问答、Interaction 续接和 stop；前端不直接连接 Relay，也不通过前端 WebSocket 发起 `AgentRuntime.query`。
-- 当前 `ApplicationAuthContextProvider` 直接构造完整 `UserContext`，不再通过配置文件或环境变量模拟 tenant/user；工作台接入时必须由对话实际选用可信企业实现 `VerifiedWorkbenchIdentity`，不使用这个开发占位实现。
+- 当前 `ApplicationAuthContextProvider` 直接构造完整 `UserContext`，不再通过配置文件或环境变量模拟 tenant/user；工作台直接使用对话选中的同一 Provider。默认 `1111` 会让所有请求表现为同一个用户，仅限本地联调；生产必须提供真实登录身份。
 
 ## 内部旁路能力
 

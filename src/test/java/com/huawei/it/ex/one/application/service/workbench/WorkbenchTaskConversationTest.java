@@ -10,7 +10,6 @@ import static org.mockito.Mockito.*;
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository.*;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -31,7 +30,6 @@ class WorkbenchTaskConversationTest {
     final SessionRepository sessions = mock(SessionRepository.class);
     final ChatSessionFacade chats = mock(ChatSessionFacade.class);
     final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
-    final WorkbenchIdentityTrust identity = mock(WorkbenchIdentityTrust.class);
     WorkbenchTaskSessions links;
     final TaskKey key = new TaskKey("t", "u", "T");
 
@@ -39,9 +37,8 @@ class WorkbenchTaskConversationTest {
     void setup() {
         WorkbenchProperties settings = new WorkbenchProperties();
         settings.setSigningKey("a".repeat(32));
-        links = new WorkbenchTaskSessions(db, chats, sessions, identity, tx,
+        links = new WorkbenchTaskSessions(db, chats, sessions, tx,
                 new WorkbenchQueryCursor(new WorkbenchTaskJson(new ObjectMapper()), settings));
-        when(identity.verified()).thenReturn(true);
         when(db.lockTask(key)).thenReturn("T");
         when(db.visibleTask(key)).thenReturn(new Task("T", "u", "A", "RUNNING", 2, 1));
     }
@@ -100,11 +97,12 @@ class WorkbenchTaskConversationTest {
     }
 
     @Test
-    void rejectsDeletedAndUntrustedSessions() {
+    void rejectsDeletedSessionsAndCannotOpenAnotherTenantsTask() {
         doReturn(session("gone", "DELETED")).when(sessions).lockAndFindForMessageMutation("t", "u", "gone");
         assertThatThrownBy(() -> links.lockLive(user, "gone")).hasMessage("TASK_RESOURCE_NOT_FOUND");
-        when(identity.verified()).thenReturn(false);
-        assertThatThrownBy(() -> links.open(user, "T", "id")).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
+        var foreign = new UserContext("other", user.ownerUserId(), "Owner");
+        assertThatThrownBy(() -> links.open(foreign, "T", "id")).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        verifyNoInteractions(chats);
     }
 
     private ChatSession session(String id, String status) {

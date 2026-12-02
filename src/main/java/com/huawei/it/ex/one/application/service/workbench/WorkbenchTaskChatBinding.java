@@ -58,7 +58,6 @@ public class WorkbenchTaskChatBinding {
     /** Check before taking a local Run permit, including when the original Run is still active. */
     @Transactional
     public ChatRunStartResult previous(UserContext user, ChatCommand command) {
-        links.requireVerified();
         validateEnvelope(command);
         links.lockLive(user, command.sessionId());
         Task task = requireOwnedTask(user, command);
@@ -79,7 +78,6 @@ public class WorkbenchTaskChatBinding {
     /** Caller already owns the chat session row. A later failure to insert the Run rolls back this audit. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void admit(UserContext user, ChatCommand command, String runId) {
-        links.requireVerified();
         validateEnvelope(command);
         Task task = requireOwnedTask(user, command);
         if (prior(user, command, task) != null) throw WorkbenchTaskJson.conflict("CONTROL_ALREADY_ADMITTED");
@@ -162,7 +160,6 @@ public class WorkbenchTaskChatBinding {
         links.lockLive(user, request.sessionId());
         Task task = links.linked(user, request.sessionId(), true);
         if (task == null) {
-            if (!links.verified()) return;
             String context = access.issue(request);
             if (context != null) wire.put("taskCreationContext", context);
             return;

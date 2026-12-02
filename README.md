@@ -36,7 +36,7 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 
 新开发人员建议先阅读 [开发导读](docs/onboarding.md)，再按具体需求进入下述分层。
 
-智能工作台目标契约：只有建单和同步两个机器接口信任不可绕过的网关注入的单个 `X-Tenant-Id`。用户入口复用对话的 `AuthContextProvider` Bean，不信任浏览器租户头，固定 `1111` 开发身份不能访问工作台。用户追问及受控动作走已关联会话的 Runs。月结主线的请求、原批 ACK、授权过程和 12 表逐行样本见[工作台入口](docs/architecture/workbench/README.md)。示例不代表现网已启用或联调通过。
+智能工作台目标契约：只有建单和同步两个机器接口信任不可绕过的网关注入的单个 `X-Tenant-Id`。用户入口复用对话的 `AuthContextProvider` Bean，不信任浏览器租户头，默认固定 `1111` 身份仅适合本地单用户调试，生产须使用真实登录身份。用户追问及受控动作走已关联会话的 Runs。月结主线的请求、原批 ACK、授权过程和 12 表逐行样本见[工作台入口](docs/architecture/workbench/README.md)。示例不代表现网已启用或联调通过。
 
 按接入方选择：[产品与 Agent 手册](docs/architecture/workbench/workbench-agent-integration.md)（[Swagger](docs/openapi/workbench-agent-v1.json)）或[前端 HTTP 与 WS 手册](docs/architecture/workbench/workbench-frontend-integration.md)（[Swagger](docs/openapi/workbench-frontend-v1.json)）；另有[完整工作台 Swagger](docs/openapi/workbench-tasks-v1.json)。
 
@@ -203,7 +203,7 @@ Cookie不进入请求体、缓存、事件、metadata、数据库或日志。Age
 可信source run继承策略和占位文案，但不会继承来源run的Runtime启动标记；相似命名的未知下游事件不会因
 包含approval、clarification或confirmation字样而被当作控制事实落库。Intent过程Event仍按既定边界持久化。
 
-租户和用户身份不从前端 Header/Query/Body 透传，统一由请求入口通过 `AuthContextProvider` 从服务端身份上下文解析一次，并以不可变 `UserContext` 传入应用层。系统内部 `user_id/owner_user_id` 写入值统一来自 `UserContext.ownerUserId()`，优先使用企业 `globalUserId`，缺省回退本地开发态 `userId`。应用层、后台 run 和 `boundedElastic` 阻塞线程不会再次读取请求 ThreadLocal。默认 `ApplicationAuthContextProvider` 仅构造普通对话的固定开发身份。工作台接入时，把可信企业实现 `VerifiedWorkbenchIdentity` 选为对话的唯一或首选 `AuthContextProvider` Bean；不能另挂一个工作台专用 Bean，也不能在认证失败时回退到占位身份。
+租户和用户身份不从前端 Header/Query/Body 透传，统一由请求入口通过 `AuthContextProvider` 从服务端身份上下文解析一次，并以不可变 `UserContext` 传入应用层。系统内部 `user_id/owner_user_id` 写入值统一来自 `UserContext.ownerUserId()`，优先使用企业 `globalUserId`，缺省回退本地开发态 `userId`。应用层、后台 run 和 `boundedElastic` 阻塞线程不会再次读取请求 ThreadLocal。工作台直接使用对话选中的 `AuthContextProvider`，无须实现工作台专用接口。默认 `ApplicationAuthContextProvider` 会让所有请求同属 `1111`，无法区分真实用户；生产须替换为真实登录身份，认证失败时不得回退到开发身份。
 
 MVC/Servlet WebSocket 是一个特殊入口：用户身份必须在 `HandshakeInterceptor.beforeHandshake`
 阶段从企业 ThreadLocal 解析并写入 WebSocket session attributes。`afterConnectionEstablished`、

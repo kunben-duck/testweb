@@ -8,7 +8,6 @@ import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.CreationScope;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -44,23 +43,21 @@ public class WorkbenchTaskAccess {
     private final WorkbenchTaskJson json;
     private final WorkbenchAgentSkills skills;
     private final WorkbenchAuthorizationPort authorization;
-    private final WorkbenchIdentityTrust identity;
 
     private static final WorkbenchAuthorizationPort DENY = new WorkbenchAuthorizationPort() { };
     private static final long PROOF_SECONDS = 300;
 
     public WorkbenchTaskAccess(WorkbenchProperties properties, WorkbenchTaskJson json, WorkbenchAgentSkills skills) {
-        this(properties, json, skills, Optional.empty(), new WorkbenchIdentityTrust(null));
+        this(properties, json, skills, Optional.empty());
     }
 
     @Autowired
     public WorkbenchTaskAccess(WorkbenchProperties properties, WorkbenchTaskJson json, WorkbenchAgentSkills skills,
-            Optional<WorkbenchAuthorizationPort> authorization, WorkbenchIdentityTrust identity) {
+            Optional<WorkbenchAuthorizationPort> authorization) {
         this.properties = properties;
         this.json = json;
         this.skills = skills;
         this.authorization = authorization.orElse(DENY);
-        this.identity = identity;
     }
 
     public Caller authenticate(List<String> tenantHeaders) {
@@ -70,7 +67,7 @@ public class WorkbenchTaskAccess {
     }
 
     public String issue(DomainAgentRequest request) {
-        if (!canSign() || !identity.verified() || request == null || request.user() == null) return null;
+        if (!canSign() || request == null || request.user() == null) return null;
         if (!present(request.user().tenantId()) || !present(request.user().ownerUserId())
                 || !present(request.sessionId()) || !present(request.runId())) return null;
         String agent = skills.agent(request.user().tenantId(), request.domainAgentId());

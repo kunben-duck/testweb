@@ -11,7 +11,6 @@ import static org.mockito.Mockito.*;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskLive;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskQueries;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskSessions;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskSignals;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.interfaces.chat.dto.ChatWebSocketEnvelopeDto;
@@ -61,8 +60,7 @@ class WorkbenchTaskTopicSubscriptionsTest {
         registry.register("conn", u);
         var queries = mock(WorkbenchTaskQueries.class);
         var signals = mock(WorkbenchTaskSignals.class);
-        var subscriptions = new WorkbenchTaskTopicSubscriptions(new WorkbenchTaskLive(signals, queries),
-                mock(WorkbenchTaskSessions.class), registry);
+        var subscriptions = new WorkbenchTaskTopicSubscriptions(new WorkbenchTaskLive(signals, queries), registry);
         String id = "task_" + "a".repeat(32);
         String state = "task:" + id;
         String step = state + ":step:s1";
@@ -97,15 +95,13 @@ class WorkbenchTaskTopicSubscriptionsTest {
     @Test
     void rejectsIdentityMismatchBeforeProbingTheTopic() {
         var live = mock(WorkbenchTaskLive.class);
-        var sessions = mock(WorkbenchTaskSessions.class);
         var registry = new LocalWebSocketConnectionRegistry();
         registry.register("c", new UserContext("tenant", "owner", "Owner"));
-        var subs = new WorkbenchTaskTopicSubscriptions(live, sessions, registry);
+        var subs = new WorkbenchTaskTopicSubscriptions(live, registry);
         var out = new LinkedBlockingQueue<ChatWebSocketEnvelopeDto>();
         subs.subscribe(new WorkbenchTaskTopicSubscriptions.Request("c", "1", "task:T", 0),
                 new UserContext("other", "owner", "Owner"), out::add).block(Duration.ofSeconds(3));
         assertThat(out.remove().code()).isEqualTo("TASK_SUBSCRIBE_REJECTED");
-        verify(sessions).requireVerified();
         verifyNoInteractions(live);
         registry.unregister("c");
     }
@@ -113,11 +109,10 @@ class WorkbenchTaskTopicSubscriptionsTest {
     @Test
     void initialGapOrRetiredProcessTopicNeverGetsAnAck() {
         var live = mock(WorkbenchTaskLive.class);
-        var sessions = mock(WorkbenchTaskSessions.class);
         var registry = new LocalWebSocketConnectionRegistry();
         var u = new UserContext("tenant", "member", "name");
         registry.register("c", u);
-        var subs = new WorkbenchTaskTopicSubscriptions(live, sessions, registry);
+        var subs = new WorkbenchTaskTopicSubscriptions(live, registry);
         var topic = new WorkbenchTaskLive.Topic("T", null);
         doThrow(new WorkbenchTaskFault(410, "TASK_REFRESH_REQUIRED")).when(live).authorize(u, topic, 3);
         var out = new LinkedBlockingQueue<ChatWebSocketEnvelopeDto>();

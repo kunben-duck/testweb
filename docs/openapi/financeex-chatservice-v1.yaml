@@ -13,7 +13,7 @@ info:
     Header。资源不存在或不属于当前用户时，当前实现可能返回 HTTP 200 和
     `ApiErrorResponse.code=ACCESS_DENIED`，调用方必须同时检查响应体结构。
 
-    工作台用户入口复用对话的 AuthContextProvider Bean，不信任浏览器租户头，拒绝固定 1111 开发身份。
+    工作台用户入口复用对话的 AuthContextProvider Bean，不信任浏览器租户头；任务归属和成员权限仍按解析出的租户、用户校验。默认 1111 仅供本地调试。
     仅工作台机器建单和同步要求网关注入单个 X-Tenant-Id；不属于此公开路径表，完整契约见
     [工作台 OpenAPI](workbench-tasks-v1.json)。
 

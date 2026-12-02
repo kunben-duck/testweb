@@ -15,9 +15,8 @@ import org.springframework.stereotype.Component;
  * <p>该类是接口层和企业身份体系之间的防腐层。接口入口只依赖 {@link AuthContextProvider}，
  * 不感知身份来自网关鉴权、SSO Token、ThreadLocal 企业上下文还是企业权限 SDK。</p>
  *
- * <p>本实现只提供普通聊天的固定占位身份，不代表用户已认证。接入企业身份源时，应选择真实的
- * {@link com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity} 实现作为聊天
- * provider，不得委托本实现作为认证失败时的回退。</p>
+ * <p>聊天和工作台均使用被选中的身份提供者。本实现仅提供本地固定占位身份，不代表用户已认证。
+ * 生产环境须使用能区分实际用户的企业实现，认证失败时不得回退到此占位身份。</p>
  *
  * <p>聊天后台 run 已经在入口处固化 UserContext，不需要在异步线程中再次读取请求上下文。</p>
  */

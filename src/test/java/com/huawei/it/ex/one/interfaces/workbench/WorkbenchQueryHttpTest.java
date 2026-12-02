@@ -9,6 +9,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
+import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
 import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository.Link;
@@ -35,16 +36,17 @@ class WorkbenchQueryHttpTest {
     private final WorkbenchTaskQueries queries = mock(WorkbenchTaskQueries.class);
     private final WorkbenchTaskSessions sessions = mock(WorkbenchTaskSessions.class);
     private final WorkbenchTaskLive live = mock(WorkbenchTaskLive.class);
-    private final VerifiedWorkbenchIdentity identity = mock(VerifiedWorkbenchIdentity.class);
+    private final AuthContextProvider identity = mock(AuthContextProvider.class);
     private final WorkbenchTaskController controller = new WorkbenchTaskController(queries, sessions, new WorkbenchIdentityTrust(identity), live);
     private final WebTestClient http = WebTestClient.bindToController(controller).build();
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
     void reactiveReadsUseOnlyTheVerifiedSubscriberContext() {
-        var trust = new WorkbenchIdentityTrust(identity, mock(ReactiveWebApplicationContext.class));
+        var reactiveProvider = mock(VerifiedWorkbenchIdentity.class);
+        var trust = new WorkbenchIdentityTrust(reactiveProvider, mock(ReactiveWebApplicationContext.class));
         var reactive = new WorkbenchTaskController(queries, sessions, trust, live);
-        when(identity.resolveReactive()).thenReturn(Mono.deferContextual(ctx ->
+        when(reactiveProvider.resolveReactive()).thenReturn(Mono.deferContextual(ctx ->
                 Mono.justOrEmpty(ctx.<UserContext>getOrEmpty(UserContext.class))));
         WebTestClient.bindToController(reactive).build().get().uri("/v1/chat/tasks/T").exchange()
                 .expectStatus().isUnauthorized();
@@ -53,7 +55,7 @@ class WorkbenchQueryHttpTest {
         WebTestClient.bindToController(reactive).webFilter((exchange, chain) ->
                 chain.filter(exchange).contextWrite(ctx -> ctx.put(UserContext.class, u))).build()
                 .get().uri("/v1/chat/tasks/T").exchange().expectStatus().isOk().expectBody().jsonPath("$.taskId").isEqualTo("T");
-        verify(identity, never()).resolve();
+        verify(reactiveProvider, never()).resolve();
         verify(queries).detail(u, "T", null);
     }
 
@@ -116,7 +118,7 @@ class WorkbenchQueryHttpTest {
     }
 
     @Test
-    void readRequiresVerifiedUserAndOnlyPluralSessionControlIsExposed() {
+    void readRequiresUserAndOnlyPluralSessionControlIsExposed() {
         http.get().uri("/v1/chat/tasks/T").exchange().expectStatus().isUnauthorized();
         when(identity.resolve()).thenReturn(u);
         var link = new Link("private", "T", "PERSONAL");

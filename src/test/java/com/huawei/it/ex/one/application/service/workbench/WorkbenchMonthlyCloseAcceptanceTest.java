@@ -12,7 +12,9 @@ import static com.huawei.it.ex.one.application.service.workbench.WorkbenchMonthl
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.interfaces.workbench.WorkbenchTaskController;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -22,9 +24,12 @@ import reactor.test.StepVerifier;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.WebTestClient;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Opt in with -Dworkbench.monthly.postgres=true; no existing JDBC URL or running database can be selected. */
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
@@ -48,6 +53,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             ingress = f.app.getBean(WorkbenchTaskIngress.class);
             caller = f.caller("demo");
             startAndPlan();
+            checkMemberVisibilityThroughHttp();
             waitForReview();
             resumeAndHandoff();
             rejectPlanChangesAfterCompletion();
@@ -71,6 +77,28 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThat(query.process(ZHOU, task, "s1", null, 10).toString()).contains("case-page").doesNotContain("transit-17");
         ack("06"); head(2, 4, 2, 5);
         ack("04"); head(2, 4, 2, 5); // Retry the first batch after its operation has closed.
+    }
+
+    private void checkMemberVisibilityThroughHttp() {
+        var current = new AtomicReference<UserContext>();
+        var controller = new WorkbenchTaskController(query, f.app.getBean(WorkbenchTaskSessions.class),
+                new WorkbenchIdentityTrust(current::get), live);
+        var http = WebTestClient.bindToController(controller).build();
+        String uri = "/v1/chat/tasks/" + task;
+        for (var member : List.of(LIN, ZHOU)) {
+            current.set(member);
+            http.get().uri(uri).header("X-Tenant-Id", "other").exchange().expectStatus().isOk()
+                    .expectBody().jsonPath("$.taskId").isEqualTo(task);
+        }
+        for (var outsider : List.of(new UserContext("demo", "guest", "Guest"),
+                new UserContext("other", LIN.ownerUserId(), "Lin"))) {
+            current.set(outsider);
+            http.get().uri(uri).header("X-Tenant-Id", "demo").exchange().expectStatus().isNotFound();
+            http.get().uri(uri + "/events/stream?scope=TASK&afterSeq=0").accept(MediaType.TEXT_EVENT_STREAM)
+                    .header("X-Tenant-Id", "demo").exchange().expectStatus().isNotFound();
+        }
+        current.set(null);
+        http.get().uri(uri).header("X-Tenant-Id", "demo").exchange().expectStatus().isUnauthorized();
     }
 
     private void waitForReview() {

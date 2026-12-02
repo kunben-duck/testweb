@@ -2,7 +2,7 @@
 
 本目录是一套目标契约，不是部署说明或数据库实测报告。月结账差 1,200 元从无步骤规划开始，经过双步并行、周复核办理在途款、登记 J17 和主责交接，最后由 Agent 显式完成整单。终点是 **V8/F10，s1 S7、s2 S0**；CHAT 来源建单和 START Run 是独立分支，不加到这笔账上。
 
-**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。先由 DBA 核对并部署[12 表建表脚本](../../../src/main/resources/db/incremental-20261128-workbench.sql)，不要把它用于自动升级旧版 15 表。确保机器入口仅网关可达；网关剥离外来租户头并注入可信值。用户入口复用对话实际选用的 `AuthContextProvider` Bean（可信企业实现 `VerifiedWorkbenchIdentity`，作为唯一或首选 Bean），不信浏览器租户头，拒绝固定 `1111` 开发身份。配置租户内 Agent 到 Skill 的映射及跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。业务网关和产品侧仍负责实际办理权限。
+**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。先由 DBA 核对并部署[12 表建表脚本](../../../src/main/resources/db/incremental-20261128-workbench.sql)，不要把它用于自动升级旧版 15 表。确保机器入口仅网关可达；网关剥离外来租户头并注入可信值。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。配置租户内 Agent 到 Skill 的映射及跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。业务网关和产品侧仍负责实际办理权限。
 
 | 要做的事 | 入口 |
 |---|---|

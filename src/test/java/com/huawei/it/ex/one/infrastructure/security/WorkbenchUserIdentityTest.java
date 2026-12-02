@@ -20,18 +20,15 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 
 class WorkbenchUserIdentityTest {
     @Test
-    void unselectedVerifiedBeanCannotEndorseThePlaceholderUsedByChat() {
+    void plainChatProviderAlsoSuppliesWorkbenchAndAnUnselectedBeanIsIgnored() {
         try (var context = providers(false, () -> { throw new AssertionError("Unselected provider called"); })) {
             var chat = context.getBean(AuthContextProvider.class);
             var trust = context.getBean(WorkbenchIdentityTrust.class);
 
             assertThat(chat).isInstanceOf(ApplicationAuthContextProvider.class);
             assertThat(chat.resolve().tenantId()).isEqualTo("1111");
-            assertThat(trust.verified()).isFalse();
-            assertThatThrownBy(trust::requireUser).isInstanceOf(WorkbenchTaskFault.class)
-                    .hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
-            assertThatThrownBy(() -> trust.requireUserReactive().block()).isInstanceOf(WorkbenchTaskFault.class)
-                    .hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
+            assertThat(trust.captureUser().block()).isEqualTo(chat.resolve());
+            assertThat(trust.requireUserReactive().block()).isEqualTo(chat.resolve());
         }
     }
 

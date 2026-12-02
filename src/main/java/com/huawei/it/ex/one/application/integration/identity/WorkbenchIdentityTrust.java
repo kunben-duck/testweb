@@ -14,20 +14,19 @@ import org.springframework.boot.web.reactive.context.ReactiveWebApplicationConte
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 
-/** Checks the selected provider, not merely the presence of another identity bean. */
+/** Captures the chat provider's user once at ingress, before shifting to a worker. */
 @Component
 public final class WorkbenchIdentityTrust {
-    private final VerifiedWorkbenchIdentity provider;
+    private final AuthContextProvider provider;
     private final boolean reactive;
     public WorkbenchIdentityTrust(AuthContextProvider selected) {
         this(selected, null);
     }
     @Autowired
     public WorkbenchIdentityTrust(AuthContextProvider selected, ApplicationContext context) {
-        this.provider = selected instanceof VerifiedWorkbenchIdentity trusted ? trusted : null;
+        this.provider = selected;
         this.reactive = context instanceof ReactiveWebApplicationContext;
     }
-    public boolean verified() { return provider != null; }
 
     /** For shared MVC/WebFlux controllers: capture before scheduling any blocking application work. */
     public Mono<UserContext> captureUser() {
@@ -36,13 +35,15 @@ public final class WorkbenchIdentityTrust {
 
     /** Capture once at servlet ingress, before asynchronous work. */
     public UserContext requireUser() {
-        if (provider == null) throw missing();
         return checked(provider.resolve());
     }
 
     public Mono<UserContext> requireUserReactive() {
-        if (provider == null) return Mono.error(missing());
-        return Mono.defer(provider::resolveReactive).map(this::checked).switchIfEmpty(Mono.error(WorkbenchIdentityTrust::missing));
+        if (provider instanceof VerifiedWorkbenchIdentity reactiveProvider) {
+            return Mono.defer(reactiveProvider::resolveReactive).map(this::checked)
+                    .switchIfEmpty(Mono.error(WorkbenchIdentityTrust::missing));
+        }
+        return Mono.just(requireUser());
     }
 
     private UserContext checked(UserContext user) {

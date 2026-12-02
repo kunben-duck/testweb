@@ -1076,7 +1076,7 @@
         "operationId": "listWorkbenchTasks",
         "summary": "查询我的任务",
         "description": "在成员范围内精确筛选；默认创建时间倒序。登记的扩展字段才可查。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "relation",
@@ -1283,7 +1283,7 @@
         "operationId": "getWorkbenchTask",
         "summary": "读取任务基线",
         "description": "任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -1440,7 +1440,7 @@
         "operationId": "getWorkbenchTaskProcess",
         "summary": "任务级过程",
         "description": "按 startedAt、operationId 稳定分页。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -1540,7 +1540,7 @@
         "operationId": "getWorkbenchStepProcess",
         "summary": "步骤过程与本轮等待",
         "description": "同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -1742,7 +1742,7 @@
         "operationId": "readWorkbenchFeed",
         "summary": "补读任务 feed",
         "description": "afterFeedSeq 之后的状态与 TASK 输出，不含步骤卡。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -1894,7 +1894,7 @@
         "operationId": "readWorkbenchLogs",
         "summary": "公开审计",
         "description": "不含凭据、私聊或卡片私有数据。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -1995,7 +1995,7 @@
         "operationId": "listWorkbenchSessions",
         "summary": "我的任务会话",
         "description": "仅返回当前用户有效关联。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -2089,7 +2089,7 @@
         "operationId": "openWorkbenchSession",
         "summary": "打开个人讨论",
         "description": "按任务、用户和 requestId 去重；新键可开新会话。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",
@@ -2194,7 +2194,7 @@
         "operationId": "createChatRun",
         "summary": "任务私聊或受控动作",
         "description": "这里只描述已关联任务会话的 Runs 用法。按真实归属和当前主责路由；受理不代表任务变化。TERMINATE/DELETE 需确认凭据。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "requestBody": {
           "required": true,
           "content": {
@@ -2310,7 +2310,7 @@
         "operationId": "streamWorkbenchEvents",
         "summary": "从同一游标续读 SSE",
         "description": "只订阅一个范围；STEP 必传 stepId；Last-Event-ID 优先于 afterSeq。已开流再遇缺口发 refresh-required 后断开。",
-        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
             "name": "taskId",

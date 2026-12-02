@@ -6,7 +6,6 @@ package com.huawei.it.ex.one.interfaces.chat.websocket;
 
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskLive;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskSessions;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.interfaces.chat.dto.ChatWebSocketEnvelopeDto;
 
@@ -26,11 +25,9 @@ import java.util.Map;
 @ConditionalOnProperty(prefix = "financeex.workbench", name = "enabled", havingValue = "true")
 final class WorkbenchTaskTopicSubscriptions {
     private final WorkbenchTaskLive live;
-    private final WorkbenchTaskSessions sessions;
     private final LocalWebSocketConnectionRegistry registry;
-    WorkbenchTaskTopicSubscriptions(WorkbenchTaskLive live, WorkbenchTaskSessions sessions, LocalWebSocketConnectionRegistry registry) {
+    WorkbenchTaskTopicSubscriptions(WorkbenchTaskLive live, LocalWebSocketConnectionRegistry registry) {
         this.live = live;
-        this.sessions = sessions;
         this.registry = registry;
     }
     record Request(String connection, String command, String topic, long after) { }
@@ -48,7 +45,6 @@ final class WorkbenchTaskTopicSubscriptions {
 
     Mono<Void> subscribe(Request r, UserContext user, ChatWebSocketOutbound out) {
         return Mono.fromRunnable(() -> {
-            sessions.requireVerified();
             var connection = registry.get(r.connection).orElse(null);
             if (connection == null) return;
             if (!connection.tenantId().equals(user.tenantId()) || !connection.userId().equals(user.ownerUserId())) {

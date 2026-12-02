@@ -42,8 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
 public class ChatWebSocketHandler implements WebSocketHandler {
     private final ChatWebSocketProtocolService protocolService;
-    private final AuthContextProvider auth;
-    private final WorkbenchIdentityTrust verifiedIdentity;
+    private final WorkbenchIdentityTrust identity;
     private final ObjectMapper objectMapper;
     private final ChatWebSocketProperties properties;
 
@@ -52,8 +51,7 @@ public class ChatWebSocketHandler implements WebSocketHandler {
                                 ObjectMapper objectMapper,
                                 ChatWebSocketProperties properties) {
         this.protocolService = protocolService;
-        this.auth = auth;
-        this.verifiedIdentity = new WorkbenchIdentityTrust(auth);
+        this.identity = new WorkbenchIdentityTrust(auth);
         this.objectMapper = objectMapper;
         this.properties = properties;
     }
@@ -72,20 +70,15 @@ public class ChatWebSocketHandler implements WebSocketHandler {
                     ChatWebSocketEnvelopeDto.error(null, "WS_ORIGIN_FORBIDDEN", "WebSocket Origin 不在允许列表"))))
                     .then(session.close(CloseStatus.POLICY_VIOLATION));
         }
-        if (verifiedIdentity.verified()) {
-            return verifiedIdentity.requireUserReactive()
-                    .onErrorResume(ignored -> rejectIdentity(session).then(Mono.empty()))
-                    .flatMap(user -> open(session, user));
-        }
-        // Existing chat providers do not grant access to workbench subscriptions.
-        UserContext user;
+        Mono<UserContext> captured;
         try {
-            user = auth.resolve();
+            captured = identity.requireUserReactive();
         } catch (RuntimeException ex) {
             return session.send(Flux.just(toMessage(session,
                     ChatWebSocketEnvelopeDto.error(null, "WS_AUTH_FAILED", ex.getMessage()))));
         }
-        return open(session, user);
+        return captured.onErrorResume(ignored -> rejectIdentity(session).then(Mono.empty()))
+                .flatMap(user -> open(session, user));
     }
 
     private Mono<Void> rejectIdentity(WebSocketSession session) {

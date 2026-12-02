@@ -124,7 +124,7 @@ function operation(path, method, operationId, summary, description, parameters, 
   const params = [...path.matchAll(/{(\w+)}/g)].map(m=>p(m[1],id,true,'path')).concat(parameters);
   (paths[path] ??= {})[method] = {tags:[tag],operationId,summary,description,
     'x-enterprise-authentication': tag === 'Agent' ? '仅网关可达（gateway only），只信网关注入的租户。不校验调用方的应用、用户或 Agent 委托名单。' :
-      '复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。',
+      '复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。',
     ...(params.length && {parameters:params}), ...(requestBody && {requestBody}), responses:{...responses,...Object.fromEntries(errors.map(n=>[n,{$ref:'#/components/responses/E'+n}]))}};
 }
 const created = [tx[1],tx[16]], sync = tx.filter(t=>t.request.kind), createAcks = examplesFor(created,'response');
