@@ -97,12 +97,22 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     @Test
+    void stepExecutionDetailsUpgradeOnlyAddsTheNullableColumnAndItsInstallComment() throws Exception {
+        String column = "fin_ex_wb_task_step_t.execution_details_json";
+        String comment = statements(Files.readString(INSTALL)).stream()
+                .filter(sql -> sql.startsWith("COMMENT ON COLUMN " + column + " IS ")).findFirst().orElseThrow();
+        assertThat(statements(Files.readString(DB.resolve("incremental-20261203-workbench-step-execution-details.sql"))))
+                .containsExactly("BEGIN", "ALTER TABLE fin_ex_wb_task_step_t ADD COLUMN execution_details_json TEXT",
+                        comment, "COMMIT");
+    }
+
+    @Test
     void everyColumnMatchesThePhysicalDictionaryIncludingAuditNullabilityAndDefaults() throws IOException {
         var expected = dictionary();
         var tables = definitions(Files.readString(INSTALL));
         assertThat(tables.keySet()).hasSize(12).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
-        assertThat(expected.get(WB + "_step_t")).hasSize(20);
+        assertThat(expected.get(WB + "_step_t")).hasSize(21).containsEntry("execution_details_json", "TEXT");
         assertThat(expected.get(WB + "_event_t")).hasSize(9);
         String sql = Files.readString(INSTALL);
         for (var table : tables.entrySet()) {

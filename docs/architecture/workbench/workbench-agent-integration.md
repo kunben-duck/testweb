@@ -60,6 +60,8 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 缺失键表示不修改；可空字段显式 null 表示清空，数组整体替换而非按下标合并。只接受登记字段。新批的 expectedTaskVersion 过期则拒绝**整批**，回读后以新事件号提交修订意图。状态 topic 只给公开变化或“需重读”的标记，绝不把原始 data 无过滤地广播。
 
+步骤首次从 RUNNING 转为 COMPLETED 时，主责可用 step.upsert 或 step.updated、当代该步执行方可用 step.updated，在 data 中附 executionDetails。它是按业务动作顺序排列的数组（最多 128 项），每项仅含非空白 title（必填，最多 100 个 Unicode 码点）和非空白 result（可省略，最多 1000 个码点）。省略或 [] 不留明细；显式 null、错误类型或非法项返回 400，整批不提交。仍须有非空白摘要且本步无开放操作。仅接受首次完成时写入，新事件不得补录、覆盖或清空（409）；原事件原样重发仍返回原 ACK。只报所有当前任务成员都可查看的内容，不传受限答案或凭据。
+
 对外通知仅从输入投影 groupId、title、sortOrder、status、summary；stepId 由 objectId 表示。只要有其他输入字段，顶层同时给 refresh:true，即使已有可见 data 也要重读；例如 title 与 participants 混合更新只公开 title，不给成员或 Agent 名单。实际进入等待时由服务端另加 data.waitEventId。只有既有步骤在 step.upsert/step.updated 中实际改变执行者 ID 集合或授权代数，才另给顶层 executorsChanged:true；新步骤、仅换显示名或同一集合重排都不标。普通 refresh 不等于执行授权变更。
 
 输入帧共用领域聊天归一化规则：心跳无展示序号；展示思考、工具、卡片、正文、完成事件按原顺序产生。首个展示帧建议立即 POST，中间约 200 ms 合批，尾批立即提交。Agent 一次性送齐时只能在该事务提交后看到一批，不伪造打字延迟。起始容量预算沿用 5 MiB/批、128 帧/批、16 MiB/操作，须联调压测。每操作单独序列化解析检查点以恢复跨批标签、未闭合 Parts 和正文。只有 Agent 提供的**可展示过程**进入界面。用户私聊流和 /sync 不双写。
@@ -380,7 +382,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 请求：
 
 ```json
-{"kind":"STATE_CHANGE","eventId":"handoff-1","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。"}},{"type":"task.assigned","data":{"responsibleAgent":{"id":"recon-agent","name":"对账助手"}}}]}
+{"kind":"STATE_CHANGE","eventId":"handoff-1","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。","executionDetails":[{"title":"核对账表","result":"确认差额 1,200 元"},{"title":"登记在途款","result":"凭证 J17"},{"title":"归档复核记录"}]}},{"type":"task.assigned","data":{"responsibleAgent":{"id":"recon-agent","name":"对账助手"}}}]}
 ```
 
 服务端处理：s1 两次操作均已封口；交接前无旧的开放操作，授权代数变为 2。s2 原有执行指派不自动获得新代权限。
@@ -394,7 +396,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 提交后前端收到的完整事件，按发送顺序：
 
 ```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"7","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"5","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。"}},{"type":"task.assigned","objectId":"task_0123456789abcdef0123456789abcdef","refresh":true}]}}}
+{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"7","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"5","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。"},"refresh":true},{"type":"task.assigned","objectId":"task_0123456789abcdef0123456789abcdef","refresh":true}]}}}
 ```
 
 

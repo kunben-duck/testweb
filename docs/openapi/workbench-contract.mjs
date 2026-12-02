@@ -27,8 +27,11 @@ const createRequired = 'requestId channel locale appId appName owner responsible
 const action = enums('START','PAUSE','RESUME','TERMINATE','DELETE');
 const ctl = { requestId: id, expectedTaskVersion: positive };
 const change = (type, data) => obj({ type: enums(type), data });
+const executionDetails = { ...arr(obj({
+  title:{...text,pattern:'\\S',maxLength:100}, result:{...text,pattern:'\\S',maxLength:1000}
+},['title'])), maxItems:128, description:'首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。' };
 const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,maxLength:8192}), groupId:nullable(id), sortOrder:integer, status:stepStatus,
-  executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), ...plan };
+  executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, ...plan };
 const baseCard = { type: enums('workbench.step_card'), cardId: id };
 const audience = nonempty(id);
 const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
@@ -50,7 +53,9 @@ const schema = {
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
   Change: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
     change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
-    change('group.removed',obj({groupId:id})), ...['step.upsert','step.updated'].map(t => change(t,obj(stepPatch,['stepId']))),
+    change('group.removed',obj({groupId:id})), ...['step.upsert','step.updated'].map(t => change(t,{
+      ...obj(stepPatch,['stepId']), anyOf:[{not:{required:['executionDetails']}},{required:['status'],properties:{status:enums('COMPLETED')}}]
+    })),
     change('step.removed',obj({stepId:id}))),
   StateBatch: obj({kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive,
     expectedTaskVersion:positive, changes:nonempty(ref('Change'))}),
@@ -84,7 +89,7 @@ const schema = {
   Operation:obj({operationId:id,status:enums('RUNNING','COMPLETED','INTERRUPTED'),content:str,startedAt:date,
     finishedAt:nullable(date),parts:arr(ref('Part'))}, ['operationId','status','content','startedAt','parts']),
   TaskProcess:obj({scope:enums('TASK'),...process}),
-  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),...process},
+  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),executionDetails,...process},
     ['scope','stepId','status','stepVersion','summary',...Object.keys(process)]),
   PublicChange:{...obj({type:id,objectId:id,
     data:obj({groupId:nullable(id),title:text,sortOrder:integer,status:stepStatus,summary:nullable(str),waitEventId:id},[]),
@@ -137,8 +142,12 @@ get('/v1/chat/tasks','listWorkbenchTasks','查询我的任务','在成员范围�
 get(task,'getWorkbenchTask','读取任务基线','任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。',
   [p('include',enums('taskProcess'))],ref('Task'),reads.detail);
 get(task+'/process','getWorkbenchTaskProcess','任务级过程','按 startedAt、operationId 稳定分页。',pagination,ref('TaskProcess'),reads.taskProcess);
-get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。前端取完所有页，跨操作按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。',
+get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。',
   pagination,ref('StepProcess'),reads.stepProcess);
+paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.completedWithoutStream = {
+  summary:'没有流式操作也可以有业务动作明细（独立示例）',
+  value:reads.completedStepProcess
+};
 get(task+'/events','readWorkbenchFeed','补读任务 feed','afterFeedSeq 之后的状态与 TASK 输出，不含步骤卡。',
   [p('afterFeedSeq',seq,true),limit],obj({items:arr(ref('Event')),nextAfterFeedSeq:seq,hasMore:bool}),reads.events,[400,401,404,410]);
 paths[task+'/events'].get.responses[200].content['application/json'].examples.executorChange = {value:executorPage};

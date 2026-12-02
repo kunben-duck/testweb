@@ -41,7 +41,7 @@ const tables = Object.fromEntries(tableSections.map(([, name, label, body]) =>
     columns: [...body.matchAll(/^\| `(\w+)` \|/gm)].map(m => m[1]) }]));
 assert.equal(Object.keys(tables).length, 12);
 assert.equal(tables.fin_ex_wb_task_t.columns.length, 39);
-assert.equal(tables.fin_ex_wb_task_step_t.columns.length, 20);
+assert.equal(tables.fin_ex_wb_task_step_t.columns.length, 21);
 const rows = new Map();
 for (const t of tx) for (const w of t.writes) {
   const { columns, primaryKey } = tables[w.table];
@@ -78,10 +78,10 @@ for (const t of tx.filter(t => t.request.kind === 'STATE_CHANGE')) {
 export const [executorPage] = blocks(sections.projection);
 assert.deepEqual(executorPage.items, tx[13].events);
 
-const [list, detail, taskProcess, stepProcess, events, logs, open, session, sessions, question, run] = blocks(sections.read);
+const [list, detail, taskProcess, stepProcess, completedStepProcess, events, logs, open, session, sessions, question, run] = blocks(sections.read);
 assert.ok(list.items && detail.groups && taskProcess.scope === 'TASK' && stepProcess.scope === 'STEP'
   && events.hasMore === false && logs.items && open.requestId && session.sessionId && sessions.items && question.message && run.runId);
-export const reads = { list, detail, taskProcess, stepProcess, events, logs, open, session, sessions, question, run };
+export const reads = { list, detail, taskProcess, stepProcess, completedStepProcess, events, logs, open, session, sessions, question, run };
 const [remove, removeAck, move, moveAck, heartbeat, heartbeatAck] = blocks(sections.write);
 export const alternatives = { remove, move, heartbeat };
 export const alternativeAcks = { remove:removeAck, move:moveAck, heartbeat:heartbeatAck };

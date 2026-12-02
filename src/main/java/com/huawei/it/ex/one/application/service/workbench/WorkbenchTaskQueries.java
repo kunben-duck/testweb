@@ -162,6 +162,9 @@ public class WorkbenchTaskQueries {
         var result = json.object().put("scope", step == null ? "TASK" : "STEP");
         if (step != null) {
             result.put("stepId", step).put("summary", (String)scope.get("summary"));
+            if (scope.get("execution_details_json") instanceof String details) {
+                result.set("executionDetails", json.parse(details));
+            }
             text(result, scope, "status", "status", "step_version", "stepVersion", "last_output_seq", "lastOutputSeq");
             if ("WAITING_HUMAN".equals(scope.get("status"))) {
                 WorkbenchWaitRounds.populate(h.taskId, new HashMap<>(Map.of(step, result)), db, json);

@@ -566,7 +566,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -600,7 +601,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -863,7 +865,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -895,7 +898,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 1,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:04:00Z"
+  "last_update_date": "2026-11-30T01:04:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1063,7 +1067,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 1,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:04:00Z"
+  "last_update_date": "2026-11-30T01:04:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1095,7 +1100,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 4,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:05:00Z"
+  "last_update_date": "2026-11-30T01:05:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1357,7 +1363,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 4,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:05:00Z"
+  "last_update_date": "2026-11-30T01:05:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1389,7 +1396,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:06:00Z"
+  "last_update_date": "2026-11-30T01:06:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1571,7 +1579,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:06:00Z"
+  "last_update_date": "2026-11-30T01:06:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1603,7 +1612,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 2,
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:07:00Z"
+  "last_update_date": "2026-11-30T01:07:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1928,7 +1938,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 2,
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:07:00Z"
+  "last_update_date": "2026-11-30T01:07:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -1960,7 +1971,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 3,
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:10:00Z"
+  "last_update_date": "2026-11-30T01:10:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2201,7 +2213,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 3,
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:10:00Z"
+  "last_update_date": "2026-11-30T01:10:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2233,7 +2246,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 3,
   "last_output_seq": 7,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:11:00Z"
+  "last_update_date": "2026-11-30T01:11:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2347,7 +2361,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 请求：
 
 ```json
-{"kind":"STATE_CHANGE","eventId":"handoff-1","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。"}},{"type":"task.assigned","data":{"responsibleAgent":{"id":"recon-agent","name":"对账助手"}}}]}
+{"kind":"STATE_CHANGE","eventId":"handoff-1","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。","executionDetails":[{"title":"核对账表","result":"确认差额 1,200 元"},{"title":"登记在途款","result":"凭证 J17"},{"title":"归档复核记录"}]}},{"type":"task.assigned","data":{"responsibleAgent":{"id":"recon-agent","name":"对账助手"}}}]}
 ```
 
 服务端处理：s1 两次操作均已封口；交接前无旧的开放操作，授权代数变为 2。s2 原有执行指派不自动获得新代权限。
@@ -2361,13 +2375,13 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 提交后前端收到的完整事件，按发送顺序：
 
 ```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"7","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"5","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。"}},{"type":"task.assigned","objectId":"task_0123456789abcdef0123456789abcdef","refresh":true}]}}}
+{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"7","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"5","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"COMPLETED","summary":"1,200 元已按在途款登记 J17。"},"refresh":true},{"type":"task.assigned","objectId":"task_0123456789abcdef0123456789abcdef","refresh":true}]}}}
 ```
 
 <details>
 <summary>数据库行（4 项写入；点击展开全字段）</summary>
 
-**UPDATE · `fin_ex_wb_task_step_t`**；变化列：`status`、`summary`、`finished_at`、`step_version`、`last_update_date`
+**UPDATE · `fin_ex_wb_task_step_t`**；变化列：`status`、`summary`、`execution_details_json`、`finished_at`、`step_version`、`last_update_date`
 
 提交前：
 
@@ -2397,7 +2411,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 3,
   "last_output_seq": 7,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:11:00Z"
+  "last_update_date": "2026-11-30T01:11:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2429,7 +2444,20 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 4,
   "last_output_seq": 7,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:12:00Z"
+  "last_update_date": "2026-11-30T01:12:00Z",
+  "execution_details_json": [
+    {
+      "title": "核对账表",
+      "result": "确认差额 1,200 元"
+    },
+    {
+      "title": "登记在途款",
+      "result": "凭证 J17"
+    },
+    {
+      "title": "归档复核记录"
+    }
+  ]
 }
 ```
 
@@ -2561,7 +2589,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "task_version": 5,
   "feed_seq": 7,
   "source_event_id": "handoff-1",
-  "payload_hash": "18b073f31f79df78b4fa8d57142961e0d1ec437104be9323f3d563c4392cd315",
+  "payload_hash": "2545f8a85531661b1fbd3164b5de80fd47c410976b02e872f3eb0ea1d87e9cc6",
   "changes_json": [
     {
       "type": "step.updated",
@@ -2569,7 +2597,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
       "data": {
         "status": "COMPLETED",
         "summary": "1,200 元已按在途款登记 J17。"
-      }
+      },
+      "refresh": true
     },
     {
       "type": "task.assigned",
@@ -2671,7 +2700,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 1,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2703,7 +2733,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 2,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:13:00Z"
+  "last_update_date": "2026-11-30T01:13:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2943,7 +2974,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 2,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:13:00Z"
+  "last_update_date": "2026-11-30T01:13:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -2975,7 +3007,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "step_version": 3,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:14:00Z"
+  "last_update_date": "2026-11-30T01:14:00Z",
+  "execution_details_json": null
 }
 ```
 
@@ -3629,7 +3662,7 @@ Agent 应按任务、用户和 requestId 去重执行；Run 停止或 WS 退订�
 | GET /v1/chat/tasks | relation=ALL（默认）/OWNER/PARTICIPANT，可选 status、appId（字符串，精确匹配）、登记的扩展 filter/search/sort，cursor，limit 默认 50、1..200 | items 和 nextCursor；在当前租户“我负责或参与”的范围内再按条件筛选，ALL 下去重。默认创建时间倒序、taskId 打破平局；未登记字段/排序报 400 |
 | GET /v1/chat/tasks/{taskId} | 可选 include=taskProcess，一致读任务、分组、有效步骤及业务版本 | 基线含 feedSeq、lastTaskOutputSeq、各步状态及 lastOutputSeq；不取步骤卡片或操作正文。需要任务级历史时可同一快照包含 taskProcess |
 | GET /v1/chat/tasks/{taskId}/process | cursor、limit 同上；按操作 startedAt、operationId 排序 | 本任务 TASK 操作、正文、Parts、lastOutputSeq、nextCursor；同一范围操作互不合并 |
-| GET /v1/chat/tasks/{taskId}/steps/{stepId}/process | cursor、limit；限定步骤归属 | 同一快照返回状态、stepVersion、当前等待轮次 waitEventId、摘要、分页操作及按用户授权过滤的 Parts、lastOutputSeq。即使无卡，执行过程仍可查看 |
+| GET /v1/chat/tasks/{taskId}/steps/{stepId}/process | cursor、limit；限定步骤归属 | 同一快照返回状态、stepVersion、当前等待轮次 waitEventId、摘要、分页操作及按用户授权过滤的 Parts、lastOutputSeq。同一步骤首次完成时有业务明细，则返回顶层 executionDetails，每页相同，不随 operations 分页；缺失时前端隐藏动作列表，不从正文推断。收到任务级完成通知后重读本接口，不从 WS/SSE 获得数组。即使无卡，执行过程仍可查看 |
 | GET /v1/chat/tasks/{taskId}/events | afterFeedSeq 必传（不含该条），limit 同上 | 返回统一任务 feed（不是只返回状态），nextAfterFeedSeq/hasMore；范围缺失 410，取新基线，不绕过缺口 |
 | GET /v1/chat/tasks/{taskId}/logs | cursor、limit 同上 | 可公开审计记录倒序分页；不返回私聊正文、凭据或未授权卡片业务参数 |
 | GET /v1/chat/tasks/{taskId}/sessions | cursor、limit 同上 | 当前用户自己的有效会话数组，绝不列出其他参与人的私聊 |
@@ -3661,6 +3694,12 @@ Agent 应按任务、用户和 requestId 去重执行；Run 停止或 WS 退订�
 
 ```json
 {"scope":"STEP","stepId":"s1","summary":null,"operations":[{"operationId":"op-check","status":"COMPLETED","content":"差额 1,200 元。","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:06:00Z","parts":[{"partOrder":1,"partType":"THINKING","sourceType":"think","contentText":"核对两份账表","title":"思考过程","status":"STREAMING","channel":"thinking","displayHint":"collapsible","visible":true,"payload":{"source":"domain-agent","sourceType":"think","type":"think","thinkTitle":"核对两份账表","serverTimestampMs":1796000640000}},{"partOrder":2,"partType":"CARD","sourceType":"workbench.step_card","contentText":null,"title":"账差明细","status":"COMPLETED","channel":"card","displayHint":"card","visible":true,"payload":{"source":"domain-agent","sourceType":"workbench.step_card","cardId":"case-page","purpose":"SAAS","action":"UPSERT","appId":"finance","url":"https://finance.example.invalid/cases/17","outputSeq":"3"}},{"partOrder":3,"partType":"CARD","sourceType":"workbench.step_card","contentText":null,"title":"在途款复核","status":"COMPLETED","channel":"card","displayHint":"card","visible":true,"payload":{"source":"domain-agent","sourceType":"workbench.step_card","cardId":"transit-17","purpose":"HUMAN","action":"UPSERT","appId":"finance","cardType":"transit-review","data":{"caseRef":"case-17"},"waitEventId":"wait-1","outputSeq":"4"}},{"partOrder":4,"partType":"ANSWER","sourceType":"message.snapshot","contentText":"差额 1,200 元。","title":"最终回答","status":"COMPLETED","channel":"answer","displayHint":"hidden","visible":false,"payload":{"content":"差额 1,200 元。","serverTimestampMs":1796000760000}}]}],"lastOutputSeq":"5","nextCursor":null,"status":"WAITING_HUMAN","stepVersion":"2","waitEventId":"wait-1"}
+```
+
+**步骤完成后的业务动作（独立示例）。** 即使没有流式操作，Agent 上报的动作也独立存在。前端在步骤详情按数组顺序展示一次，result 缺失就只显示标题。没有 executionDetails 时不展示动作列表；不改变原摘要、正文和 Parts。
+
+```json
+{"scope":"STEP","stepId":"s-review","status":"COMPLETED","stepVersion":"2","summary":"凭证已复核","executionDetails":[{"title":"查询凭证"},{"title":"复核","result":"账实相符"}],"operations":[],"lastOutputSeq":"0","nextCursor":null}
 ```
 
 **如何从执行过程得到当前页签：**

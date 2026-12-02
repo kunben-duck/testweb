@@ -161,23 +161,24 @@
         FROM fin_ex_wb_task_step_t WHERE task_id=#{task_id} AND step_id=#{step_id} FOR UPDATE
     </select>
 
-    <!-- 保存计划和业务状态，不覆盖并发流游标。入参：task_id、step_id、group_id、title、description、sort_order、status、status_description、summary、executing_agents_json、executor_assignment_version、plan_start_at、plan_end_at、started_at、finished_at、removed_at、step_version、last_output_seq、creation_date、last_update_date。 -->
+    <!-- 保存计划和业务状态，不覆盖流游标；仅首次完成且有明细时更新 execution_details_json。入参：task_id、step_id、group_id、title、description、sort_order、status、status_description、summary、executing_agents_json、executor_assignment_version、plan_start_at、plan_end_at、started_at、finished_at、removed_at、step_version、last_output_seq、creation_date、last_update_date、execution_details_json。 -->
     <insert id="saveStep">
         INSERT INTO fin_ex_wb_task_step_t (
             task_id, step_id, group_id, title, description,
             sort_order, status, status_description, summary, executing_agents_json,
             executor_assignment_version, plan_start_at, plan_end_at, started_at, finished_at,
-            removed_at, step_version, last_output_seq, creation_date, last_update_date)
+            removed_at, step_version, last_output_seq, creation_date, last_update_date, execution_details_json)
         VALUES (
             #{task_id}, #{step_id}, #{group_id}, #{title}, #{description},
             #{sort_order}, #{status}, #{status_description}, #{summary}, #{executing_agents_json},
             #{executor_assignment_version}, #{plan_start_at}, #{plan_end_at}, #{started_at}, #{finished_at},
-            #{removed_at}, #{step_version}, #{last_output_seq}, #{creation_date}, #{last_update_date})
+            #{removed_at}, #{step_version}, #{last_output_seq}, #{creation_date}, #{last_update_date}, #{execution_details_json,jdbcType=VARCHAR})
         ON DUPLICATE KEY UPDATE group_id = EXCLUDED.group_id, title = EXCLUDED.title, description = EXCLUDED.description,
             sort_order = EXCLUDED.sort_order, status = EXCLUDED.status, status_description = EXCLUDED.status_description,
             summary = EXCLUDED.summary, executing_agents_json = EXCLUDED.executing_agents_json, executor_assignment_version = EXCLUDED.executor_assignment_version,
             plan_start_at = EXCLUDED.plan_start_at, plan_end_at = EXCLUDED.plan_end_at, started_at = EXCLUDED.started_at,
             finished_at = EXCLUDED.finished_at, removed_at = EXCLUDED.removed_at, step_version = EXCLUDED.step_version,
+            <if test="execution_details_json != null">execution_details_json = EXCLUDED.execution_details_json,</if>
             last_update_date = EXCLUDED.last_update_date
     </insert>
 

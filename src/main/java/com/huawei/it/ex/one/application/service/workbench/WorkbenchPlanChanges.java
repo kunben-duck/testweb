@@ -40,7 +40,7 @@ final class WorkbenchPlanChanges {
     }
 
     static final Set<String> STEP_FIELDS = Set.of("stepId", "groupId", "title", "sortOrder", "status", "description",
-            "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd");
+            "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd", "executionDetails");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskJson json;
 
@@ -167,7 +167,28 @@ final class WorkbenchPlanChanges {
                 throw WorkbenchTaskJson.conflict("STEP_NOT_SETTLED");
             }
         }
+        captureExecutionDetails(row, data);
         WorkbenchSnapshotFields.transition(row, data, true, batch.now());
+    }
+
+    private static void captureExecutionDetails(Map<String, Object> row, JsonNode data) {
+        if (!data.has("executionDetails")) {
+            return;
+        }
+        if (!"RUNNING".equals(row.get("status")) || !"COMPLETED".equals(data.path("status").textValue())) {
+            throw WorkbenchTaskJson.conflict("EXECUTION_DETAILS_NOT_AT_COMPLETION");
+        }
+        var details = WorkbenchTaskJson.items(data, "executionDetails", 128);
+        for (var action : details) {
+            WorkbenchTaskJson.only(action, Set.of("title", "result"));
+            WorkbenchTaskJson.text(action, "title", 100);
+            if (action.has("result")) {
+                WorkbenchTaskJson.text(action, "result", 1000);
+            }
+        }
+        if (!details.isEmpty()) {
+            row.put("execution_details_json", details.toString());
+        }
     }
 
     private void authorizeStep(Batch b, WorkbenchChangeKind kind, ObjectNode data, Map<String, Object> row) {
@@ -176,7 +197,7 @@ final class WorkbenchPlanChanges {
         }
         b.requireReporter(kind, row == null ? null : WorkbenchSnapshotFields.step(row, json));
         var keys = data.fieldNames();
-        Set<String> allowed = Set.of("stepId", "status", "statusDescription", "summary");
+        Set<String> allowed = Set.of("stepId", "status", "statusDescription", "summary", "executionDetails");
         while (keys.hasNext()) {
             if (!allowed.contains(keys.next())) {
                 throw WorkbenchTaskJson.denied();

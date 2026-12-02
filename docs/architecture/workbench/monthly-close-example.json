@@ -105,7 +105,8 @@
         "step_version",
         "last_output_seq",
         "creation_date",
-        "last_update_date"
+        "last_update_date",
+        "execution_details_json"
       ]
     },
     "fin_ex_wb_task_session_t": {
@@ -962,7 +963,8 @@
             "step_version": 1,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:03:00Z"
+            "last_update_date": "2026-11-30T01:03:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -993,7 +995,8 @@
             "step_version": 1,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:03:00Z"
+            "last_update_date": "2026-11-30T01:03:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -1275,7 +1278,8 @@
             "step_version": 1,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:03:00Z"
+            "last_update_date": "2026-11-30T01:03:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -1302,7 +1306,8 @@
             "step_version": 1,
             "last_output_seq": 1,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:04:00Z"
+            "last_update_date": "2026-11-30T01:04:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -1542,7 +1547,8 @@
             "step_version": 1,
             "last_output_seq": 1,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:04:00Z"
+            "last_update_date": "2026-11-30T01:04:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -1569,7 +1575,8 @@
             "step_version": 1,
             "last_output_seq": 4,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:05:00Z"
+            "last_update_date": "2026-11-30T01:05:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -1839,7 +1846,8 @@
             "step_version": 1,
             "last_output_seq": 4,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:05:00Z"
+            "last_update_date": "2026-11-30T01:05:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -1866,7 +1874,8 @@
             "step_version": 1,
             "last_output_seq": 5,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:06:00Z"
+            "last_update_date": "2026-11-30T01:06:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -2069,7 +2078,8 @@
             "step_version": 1,
             "last_output_seq": 5,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:06:00Z"
+            "last_update_date": "2026-11-30T01:06:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -2096,7 +2106,8 @@
             "step_version": 2,
             "last_output_seq": 5,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:07:00Z"
+            "last_update_date": "2026-11-30T01:07:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -2422,7 +2433,8 @@
             "step_version": 2,
             "last_output_seq": 5,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:07:00Z"
+            "last_update_date": "2026-11-30T01:07:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -2449,7 +2461,8 @@
             "step_version": 3,
             "last_output_seq": 5,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:10:00Z"
+            "last_update_date": "2026-11-30T01:10:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -2715,7 +2728,8 @@
             "step_version": 3,
             "last_output_seq": 5,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:10:00Z"
+            "last_update_date": "2026-11-30T01:10:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -2742,7 +2756,8 @@
             "step_version": 3,
             "last_output_seq": 7,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:11:00Z"
+            "last_update_date": "2026-11-30T01:11:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -2857,7 +2872,20 @@
             "data": {
               "stepId": "s1",
               "status": "COMPLETED",
-              "summary": "1,200 元已按在途款登记 J17。"
+              "summary": "1,200 元已按在途款登记 J17。",
+              "executionDetails": [
+                {
+                  "title": "核对账表",
+                  "result": "确认差额 1,200 元"
+                },
+                {
+                  "title": "登记在途款",
+                  "result": "凭证 J17"
+                },
+                {
+                  "title": "归档复核记录"
+                }
+              ]
             }
           },
           {
@@ -2893,7 +2921,8 @@
                   "data": {
                     "status": "COMPLETED",
                     "summary": "1,200 元已按在途款登记 J17。"
-                  }
+                  },
+                  "refresh": true
                 },
                 {
                   "type": "task.assigned",
@@ -2910,6 +2939,7 @@
           "operation": "UPDATE",
           "table": "fin_ex_wb_task_step_t",
           "changed": [
+            "execution_details_json",
             "finished_at",
             "last_update_date",
             "status",
@@ -2941,7 +2971,8 @@
             "step_version": 3,
             "last_output_seq": 7,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:11:00Z"
+            "last_update_date": "2026-11-30T01:11:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -2968,7 +2999,20 @@
             "step_version": 4,
             "last_output_seq": 7,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:12:00Z"
+            "last_update_date": "2026-11-30T01:12:00Z",
+            "execution_details_json": [
+              {
+                "title": "核对账表",
+                "result": "确认差额 1,200 元"
+              },
+              {
+                "title": "登记在途款",
+                "result": "凭证 J17"
+              },
+              {
+                "title": "归档复核记录"
+              }
+            ]
           }
         },
         {
@@ -3097,7 +3141,7 @@
             "task_version": 5,
             "feed_seq": 7,
             "source_event_id": "handoff-1",
-            "payload_hash": "18b073f31f79df78b4fa8d57142961e0d1ec437104be9323f3d563c4392cd315",
+            "payload_hash": "2545f8a85531661b1fbd3164b5de80fd47c410976b02e872f3eb0ea1d87e9cc6",
             "changes_json": [
               {
                 "type": "step.updated",
@@ -3105,7 +3149,8 @@
                 "data": {
                   "status": "COMPLETED",
                   "summary": "1,200 元已按在途款登记 J17。"
-                }
+                },
+                "refresh": true
               },
               {
                 "type": "task.assigned",
@@ -3251,7 +3296,8 @@
             "step_version": 1,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:03:00Z"
+            "last_update_date": "2026-11-30T01:03:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -3278,7 +3324,8 @@
             "step_version": 2,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:13:00Z"
+            "last_update_date": "2026-11-30T01:13:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -3540,7 +3587,8 @@
             "step_version": 2,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:13:00Z"
+            "last_update_date": "2026-11-30T01:13:00Z",
+            "execution_details_json": null
           },
           "after": {
             "task_id": "task_0123456789abcdef0123456789abcdef",
@@ -3567,7 +3615,8 @@
             "step_version": 3,
             "last_output_seq": 0,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:14:00Z"
+            "last_update_date": "2026-11-30T01:14:00Z",
+            "execution_details_json": null
           }
         },
         {
@@ -4509,6 +4558,25 @@
       "status": "WAITING_HUMAN",
       "stepVersion": "2",
       "waitEventId": "wait-1"
+    },
+    "completedStepProcess": {
+      "scope": "STEP",
+      "stepId": "s-review",
+      "status": "COMPLETED",
+      "stepVersion": "2",
+      "summary": "凭证已复核",
+      "executionDetails": [
+        {
+          "title": "查询凭证"
+        },
+        {
+          "title": "复核",
+          "result": "账实相符"
+        }
+      ],
+      "operations": [],
+      "lastOutputSeq": "0",
+      "nextCursor": null
     },
     "events": {
       "items": [

@@ -115,7 +115,7 @@ class WorkbenchDocumentationTest {
         var tables = book.required("tables");
         assertThat(tables.size()).isEqualTo(12);
         assertThat(tables.at("/fin_ex_wb_task_t/columns").size()).isEqualTo(39);
-        assertThat(tables.at("/fin_ex_wb_task_step_t/columns").size()).isEqualTo(20);
+        assertThat(tables.at("/fin_ex_wb_task_step_t/columns").size()).isEqualTo(21);
         var transactions = book.required("transactions");
         assertThat(transactions.size()).isEqualTo(16);
         int version = 0, feed = 0, taskSeq = 0, stepSeq = 0;

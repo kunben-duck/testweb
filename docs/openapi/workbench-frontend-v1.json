@@ -660,7 +660,7 @@
         ],
         "operationId": "getWorkbenchStepProcess",
         "summary": "步骤过程与本轮等待",
-        "description": "同一快照的授权 Parts。前端取完所有页，跨操作按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。",
+        "description": "同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。",
         "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
@@ -815,6 +815,28 @@
                       "status": "WAITING_HUMAN",
                       "stepVersion": "2",
                       "waitEventId": "wait-1"
+                    }
+                  },
+                  "completedWithoutStream": {
+                    "summary": "没有流式操作也可以有业务动作明细（独立示例）",
+                    "value": {
+                      "scope": "STEP",
+                      "stepId": "s-review",
+                      "status": "COMPLETED",
+                      "stepVersion": "2",
+                      "summary": "凭证已复核",
+                      "executionDetails": [
+                        {
+                          "title": "查询凭证"
+                        },
+                        {
+                          "title": "复核",
+                          "result": "账实相符"
+                        }
+                      ],
+                      "operations": [],
+                      "lastOutputSeq": "0",
+                      "nextCursor": null
                     }
                   }
                 }
@@ -2464,6 +2486,32 @@
           "summary": {
             "type": "string",
             "nullable": true
+          },
+          "executionDetails": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 100
+                },
+                "result": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 128,
+            "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
           },
           "operations": {
             "type": "array",

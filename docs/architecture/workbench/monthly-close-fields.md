@@ -2,7 +2,7 @@
 
 > 目标契约示例，不是运行记录。示例源：[详细设计与逐笔账本](workbench-task-redesign.md)。
 
-主表 39 列，步骤 20 列。逐表包含键、列、可空性、默认行为、写入时点和一行完整样本。普通聊天表与产品自己的单据表不计入 12 表。
+主表 39 列，步骤 21 列。逐表包含键、列、可空性、默认行为、写入时点和一行完整样本。普通聊天表与产品自己的单据表不计入 12 表。
 
 ## 5. 物理模型（目标 12 表，不是迁移脚本）
 
@@ -174,7 +174,7 @@
 
 ### 5.4 fin_ex_wb_task_step_t · 步骤
 
-步骤快照，共 **20 列**。计划创建、指派、状态或摘要同步时改业务字段；本步输出仅更新输出水位和审计时间，不在步骤行保存页签或卡片。
+步骤快照，共 **21 列**。计划创建、指派、状态或摘要同步时改业务字段；本步输出仅更新输出水位和审计时间，不在步骤行保存页签或卡片。
 
 **键与读取索引**：PK (task_id,step_id)；FK task_id → 主表，(task_id,group_id) → 同任务组（可空）；索引 (task_id,group_id,sort_order,step_id)、(task_id,status)。
 
@@ -200,6 +200,7 @@
 | `last_output_seq` | BIGINT | 否 | 0 | 该步所有操作共用的展示序号 |
 | `creation_date` | TIMESTAMPTZ | 否 | 必供 | 服务端首次插入采样，更新不覆盖 |
 | `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 本行最后一次有效写入采样，无写入不刷新 |
+| `execution_details_json` | TEXT（结构化 JSON） | 是 | NULL | 步骤首次完成时同事务保存的有序业务动作，不可补录或覆盖 |
 
 **一行完整数据**（事务 [03](workbench-task-redesign.md#tx03) 首次写入）：
 
@@ -229,7 +230,8 @@
   "step_version": 1,
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "execution_details_json": null
 }
 ```
 

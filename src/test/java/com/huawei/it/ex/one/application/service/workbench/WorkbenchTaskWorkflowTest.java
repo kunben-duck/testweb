@@ -198,6 +198,58 @@ class WorkbenchTaskWorkflowTest {
     }
 
     @Test
+    void delegatedExecutorMayReportOrderedBusinessActionsOnlyAtCompletion() {
+        var id = create.create(caller, createBody()).response().required("taskId").textValue();
+        sync.sync(caller, id, batch("plan", "1", """
+                [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
+                 "executingAgents":[{"id":"helper","name":"Helper"}]}}]"""));
+        var done = batch("done", "2", """
+                [{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"Balanced",
+                 "executionDetails":[{"title":"Check"},{"title":"Post","result":"J17"}]}}]""").put("agentId", "helper");
+        var early = done.deepCopy();
+        ((ObjectNode) early.at("/changes/0/data")).remove("status");
+        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(caller, id, early));
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, done.deepCopy().put("agentId", "other")));
+        var noSummary = done.deepCopy();
+        ((ObjectNode) noSummary.at("/changes/0/data")).remove("summary");
+        assertFault(409, "STEP_NOT_SETTLED", () -> sync.sync(caller, id, noSummary));
+        sync.sync(caller, id, done);
+        assertThat(json.parse((String) steps.get("s1").get("execution_details_json")))
+                .isEqualTo(done.at("/changes/0/data/executionDetails"));
+        assertThat((String) events.get("done").get("changes_json")).contains("refresh").doesNotContain("executionDetails", "J17");
+        var late = done.deepCopy().put("eventId", "late").put("expectedTaskVersion", "3");
+        ((ObjectNode) late.at("/changes/0/data")).putArray("executionDetails");
+        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(caller, id, late));
+    }
+
+    @Test
+    void invalidBusinessActionsNeverCompleteTheStepOrConsumeTheEventId() {
+        var id = create.create(caller, createBody()).response().required("taskId").textValue();
+        sync.sync(caller, id, batch("plan", "1", """
+                [{"type":"step.upsert","data":{"stepId":"s1","title":"Check","sortOrder":1,"status":"RUNNING"}}]"""));
+        var done = batch("done", "2", """
+                [{"type":"step.upsert","data":{"stepId":"s1","status":"COMPLETED","summary":"Balanced"}}]""");
+        var data = (ObjectNode) done.at("/changes/0/data");
+        for (var invalid : List.of("null", "{}", "[null]", "[{}]", "[{\"title\":\" \"}]",
+                "[{\"title\":\"A\",\"result\":3}]", "[{\"title\":\"A\",\"extra\":true}]",
+                "[{\"title\":\"" + "a".repeat(101) + "\"}]", "[{\"title\":\"A\",\"result\":\"" + "a".repeat(1001) + "\"}]",
+                "[" + "{\"title\":\"A\"},".repeat(128) + "{\"title\":\"Z\"}]")) {
+            data.set("executionDetails", json.parse(invalid));
+            assertThatThrownBy(() -> sync.sync(caller, id, done)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+                    e -> assertThat(e.status()).isEqualTo(400));
+            assertThat(steps.get("s1")).containsEntry("status", "RUNNING");
+            assertThat(events).doesNotContainKey("done");
+        }
+        data.putArray("executionDetails");
+        sync.sync(caller, id, done);
+        assertThat(steps.get("s1")).containsEntry("status", "COMPLETED").doesNotContainKey("execution_details_json");
+        data.withArray("executionDetails").addObject().put("title", "Late");
+        assertFault(409, "EVENT_CONFLICT", () -> sync.sync(caller, id, done));
+        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(caller, id,
+                done.deepCopy().put("eventId", "late").put("expectedTaskVersion", "3")));
+    }
+
+    @Test
     void incompletePlanCannotFinishEvenWhenAgentReportsCompletion() {
         var id = create.create(caller,createBody()).response().path("taskId").textValue();
         sync.sync(caller,id,batch("start","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]"));

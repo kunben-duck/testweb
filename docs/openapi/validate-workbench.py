@@ -50,6 +50,13 @@ def validate_edition(path):
         change.validate({"type": "task.updated", "data": {"description": None, "progressSummary": None,
                          "statusDescription": None, "businessCode": None, "taskContext": None, "plannedEnd": None}})
         change.validate({"type": "step.upsert", "data": {"stepId": "s_1", "title": "复核 人工"}})
+        for kind in ("step.updated", "step.upsert"):
+            data = {"stepId": "s1", "status": "COMPLETED", "executionDetails": [{"title": "核对"}]}
+            change.validate({"type": kind, "data": data})
+            for invalid in [{"status": "RUNNING"}, {"executionDetails": None}, {"executionDetails": [{}]},
+                            {"executionDetails": [{"title": " "}]}, {"executionDetails": [{"title": "核对", "other": 1}]}]:
+                if change.is_valid({"type": kind, "data": {**data, **invalid}}):
+                    raise ValueError(f"Invalid completion details accepted: {invalid}")
         if change.is_valid({"type": "step.updated", "data": {"stepId": "非机读 ID"}}):
             raise ValueError("stepId must be a machine identifier")
     if "x-workbench-websocket" in spec:

@@ -363,6 +363,25 @@ class WorkbenchWriteTransactionTest {
         return id;
     }
 
+    @Test
+    void completionDetailsRollBackWithTheBatchAndCannotBeOverwrittenAfterCommit() {
+        String id = runningStep();
+        String finish = """
+                {"type":"step.upsert","data":{"stepId":"s1","status":"COMPLETED","summary":"Done",
+                 "executionDetails":[{"title":"Check"},{"title":"Post","result":"J17"}]}}""";
+        String query = "SELECT execution_details_json FROM fin_ex_wb_task_step_t WHERE task_id=?";
+        String invalid = "{\"type\":\"group.removed\",\"data\":{\"groupId\":\"missing\"}}";
+        assertThatThrownBy(() -> sync(id, batch("finish", 2, finish, invalid))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        assertThat(value(query, id)).isNull();
+        assertThat(value("SELECT status FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("RUNNING");
+        sync(id, batch("finish", 2, finish));
+        sync(id, batch("finish", 2, finish));
+        assertThatThrownBy(() -> sync(id, batch("amend", 3, finish.replace("J17", "J18"))))
+                .hasMessage("EXECUTION_DETAILS_NOT_AT_COMPLETION");
+        sync(id, batch("rename", 3, "{\"type\":\"step.updated\",\"data\":{\"stepId\":\"s1\",\"title\":\"Archived\"}}"));
+        assertThat(json.parse(value(query, id))).isEqualTo(json.read(finish).at("/data/executionDetails"));
+    }
+
     private String createId() {
         return tx(s -> services(s).creation.create(caller, createBody(uuid())).response().path("taskId").textValue());
     }

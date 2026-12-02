@@ -133,6 +133,20 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         head(4, 6, 2, 7);
         assertThat(step(query.detail(LIN, task, null), "s1").required("status").textValue()).isEqualTo("RUNNING");
         ack("12", a); head(5, 7, 2, 7);
+        ack("12", a);
+        var entries = f.request("12").at("/changes/0/data").required("executionDetails");
+        for (var member : List.of(LIN, ZHOU)) {
+            var page = query.process(member, task, "s1", null, 1);
+            assertThat(page.required("executionDetails")).isEqualTo(entries);
+            assertThat(query.process(member, task, "s1", page.required("nextCursor").textValue(), 1)
+                    .required("executionDetails")).isEqualTo(entries);
+            assertThat(query.detail(member, task, null).findValue("executionDetails")).isNull();
+            var notice = query.events(member, task, null, 6, 1).at("/items/0/details/event/changes/0");
+            assertThat(notice.path("refresh").asBoolean()).isTrue();
+            assertThat(notice.toString()).doesNotContain("executionDetails", "归档复核记录");
+        }
+        assertThatThrownBy(() -> query.process(new UserContext("demo", "other", "Other"), task, "s1", null, 1))
+                .hasMessage("TASK_RESOURCE_NOT_FOUND");
         var stale = f.request("13").put("agentId", LEAD).put("assignmentVersion", "1");
         assertThatThrownBy(() -> ingress.sync(a, task, stale)).hasMessage("STALE_ASSIGNMENT");
         assertThatThrownBy(() -> ingress.sync(a, task, f.request("13"))).hasMessage("TASK_ACCESS_DENIED");
@@ -141,6 +155,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         head(5, 7, 2, 7);
         ack("13", b); head(6, 8, 2, 7);
         ack("14", b); head(7, 9, 2, 7);
+        assertThat(query.process(ZHOU, task, "s2", null, 1).has("executionDetails")).isFalse();
         var running = query.detail(ZHOU, task, null);
         assertThat(running.required("status").textValue()).isEqualTo("RUNNING");
         assertThat(running.at("/progress/completed").intValue()).isEqualTo(2);

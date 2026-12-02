@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_task_step_t (
     last_output_seq BIGINT NOT NULL DEFAULT 0,
     creation_date TIMESTAMPTZ NOT NULL,
     last_update_date TIMESTAMPTZ NOT NULL,
+    execution_details_json TEXT,
     CONSTRAINT wb_step_pk PRIMARY KEY (task_id, step_id),
     CONSTRAINT wb_step_fk_task FOREIGN KEY (task_id) REFERENCES fin_ex_wb_task_t (task_id),
     CONSTRAINT wb_step_fk_group FOREIGN KEY (task_id, group_id) REFERENCES fin_ex_wb_task_group_t (task_id, group_id)
@@ -325,6 +326,7 @@ COMMENT ON COLUMN fin_ex_wb_task_step_t.sort_order IS '在组内的展示序号�
 COMMENT ON COLUMN fin_ex_wb_task_step_t.status IS '步骤状态，不从输出完成自动推断';
 COMMENT ON COLUMN fin_ex_wb_task_step_t.status_description IS '步骤状态说明';
 COMMENT ON COLUMN fin_ex_wb_task_step_t.summary IS 'Agent 单独提交的最终/阶段摘要';
+COMMENT ON COLUMN fin_ex_wb_task_step_t.execution_details_json IS '步骤首次完成时上报的有序业务动作；未提供时为空';
 COMMENT ON COLUMN fin_ex_wb_task_step_t.executing_agents_json IS '该步获准执行的业务 Agent';
 COMMENT ON COLUMN fin_ex_wb_task_step_t.executor_assignment_version IS '授权时的任务指派代数；交接后需重新授权';
 COMMENT ON COLUMN fin_ex_wb_task_step_t.plan_start_at IS '按北京时间解释的本步骤计划开始时刻';
