@@ -1286,6 +1286,7 @@ paths:
         appScope=MAIN_SITE 仅查询 appId 为 null 的主站会话，不能同时指定 appId；省略 appScope 和 appId 时查询全量。
         appId 和 channel 使用区分大小写的精确匹配；title 仍仅搜索标题，keyword 统一搜索标题及已持久化user/assistant正文，包含旧分支。
         title 和 keyword 同时非空返回400；搜索与其他过滤条件取交集，不搜索Parts、附件、metadata或no-store未持久化内容。
+        每个会话只返回一项。正文命中时附最近命中消息 matchedMessage；仅标题命中时保留会话并省略该字段。
         keyword 搜索使用绑定搜索词和全部过滤条件的v6游标，不增加总数查询；默认2秒数据库只读事务超时返回503/SESSION_SEARCH_TIMEOUT，不代表整个HTTP请求期限。
         无keyword的主站查询仍使用v5游标，既有v2/v3/v4游标继续兼容。每个列表项批量装配当前
         是否存在 RUNNING/CANCELLING run；完整状态仍通过 stream-status 查询。
@@ -1359,6 +1360,7 @@ paths:
         appScope=MAIN_SITE 仅查询 appId 为 null 的主站会话且不能同时指定 appId；省略 appScope 和 appId 时查询全量。
         keyword 对会话标题、已持久化user问题和assistant回答执行不区分大小写的连续子串搜索，
         与appId、appScope、channel取交集；不搜索Parts、附件、metadata或no-store未持久化内容。
+        仍按会话计数；正文命中时附最近命中消息 matchedMessage，仅标题命中时省略。
         旧title参数不再受支持，非空时返回400。
       parameters:
         - $ref: '#/components/parameters/AppIdQuery'
@@ -4275,6 +4277,21 @@ components:
           type: string
           nullable: true
           description: 会话第一条assistant完整回答，仅会话分页列表保证装配。
+        matchedMessage:
+          type: object
+          description: 非空 keyword 命中已持久化正文时才返回；与首条助手摘要无关。
+          required: [messageId, role, snippet]
+          properties:
+            messageId:
+              type: string
+              description: 命中的消息 ID，可作为历史消息接口的 leafMessageId 只读查看全文。
+            role:
+              type: string
+              enum: [user, assistant]
+            snippet:
+              type: string
+              description: 保留原文大小写的纯文本，首个命中左右各最多40个字符，截断处以省略号标识。
+          example: {messageId: msg_123, role: assistant, snippet: "……其中华东销售额同比增长 8%。"}
         firstAssistantMetadataJson:
           type: string
           nullable: true

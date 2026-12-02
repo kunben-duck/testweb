@@ -19,7 +19,7 @@ import java.util.List;
 
 class SessionPageKeywordSearchExecutorTest {
     @Test
-    void cursorSearchUsesTheSameTimeoutAndExactlyOneQueryWithoutCount() throws Exception {
+    void cursorSearchFetchesMatchesInOneBatchWithoutLookaheadOrCount() throws Exception {
         Method method = SessionPageKeywordSearchExecutor.class.getMethod(
                 "searchCursor", SessionPageKeywordSearchExecutor.CursorQuery.class);
         Transactional transactional = method.getAnnotation(Transactional.class);
@@ -28,16 +28,23 @@ class SessionPageKeywordSearchExecutorTest {
                 .isEqualTo("${financeex.session-search.database-query-timeout-seconds:2}");
         ChatSessionMapper mapper = mock(ChatSessionMapper.class);
         ChatSessionRow row = new ChatSessionRow();
+        row.setId("shown");
+        ChatSessionRow extra = new ChatSessionRow();
+        extra.setId("lookahead");
         when(mapper.findPageByOwner("tenant", "user", "app", null, "%profit%", "mobile", false,
-                Instant.EPOCH, "s2", 21)).thenReturn(List.of(row));
+                Instant.EPOCH, "s2", 2)).thenReturn(List.of(row, extra));
+        when(mapper.findLatestMessageMatches("tenant", "user", List.of("shown"), "profit", "%profit%"))
+                .thenReturn(List.of(new SessionMessageMatchRow("shown", "msg", "user", "Profit?")));
 
         var result = new SessionPageKeywordSearchExecutor(mapper).searchCursor(
-                new SessionPageKeywordSearchExecutor.CursorQuery("tenant", "user", "app", null, "%profit%",
-                        "mobile", false, Instant.EPOCH, "s2", 21));
+                new SessionPageKeywordSearchExecutor.CursorQuery("tenant", "user", "app", null, "profit",
+                        "mobile", false, Instant.EPOCH, "s2", 2));
 
-        assertThat(result).containsExactly(row);
+        assertThat(result.rows()).containsExactly(row, extra);
+        assertThat(result.matches().get("shown").messageId()).isEqualTo("msg");
         verify(mapper).findPageByOwner("tenant", "user", "app", null, "%profit%", "mobile", false,
-                Instant.EPOCH, "s2", 21);
+                Instant.EPOCH, "s2", 2);
+        verify(mapper).findLatestMessageMatches("tenant", "user", List.of("shown"), "profit", "%profit%");
         verifyNoMoreInteractions(mapper);
     }
 
@@ -68,7 +75,7 @@ class SessionPageKeywordSearchExecutorTest {
 
         SessionPageKeywordSearchExecutor.Result result = executor.search(
                 new SessionPageKeywordSearchExecutor.Query(
-                        "tenant-1", "user-1", "app-1", "%profit%", "mobile", false, 20, 0L));
+                        "tenant-1", "user-1", "app-1", "profit", "mobile", false, 20, 0L));
 
         assertThat(result.totalRows()).isEqualTo(1L);
         assertThat(result.rows()).containsExactly(row);
@@ -76,5 +83,7 @@ class SessionPageKeywordSearchExecutorTest {
                 "tenant-1", "user-1", "app-1", "%profit%", "mobile", false);
         verify(mapper).findNumberPageByOwner(
                 "tenant-1", "user-1", "app-1", "%profit%", "mobile", false, 20, 0L);
+        verify(mapper).findLatestMessageMatches("tenant-1", "user-1", List.of("session-1"), "profit", "%profit%");
+        assertThat(result.matches()).isEmpty();
     }
 }

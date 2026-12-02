@@ -16,6 +16,22 @@ import java.util.List;
 @Mapper
 public interface ChatSessionMapper {
     /**
+     * 查询本页各会话最近的正文命中，不返回完整消息。
+     *
+     * @param tenantId 租户标识。
+     * @param userId 会话所有者。
+     * @param sessionIds 本页实际返回的非空会话 ID 列表。
+     * @param keyword 规范化的字面关键词，用于定位片段。
+     * @param keywordPattern 已转义的正文包含匹配参数。
+     * @return 每个会话至多一条命中；无正文命中的会话不返回记录。
+     */
+    List<SessionMessageMatchRow> findLatestMessageMatches(@Param("tenantId") String tenantId,
+                                                          @Param("userId") String userId,
+                                                          @Param("sessionIds") List<String> sessionIds,
+                                                          @Param("keyword") String keyword,
+                                                          @Param("keywordPattern") String keywordPattern);
+
+    /**
      * 新建聊天会话。
      *
      * @param row 会话写入行，包含归属、状态、标题、消息树 leaf 和分支信息。

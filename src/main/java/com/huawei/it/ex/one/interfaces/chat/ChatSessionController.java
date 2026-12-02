@@ -26,6 +26,7 @@ import com.huawei.it.ex.one.domain.chat.ChatMessagePart;
 import com.huawei.it.ex.one.domain.chat.ChatRun;
 import com.huawei.it.ex.one.domain.chat.ChatRunStatus;
 import com.huawei.it.ex.one.domain.chat.ChatSession;
+import com.huawei.it.ex.one.domain.chat.ChatSessionMessageMatch;
 import com.huawei.it.ex.one.domain.chat.ChatSessionNumberPage;
 import com.huawei.it.ex.one.domain.chat.ChatSessionPage;
 import com.huawei.it.ex.one.domain.chat.ChatStreamTopics;
@@ -199,7 +200,8 @@ public class ChatSessionController {
                     return new ChatSessionPageDto(
                             page.items().stream()
                                     .map(session -> toDto(session, firstAssistantSummaries.get(session.id()),
-                                            lastRunBriefs == null ? null : lastRunBriefs.get(session.id())))
+                                            lastRunBriefs == null ? null : lastRunBriefs.get(session.id()),
+                                            page.matchedMessages().get(session.id())))
                                     .toList(),
                             page.nextCursor()
                     );
@@ -250,7 +252,7 @@ public class ChatSessionController {
                                         ChatSessionLastRunSummary summary = lastRunSummaries == null
                                                 ? null : lastRunSummaries.get(session.id());
                                         return toDto(session, firstAssistantSummaries.get(session.id()),
-                                                summary);
+                                                summary, page.matchedMessages().get(session.id()));
                                     })
                                     .toList(),
                             page.curPage(),
@@ -517,11 +519,11 @@ public class ChatSessionController {
     }
 
     private ChatSessionDto toDto(ChatSession session) {
-        return toDto(session, null, null);
+        return toDto(session, null, null, null);
     }
 
     private ChatSessionDto toDto(ChatSession session, ChatSessionFirstAssistantSummary firstAssistant,
-                                 ChatSessionLastRunSummary lastRun) {
+                                 ChatSessionLastRunSummary lastRun, ChatSessionMessageMatch matchedMessage) {
         ChatRunStatus lastRunStatus = lastRun == null ? null : lastRun.status();
         // ID与状态来自同一条批量查询结果，不能再按会话查询以免混入下一轮Run。
         String activeRunId = lastRunStatus == ChatRunStatus.RUNNING || lastRunStatus == ChatRunStatus.CANCELLING
@@ -552,7 +554,8 @@ public class ChatSessionController {
                 session.createdAt(),
                 session.updatedAt(),
                 activeRunId,
-                activeRunId == null ? null : ChatStreamTopics.runTopic(activeRunId)
+                activeRunId == null ? null : ChatStreamTopics.runTopic(activeRunId),
+                matchedMessage
         );
     }
 

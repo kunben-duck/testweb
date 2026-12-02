@@ -251,7 +251,7 @@ class MyBatisSessionRepositoryTest {
         RecordingMapper mapper = new RecordingMapper();
         SessionPageKeywordSearchExecutor executor = mock(SessionPageKeywordSearchExecutor.class);
         when(executor.search(new SessionPageKeywordSearchExecutor.Query(
-                "tenant1", "user1", null, "%profit%", null, false, 20, 0L)))
+                "tenant1", "user1", null, "profit", null, false, 20, 0L)))
                 .thenThrow(new QueryTimeoutException("statement timed out"));
         MyBatisSessionRepository repository = new MyBatisSessionRepository(mapper, executor);
 
@@ -378,7 +378,7 @@ class MyBatisSessionRepositoryTest {
         SessionPageKeywordSearchExecutor executor = mock(SessionPageKeywordSearchExecutor.class);
         MyBatisSessionRepository repository = new MyBatisSessionRepository(mapper, executor);
         var query = new SessionPageKeywordSearchExecutor.CursorQuery(
-                "tenant1", "user1", null, null, "%profit%", null, false, null, null, 21);
+                "tenant1", "user1", null, null, "profit", null, false, null, null, 21);
         var filter = new SessionListFilter(null, null, null, null, "profit");
         when(executor.searchCursor(query)).thenThrow(new QueryTimeoutException("timeout"));
         assertThatThrownBy(() -> repository.pageByTenantIdAndUserId("tenant1", "user1", filter, null, 20))
@@ -477,6 +477,12 @@ class MyBatisSessionRepositoryTest {
     }
 
     private static final class RecordingMapper implements ChatSessionMapper {
+        @Override
+        public List<SessionMessageMatchRow> findLatestMessageMatches(String tenantId, String userId, List<String> sessionIds,
+                                                              String keyword, String keywordPattern) {
+            return List.of();
+        }
+
         private List<ChatSessionRow> pageRows = List.of();
         private List<ChatSessionAppRow> appRows = List.of();
         private String lastAppId;

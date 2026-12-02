@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
+import com.huawei.it.ex.one.application.facade.ChatSessionFirstAssistantSummary;
 import com.huawei.it.ex.one.application.integration.conversation.SessionListFilter;
 import com.huawei.it.ex.one.application.integration.conversation.SessionSearchTimeoutException;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
@@ -26,6 +27,8 @@ import com.huawei.it.ex.one.application.service.chat.ChatRunApplicationService;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatSession;
+import com.huawei.it.ex.one.domain.chat.ChatSessionMessageMatch;
+import com.huawei.it.ex.one.domain.chat.ChatSessionNumberPage;
 import com.huawei.it.ex.one.domain.chat.ChatSessionPage;
 import com.huawei.it.ex.one.interfaces.ApiExceptionHandler;
 import com.huawei.it.ex.one.interfaces.chat.dto.ChatSessionDto;
@@ -176,19 +179,36 @@ class ChatSessionControllerTest {
                 .toList()).doesNotHaveDuplicates();
     }
 
-    @Test
-    void cursorListForwardsKeywordAndKeepsTheSameBatchSummaryAssembly() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void bothSearchPagesShowTheBodyHitOrOmitItForTitleOnly(boolean cursor) throws Exception {
         SessionListFilter filter = new SessionListFilter("app", null, "mobile", null, "利润");
-        when(facade.listSessions(USER, filter, null, 20)).thenReturn(new ChatSessionPage(List.of(SESSION), "next"));
-
-        MvcResult started = mvc.perform(request(HttpMethod.GET, "/v1/chat/sessions")
+        ChatSession titleHit = new ChatSession("title-only", "tenant1", "user1", "利润报告", "ACTIVE", "web",
+                Instant.EPOCH, Instant.EPOCH);
+        var items = List.of(SESSION, titleHit);
+        var matches = Map.of(SESSION.id(), new ChatSessionMessageMatch("m2", "user", "利润同比多少？"));
+        when(facade.listSessions(USER, filter, null, 20)).thenReturn(new ChatSessionPage(items, "next", matches));
+        when(facade.listSessionsByPage(USER, filter, 1, 20))
+                .thenReturn(new ChatSessionNumberPage(items, 1, 20, 2, 1, matches));
+        when(facade.findFirstAssistantSummaries(USER, items))
+                .thenReturn(Map.of(SESSION.id(), new ChatSessionFirstAssistantSummary("已收到", null)));
+        MvcResult started = mvc.perform(request(HttpMethod.GET, cursor ? "/v1/chat/sessions" : "/v1/chat/sessions/page")
                 .param("appId", "app").param("channel", "mobile").param("keyword", "利润")).andReturn();
 
         mvc.perform(asyncDispatch(started)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].sessionId").value("session1"))
-                .andExpect(jsonPath("$.nextCursor").value("next"));
-        verify(facade).listSessions(USER, filter, null, 20);
-        verify(facade).findFirstAssistantSummaries(USER, List.of(SESSION));
+                .andExpect(jsonPath("$.items[0].firstAssistantAnswer").value("已收到"))
+                .andExpect(jsonPath("$.items[0].matchedMessage.messageId").value("m2"))
+                .andExpect(jsonPath("$.items[0].matchedMessage.role").value("user"))
+                .andExpect(jsonPath("$.items[0].matchedMessage.snippet").value("利润同比多少？"))
+                .andExpect(jsonPath("$.items[1].sessionId").value("title-only"))
+                .andExpect(jsonPath("$.items[1].matchedMessage").doesNotHaveJsonPath())
+                .andExpect(cursor ? jsonPath("$.nextCursor").value("next") : jsonPath("$.totalRows").value(2));
+        if (cursor) {
+            verify(facade).listSessions(USER, filter, null, 20);
+        } else {
+            verify(facade).listSessionsByPage(USER, filter, 1, 20);
+        }
+        verify(facade).findFirstAssistantSummaries(USER, items);
         verifyNoMoreInteractions(facade);
     }
 

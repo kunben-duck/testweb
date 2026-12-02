@@ -4,6 +4,10 @@
 
 package com.huawei.it.ex.one.interfaces.chat.dto;
 
+import com.huawei.it.ex.one.domain.chat.ChatSessionMessageMatch;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.time.Instant;
 
 /**
@@ -32,6 +36,7 @@ import java.time.Instant;
  * @param updatedAt 最近更新时间。
  * @param activeRunId 最后Run为RUNNING/CANCELLING时的ID；仅两个会话列表装配。
  * @param activeStreamTopicId 对应活动Run的WebSocket topic；不表示客户端已完成订阅。
+ * @param matchedMessage 关键字命中正文时的最近一条消息；仅标题命中或未搜索时省略。
  */
 public record ChatSessionDto(
         String sessionId,
@@ -56,5 +61,6 @@ public record ChatSessionDto(
         Instant createdAt,
         Instant updatedAt,
         String activeRunId,
-        String activeStreamTopicId
+        String activeStreamTopicId,
+        @JsonInclude(JsonInclude.Include.NON_NULL) ChatSessionMessageMatch matchedMessage
 ) {}

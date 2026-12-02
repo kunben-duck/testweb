@@ -32,6 +32,38 @@
         last_node_order, latest_message_seq, last_read_seq, metadata_json, created_at, updated_at
     </sql>
 
+    <!-- 入参: tenantId/userId 限定归属，sessionIds 为本页会话，keyword 为字面搜索词，keywordPattern 为已转义模式。
+         利用归属与 node_order 索引逆序找首个命中，保留原文及命中两侧各至多40个字符。 -->
+    <select id="findLatestMessageMatches" resultType="com.huawei.it.ex.one.infrastructure.session.SessionMessageMatchRow">
+        SELECT session_id, message_id, role,
+               CASE WHEN prefix_cut AND suffix_cut THEN '…' || excerpt || '…'
+                    WHEN prefix_cut THEN '…' || excerpt
+                    WHEN suffix_cut THEN excerpt || '…'
+                    ELSE excerpt END AS snippet
+        FROM (
+            SELECT session_id, message_id, role, hit_pos &gt; 41 AS prefix_cut,
+                   char_length(content) &gt;= hit_pos + hit_length + 40 AS suffix_cut,
+                   substr(content, greatest(1, hit_pos - 40), least(40, hit_pos - 1) + hit_length + 40) AS excerpt
+            FROM (
+                SELECT s.id AS session_id, m.id AS message_id, m.role, m.content,
+                       position(lower(#{keyword}) IN lower(m.content)) AS hit_pos,
+                       char_length(#{keyword}) AS hit_length
+                FROM fin_ex_chat_session_t s
+                JOIN fin_ex_chat_message_t m ON m.id = (
+                    SELECT candidate.id FROM fin_ex_chat_message_t candidate
+                    WHERE candidate.tenant_id = s.tenant_id AND candidate.user_id = s.user_id
+                      AND candidate.session_id = s.id AND candidate.role IN ('user', 'assistant')
+                      AND candidate.content ILIKE #{keywordPattern} ESCAPE '!'
+                    ORDER BY candidate.node_order DESC, candidate.created_at DESC, candidate.id DESC
+                    LIMIT 1
+                )
+                WHERE s.tenant_id = #{tenantId} AND s.user_id = #{userId} AND s.status &lt;&gt; 'DELETED'
+                  AND s.id IN
+                  <foreach collection="sessionIds" item="sessionId" open="(" separator="," close=")">#{sessionId}</foreach>
+            ) hits
+        ) excerpts
+    </select>
+
     <!--
       新建聊天会话，保存会话归属、状态、消息树根信息和扩展元数据。
       入参: ChatSessionRow，id 为会话主键，tenantId/userId 为归属边界，title/status/channel 为会话展示与状态，

@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -57,7 +58,7 @@ public class MyBatisSessionRepository implements SessionRepository {
     private final SessionPageKeywordSearchExecutor keywordSearchExecutor;
 
     public MyBatisSessionRepository(ChatSessionMapper mapper) {
-        this(mapper, null);
+        this(mapper, new SessionPageKeywordSearchExecutor(mapper));
     }
 
     @Autowired
@@ -133,9 +134,11 @@ public class MyBatisSessionRepository implements SessionRepository {
         Cursor decoded = decodeCursor(cursor, normalizedFilter);
         int pageSize = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 200));
         SessionPageKeywordSearchExecutor.CursorQuery query = new SessionPageKeywordSearchExecutor.CursorQuery(
-                tenantId, userId, normalizedAppId, titlePattern(normalizedTitle), titlePattern(normalizedKeyword),
+                tenantId, userId, normalizedAppId, SessionPageKeywordSearchExecutor.containsPattern(normalizedTitle),
+                normalizedKeyword,
                 normalizedChannel, mainSiteOnly, decoded.updatedAt(), decoded.id(), pageSize + 1);
-        List<ChatSession> rows = queryCursorPage(query).stream()
+        SessionPageKeywordSearchExecutor.Result result = queryCursorPage(query);
+        List<ChatSession> rows = result.rows().stream()
                 .map(this::toDomain)
                 .toList();
         boolean hasMore = rows.size() > pageSize;
@@ -143,14 +146,15 @@ public class MyBatisSessionRepository implements SessionRepository {
         String nextCursor = hasMore
                 ? encodeCursor(items.get(items.size() - 1), normalizedFilter)
                 : null;
-        return new ChatSessionPage(items, nextCursor);
+        return new ChatSessionPage(items, nextCursor, result.matches());
     }
 
-    private List<ChatSessionRow> queryCursorPage(SessionPageKeywordSearchExecutor.CursorQuery query) {
-        if (query.keywordPattern() == null || keywordSearchExecutor == null) {
-            return mapper.findPageByOwner(
-                    query.tenantId(), query.userId(), query.appId(), query.titlePattern(), query.keywordPattern(),
+    private SessionPageKeywordSearchExecutor.Result queryCursorPage(SessionPageKeywordSearchExecutor.CursorQuery query) {
+        if (query.keyword() == null) {
+            List<ChatSessionRow> rows = mapper.findPageByOwner(
+                    query.tenantId(), query.userId(), query.appId(), query.titlePattern(), null,
                     query.channel(), query.mainSiteOnly(), query.cursorUpdatedAt(), query.cursorId(), query.limit());
+            return new SessionPageKeywordSearchExecutor.Result(0, rows, Map.of());
         }
         try {
             return keywordSearchExecutor.searchCursor(query);
@@ -185,12 +189,11 @@ public class MyBatisSessionRepository implements SessionRepository {
         String normalizedKeyword = normalizeTitle(keyword);
         String normalizedChannel = normalize(channel);
         boolean mainSiteOnly = filter != null && filter.mainSiteOnly();
-        String keywordPattern = titlePattern(normalizedKeyword);
         long offset = (long) (normalizedPage - 1) * normalizedSize;
         SessionPageKeywordSearchExecutor.Query query = new SessionPageKeywordSearchExecutor.Query(
-                tenantId, userId, normalizedAppId, keywordPattern, normalizedChannel,
+                tenantId, userId, normalizedAppId, normalizedKeyword, normalizedChannel,
                 mainSiteOnly, normalizedSize, offset);
-        SessionPageKeywordSearchExecutor.Result result = keywordPattern == null || keywordSearchExecutor == null
+        SessionPageKeywordSearchExecutor.Result result = normalizedKeyword == null
                 ? queryNumberPage(query)
                 : searchNumberPage(query);
         long totalPages = result.totalRows() == 0
@@ -200,20 +203,20 @@ public class MyBatisSessionRepository implements SessionRepository {
                 .map(this::toDomain)
                 .toList();
         return new ChatSessionNumberPage(
-                items, normalizedPage, normalizedSize, result.totalRows(), totalPages);
+                items, normalizedPage, normalizedSize, result.totalRows(), totalPages, result.matches());
     }
 
     private SessionPageKeywordSearchExecutor.Result queryNumberPage(
             SessionPageKeywordSearchExecutor.Query query) {
         long totalRows = mapper.countPageByOwner(
-                query.tenantId(), query.userId(), query.appId(), query.keywordPattern(),
+                query.tenantId(), query.userId(), query.appId(), null,
                 query.channel(), query.mainSiteOnly());
         List<ChatSessionRow> rows = totalRows == 0 || query.offset() >= totalRows
                 ? List.of()
                 : mapper.findNumberPageByOwner(
-                        query.tenantId(), query.userId(), query.appId(), query.keywordPattern(),
+                        query.tenantId(), query.userId(), query.appId(), null,
                         query.channel(), query.mainSiteOnly(), query.limit(), query.offset());
-        return new SessionPageKeywordSearchExecutor.Result(totalRows, rows);
+        return new SessionPageKeywordSearchExecutor.Result(totalRows, rows, Map.of());
     }
 
     private SessionPageKeywordSearchExecutor.Result searchNumberPage(
@@ -516,17 +519,6 @@ public class MyBatisSessionRepository implements SessionRepository {
     private String decodeFilter(String value) {
         return value.isEmpty() ? null : new String(
                 Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
-    }
-
-    private String titlePattern(String normalizedTitle) {
-        if (normalizedTitle == null) {
-            return null;
-        }
-        String escaped = normalizedTitle
-                .replace("!", "!!")
-                .replace("%", "!%")
-                .replace("_", "!_");
-        return "%" + escaped + "%";
     }
 
     private String normalize(String value) {
