@@ -9,6 +9,8 @@ export const sections = Object.fromEntries(anchors.map((m, i) =>
   [m[1], design.slice(m.index + m[0].length, anchors[i + 1]?.index).trim()]));
 export const blocks = s => [...s.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map(m => JSON.parse(m[1]));
 
+const [machineHeaders, remove, removeAck, move, moveAck, heartbeat, heartbeatAck] = blocks(sections.write);
+
 function transaction(id) {
   const source = sections['tx' + id];
   const [publicText, details = ''] = source.split('<details>');
@@ -30,6 +32,7 @@ function transaction(id) {
   const contract = publicText.match(/^\*\*([^\n]+?)\*\* · `([^`]+)`/m);
   assert.ok(request && response && contract);
   return { id, title: source.split('\n')[0].split(' · ')[1], caller: contract[1], endpoint: contract[2],
+    ...(contract[2].startsWith('POST /v1/internal/') ? { headers: machineHeaders } : {}),
     result: publicText.match(/事务提交后的回执 · (.+?)：/)[1], request, response, events, writes,
     ...(blocks(appendix).length ? { relatedChatExamples: blocks(appendix) } : {}) };
 }
@@ -82,7 +85,7 @@ const [list, detail, taskProcess, stepProcess, completedStepProcess, events, log
 assert.ok(list.items && detail.groups && taskProcess.scope === 'TASK' && stepProcess.scope === 'STEP'
   && events.hasMore === false && logs.items && open.requestId && session.sessionId && sessions.items && question.message && run.runId);
 export const reads = { list, detail, taskProcess, stepProcess, completedStepProcess, events, logs, open, session, sessions, question, run };
-const [remove, removeAck, move, moveAck, heartbeat, heartbeatAck] = blocks(sections.write);
+
 export const alternatives = { remove, move, heartbeat };
 export const alternativeAcks = { remove:removeAck, move:moveAck, heartbeat:heartbeatAck };
 export const live = blocks(sections.live);

@@ -115,23 +115,31 @@ const body = (schema, values) => ({required:true,content:media(schema,values)});
 const response = (description,schema,values) => ({description,content:media(schema,values)});
 const examplesFor = (entries, field) => Object.fromEntries(entries.map(t => ['tx'+t.id, t[field]]));
 const p = (name,schema,required=false,where='query') => ({name,in:where,required,schema});
+const tenantHeader = {...p('X-Tenant-Id',id,true,'header'),example:tx[1].headers['X-Tenant-Id'],
+  description:'仅由可信网关剥离外部同名头后注入，必须恰有一个非空值；重复（含同值）、逗号多值或格式不符均非法。'};
 const pagination = [p('cursor',text),p('limit',{type:'integer',minimum:1,maximum:200,default:50})];
 const limit = pagination[1], task = '/v1/chat/tasks/{taskId}', paths = {};
 function operation(path, method, operationId, summary, description, parameters, requestBody, responses, errors) {
   const tag = path.includes('/internal/') ? 'Agent' : '前端';
   const params = [...path.matchAll(/{(\w+)}/g)].map(m=>p(m[1],id,true,'path')).concat(parameters);
   (paths[path] ??= {})[method] = {tags:[tag],operationId,summary,description,
-    'x-enterprise-authentication': tag === 'Agent' ? '逐请求可信租户、应用、可代理 Agent 和代用户范围；访问原 ACK 仍需授权。' : '企业登录态，按当前租户和用户检查成员、会话及动作权限。',
+    'x-enterprise-authentication': tag === 'Agent' ? '仅网关可达（gateway only），只信网关注入的租户。不校验调用方的应用、用户或 Agent 委托名单。' :
+      '复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。',
     ...(params.length && {parameters:params}), ...(requestBody && {requestBody}), responses:{...responses,...Object.fromEntries(errors.map(n=>[n,{$ref:'#/components/responses/E'+n}]))}};
 }
 const created = [tx[1],tx[16]], sync = tx.filter(t=>t.request.kind), createAcks = examplesFor(created,'response');
+const [invalidTenantHeader, invisibleTask] = blocks(sections.acceptance);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
-operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','同租户、应用、requestId 去重。CHAT 要求原 Run 建单凭据；重取回执前仍检查授权。',[],
-  body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks)},[400,401,403,409]);
-operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','一次只用一种 kind。原键原内容取原 ACK；新写需当前指派。STEP 卡只由获授权执行方上报。',[],
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','租户来自网关；appId、owner 和 responsibleAgent 为业务字段。按租户、appId、requestId 去重。CHAT 建单及重试均验证原 Run 的 taskCreationContext，包括租户、appId、用户、会话、Run 和 Agent/Skill 的绑定。',[tenantHeader],
+  body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
+    400:{$ref:'#/components/responses/MachineBadRequest'}},[403,409]);
+operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','先在网关租户内定位任务，再查状态或输出批幂等键。跨租户与不存在均返回 404，不泄露旧 ACK 或水位。同租户原批可取原 ACK；新批仍核验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[tenantHeader],
   body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
-    terminated:terminatedAck,deleted:deletedAck,...alternativeAcks})},[400,401,403,404,409,413]);
+    terminated:terminatedAck,deleted:deletedAck,...alternativeAcks}),
+    400:{$ref:'#/components/responses/MachineBadRequest'},
+    404:response('任务不存在或不属于网关租户；不返回旧 ACK 或版本。',
+      obj({code:enums('TASK_RESOURCE_NOT_FOUND')}),{invisibleTask})},[403,409,413]);
 function get(path,name,title,description,params,schema,example,errors=[400,401,404]) {
   operation(path,'get',name,title,description,params,null,{200:response('一致读',schema,{monthlyClose:example})},errors);
 }
@@ -167,7 +175,9 @@ operation(task+'/events/stream','get','streamWorkbenchEvents','从同一游标�
 const errors={400:'格式或参数不合法',401:'缺少可信身份',403:'已识别但未获授权',404:'资源不存在或不可见',409:'幂等、状态、版本或序号冲突',
   410:'请求范围回放过期，重读快照',413:'批大小或操作配额超限',503:'当前责任 Agent 缺少技能映射'};
 export const contract = {openapi:'3.0.3', info:{title:'FinanceEX 智能工作台任务目标契约',version:'1.0',
-  description:'月结目标设计示例，不代表线上实现。认证依赖企业可信转发或登录态，不接受自报身份。'},tags:[{name:'Agent'},{name:'前端'}],
+  description:'月结目标设计示例，不代表线上实现。机器写接口仅网关可达；用户入口沿用对话登录身份。'},tags:[{name:'Agent'},{name:'前端'}],
   'x-workbench-websocket':{path:'/v1/chat/ws',taskOffset:'feedSeq',stepOffset:'outputSeq',examples:live,
     retraction:blocks(sections.retraction)[0]},paths,
-  components:{schemas:schema,responses:Object.fromEntries(Object.entries(errors).map(([n,d])=>['E'+n,response(d,ref('Error'))]))}};
+  components:{schemas:schema,responses:{...Object.fromEntries(Object.entries(errors).map(([n,d])=>['E'+n,response(d,ref('Error'))])),
+    MachineBadRequest:response('租户头缺失、空白、重复、多值或格式非法返回 INVALID_TENANT_HEADER；其他参数不合法也返回 400。',
+      ref('Error'),{invalidTenantHeader})}}};

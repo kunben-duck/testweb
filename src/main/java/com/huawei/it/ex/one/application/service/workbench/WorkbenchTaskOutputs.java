@@ -51,11 +51,9 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
     @Transactional
     public ObjectNode append(WorkbenchTaskAccess.Caller caller, String taskId, ObjectNode body) {
         Key k = key(taskId, body);
-        caller.agent(k.agentId());
         boolean taskScope = k.stepId() == null;
         var task = writes.lockTask(caller.tenant(), taskId, taskScope);
         if (task == null) throw WorkbenchTaskJson.missing();
-        caller.app(task.appId());
         var step = taskScope ? null : writes.lockStep(taskId, k.stepId());
         if (!taskScope && step == null) throw WorkbenchTaskJson.missing();
         var scope = new WorkbenchStepCards.Scope(caller.tenant(), taskId, k.stepId(), task, step);

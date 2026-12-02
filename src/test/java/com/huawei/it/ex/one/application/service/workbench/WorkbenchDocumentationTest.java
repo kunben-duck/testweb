@@ -89,6 +89,34 @@ class WorkbenchDocumentationTest {
     }
 
     @Test
+    void ledgerSeparatesGatewayHeadersFromBusinessPayloadsAndUserRequests() throws Exception {
+        var book = sample();
+        var paths = api("agent").required("paths");
+        for (String branch : List.of("transactions", "chatBranch")) {
+            for (var entry : book.required(branch)) {
+                String endpoint = entry.required("endpoint").textValue();
+                assertThat(entry.required("request").has("X-Tenant-Id")).isFalse();
+                if (!endpoint.startsWith("POST /v1/internal/")) {
+                    assertThat(entry.has("headers")).isFalse();
+                    continue;
+                }
+                var headers = entry.required("headers");
+                assertThat(headers.size()).isEqualTo(1);
+                assertThat(headers.required("X-Tenant-Id").textValue()).isEqualTo("demo");
+                String route = endpoint.endsWith("/sync") ? "/v1/internal/tasks/{taskId}/sync" : "/v1/internal/tasks";
+                var params = paths.required(route).required("post").required("parameters");
+                var httpHeaders = params.findParents("in").stream()
+                        .filter(p -> p.path("in").asText().equals("header")).toList();
+                assertThat(httpHeaders).singleElement().satisfies(header -> {
+                    assertThat(header.required("name").textValue()).isEqualTo("X-Tenant-Id");
+                    assertThat(header.required("required").booleanValue()).isTrue();
+                    assertThat(header.required("example")).isEqualTo(headers.get("X-Tenant-Id"));
+                });
+            }
+        }
+    }
+
+    @Test
     void allLocalManualLinksAndRawRequirementsSurviveExport() throws Exception {
         byte[] original = Files.readAllBytes(WB.resolve("workbench-task-fields.md"));
         assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(original)))

@@ -14,8 +14,6 @@ import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
 import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatSession;
@@ -47,8 +45,6 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 
 import javax.sql.DataSource;
 
@@ -60,7 +56,6 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
     final AnnotationConfigApplicationContext app = new AnnotationConfigApplicationContext();
     final JdbcTemplate jdbc;
     final Map<String, ObjectNode> transactions = new HashMap<>();
-    private final ThreadLocal<MachineGrant> grants = new ThreadLocal<>();
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableTransactionManagement(proxyTargetClass = true)
@@ -102,9 +97,6 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
         bean("workbenchProperties", props);
         bean("domainAgentProperties", new DomainAgentProperties());
         bean("verifiedIdentity", (VerifiedWorkbenchIdentity) () -> ZHOU);
-        bean("permissions", new WorkbenchAuthorizationPort() {
-            @Override public Optional<MachineGrant> machine() { return Optional.ofNullable(grants.get()); }
-        });
         registerChatBoundary();
         app.register(Transactions.class, WorkbenchIdentityTrust.class, WorkbenchAgentSkills.class,
                 WorkbenchTaskAccess.class, WorkbenchTaskJson.class, WorkbenchTaskLedger.class, WorkbenchTaskSignals.class,
@@ -137,10 +129,8 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
         bean("sessionRepository", repository);
     }
 
-    WorkbenchTaskAccess.Caller caller(String agent, Set<String> candidates) {
-        grants.set(new MachineGrant("demo", "finance", Set.of(agent), Set.of("u-lin", "u-zhou"), candidates));
-        try { return app.getBean(WorkbenchTaskAccess.class).authenticate(); }
-        finally { grants.remove(); }
+    WorkbenchTaskAccess.Caller caller(String tenant) {
+        return app.getBean(WorkbenchTaskAccess.class).authenticate(List.of(tenant));
     }
     ObjectNode request(String id) { return (ObjectNode)transactions.get(id).required("request").deepCopy(); }
     ObjectNode expected(String id) { return (ObjectNode)transactions.get(id).required("response").deepCopy(); }

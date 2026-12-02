@@ -7,9 +7,12 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
@@ -27,9 +30,10 @@ import java.util.Map;
 
 class WorkbenchTaskWorkflowTest {
     private final WorkbenchTaskRepository store = mock(WorkbenchTaskRepository.class);
-    private final WorkbenchTaskAccess.Caller caller = mock(WorkbenchTaskAccess.Caller.class);
+    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("demo");
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
-    private final WorkbenchTaskLedger ledger = new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json);
+    private final WorkbenchTaskSignals signals = mock(WorkbenchTaskSignals.class);
+    private final WorkbenchTaskLedger ledger = new WorkbenchTaskLedger(store, signals, json);
     private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store,json);
     private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store,mock(WorkbenchTaskAccess.class),extensions,ledger,json);
     private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store,ledger,extensions,new WorkbenchPlanChanges(store,json),json);
@@ -39,12 +43,14 @@ class WorkbenchTaskWorkflowTest {
 
     @BeforeEach
     void storage() {
-        when(caller.tenant()).thenReturn("demo");
-        when(caller.canRepresent("lead")).thenReturn(true);
         when(store.creationReceipt(any())).thenReturn(null);
         when(store.schema(any())).thenReturn(Map.of("schema_version","1","definition_json","{}"));
         when(store.insertTask(any())).thenAnswer(i -> {snapshot = new HashMap<>(i.<Map<String,Object>>getArgument(0)); return 1;});
-        when(store.lockTask(any())).thenAnswer(i -> new HashMap<>(snapshot));
+        when(store.lockTask(any())).thenAnswer(i -> {
+            Map<String, Object> key = i.getArgument(0);
+            return snapshot != null && snapshot.get("tenant_id").equals(key.get("tenant_id"))
+                    && snapshot.get("task_id").equals(key.get("task_id")) ? new HashMap<>(snapshot) : null;
+        });
         when(store.updateTask(any())).thenAnswer(i -> {snapshot = new HashMap<>(i.<Map<String,Object>>getArgument(0)); return 1;});
         when(store.insertEvent(any())).thenAnswer(i -> {
             Map<String,Object> row = i.getArgument(0);
@@ -103,6 +109,38 @@ class WorkbenchTaskWorkflowTest {
     }
 
     @Test
+    void foreignTenantCannotReadTheStateAckOrChangeTheTaskBeforeOrAfterItsFirstApplication() {
+        var body = createBody();
+        body.putArray("participants").addObject().put("id", "reviewer").put("name", "Reviewer");
+        var id = create.create(caller, body).response().required("taskId").textValue();
+        var event = batch("start", "1", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
+        clearInvocations(store, signals);
+        assertForeignStateRejected(id, event);
+
+        var ack = sync.sync(caller, id, event);
+        assertThat(ack.required("taskVersion").textValue()).isEqualTo("2");
+        verify(signals).changed(id, null);
+        clearInvocations(store, signals);
+        assertForeignStateRejected(id, event);
+        assertThat(sync.sync(caller, id, event)).isEqualTo(ack);
+        verify(store).lockTask(Map.of("task_id", id, "tenant_id", "demo"));
+        verify(store).findEvent(Map.of("task_id", id, "source_event_id", "start"));
+        verifyNoMoreInteractions(store);
+        verifyNoInteractions(signals);
+    }
+
+    private void assertForeignStateRejected(String id, ObjectNode event) {
+        var other = new WorkbenchTaskAccess.Caller("other");
+        assertThatThrownBy(() -> sync.sync(other, id, event)).isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> {
+            assertThat(e.status()).isEqualTo(404);
+            assertThat(e.publicResponse()).isEqualTo(Map.of("code", "TASK_RESOURCE_NOT_FOUND"));
+        });
+        verify(store).lockTask(Map.of("task_id", id, "tenant_id", "other"));
+        verifyNoMoreInteractions(store);
+        verifyNoInteractions(signals);
+    }
+
+    @Test
     void waitingIsExplicitAndStepRevisionIsOncePerBatch() {
         var id = create.create(caller,createBody()).response().path("taskId").textValue();
         var plan = batch("start","1","""
@@ -146,6 +184,31 @@ class WorkbenchTaskWorkflowTest {
                 """).put("agentId", "worker");
         sync.sync(caller, id, report);
         assertThat(steps.get("s1")).containsEntry("summary", "draft").containsEntry("step_version", 2L);
+    }
+
+    @Test
+    void handoffNeedsNoCallerListButNewWritesRequireTheCurrentAgentAndBothVersions() {
+        var id = create.create(caller, createBody()).response().required("taskId").textValue();
+        var handoff = batch("move", "1", """
+                [{"type":"task.assigned","data":{"responsibleAgent":{"id":"next","name":"Next"}}}]
+                """);
+        var assigned = sync.sync(caller, id, handoff);
+        assertThat(assigned.required("assignmentVersion").textValue()).isEqualTo("2");
+        assertThat(snapshot).containsEntry("responsible_agent_id", "next");
+        clearInvocations(store, signals);
+        var update = batch("start", "2", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
+        assertFault(409, "STALE_ASSIGNMENT", () -> sync.sync(caller, id, update.deepCopy().put("agentId", "next")));
+        update.put("assignmentVersion", "2");
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, update));
+        update.put("agentId", "next");
+        assertFault(409, "STALE_TASK_VERSION", () -> sync.sync(caller, id, update.deepCopy().put("expectedTaskVersion", "1")));
+        verify(store, never()).updateTask(any());
+        verify(store, never()).insertEvent(any());
+        verify(store, never()).audit(any());
+        verifyNoInteractions(signals);
+
+        assertThat(sync.sync(caller, id, update).required("taskVersion").textValue()).isEqualTo("3");
+        assertThat(snapshot).containsEntry("status", "RUNNING");
     }
 
     @Test

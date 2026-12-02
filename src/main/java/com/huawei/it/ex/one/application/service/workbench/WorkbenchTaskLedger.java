@@ -58,13 +58,6 @@ public class WorkbenchTaskLedger {
         return json.read((String) row.get("ack_json"));
     }
 
-    void authorizeMembers(WorkbenchTaskAccess.Caller caller, JsonNode people) {
-        if (people == null) {
-            return;
-        }
-        people.forEach(person -> caller.user(WorkbenchTaskJson.id(person, "id")));
-    }
-
     void replaceMembers(Map<String, Object> task, JsonNode people) {
         var existing = new HashMap<String, String>();
         store.members(task).forEach(r -> existing.put((String) r.get("user_id"), (String) r.get("display_name")));

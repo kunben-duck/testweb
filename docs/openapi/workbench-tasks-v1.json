@@ -3,7 +3,7 @@
   "info": {
     "title": "FinanceEX 智能工作台任务目标契约",
     "version": "1.0",
-    "description": "月结目标设计示例，不代表线上实现。认证依赖企业可信转发或登录态，不接受自报身份。"
+    "description": "月结目标设计示例，不代表线上实现。机器写接口仅网关可达；用户入口沿用对话登录身份。"
   },
   "tags": [
     {
@@ -199,8 +199,23 @@
         ],
         "operationId": "createWorkbenchTask",
         "summary": "创建任务",
-        "description": "同租户、应用、requestId 去重。CHAT 要求原 Run 建单凭据；重取回执前仍检查授权。",
-        "x-enterprise-authentication": "逐请求可信租户、应用、可代理 Agent 和代用户范围；访问原 ACK 仍需授权。",
+        "description": "租户来自网关；appId、owner 和 responsibleAgent 为业务字段。按租户、appId、requestId 去重。CHAT 建单及重试均验证原 Run 的 taskCreationContext，包括租户、appId、用户、会话、Run 和 Agent/Skill 的绑定。",
+        "x-enterprise-authentication": "仅网关可达（gateway only），只信网关注入的租户。不校验调用方的应用、用户或 Agent 委托名单。",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            },
+            "example": "demo",
+            "description": "仅由可信网关剥离外部同名头后注入，必须恰有一个非空值；重复（含同值）、逗号多值或格式不符均非法。"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -362,10 +377,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/E400"
-          },
-          "401": {
-            "$ref": "#/components/responses/E401"
+            "$ref": "#/components/responses/MachineBadRequest"
           },
           "403": {
             "$ref": "#/components/responses/E403"
@@ -383,8 +395,8 @@
         ],
         "operationId": "syncWorkbenchTask",
         "summary": "提交一个业务批或输出批",
-        "description": "一次只用一种 kind。原键原内容取原 ACK；新写需当前指派。STEP 卡只由获授权执行方上报。",
-        "x-enterprise-authentication": "逐请求可信租户、应用、可代理 Agent 和代用户范围；访问原 ACK 仍需授权。",
+        "description": "先在网关租户内定位任务，再查状态或输出批幂等键。跨租户与不存在均返回 404，不泄露旧 ACK 或水位。同租户原批可取原 ACK；新批仍核验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。",
+        "x-enterprise-authentication": "仅网关可达（gateway only），只信网关注入的租户。不校验调用方的应用、用户或 Agent 委托名单。",
         "parameters": [
           {
             "name": "taskId",
@@ -396,6 +408,19 @@
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_.-]{1,128}$"
             }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+            },
+            "example": "demo",
+            "description": "仅由可信网关剥离外部同名头后注入，必须恰有一个非空值；重复（含同值）、逗号多值或格式不符均非法。"
           }
         ],
         "requestBody": {
@@ -1000,16 +1025,39 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/E400"
-          },
-          "401": {
-            "$ref": "#/components/responses/E401"
+            "$ref": "#/components/responses/MachineBadRequest"
           },
           "403": {
             "$ref": "#/components/responses/E403"
           },
           "404": {
-            "$ref": "#/components/responses/E404"
+            "description": "任务不存在或不属于网关租户；不返回旧 ACK 或版本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "TASK_RESOURCE_NOT_FOUND"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "invisibleTask": {
+                    "value": {
+                      "code": "TASK_RESOURCE_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
           },
           "409": {
             "$ref": "#/components/responses/E409"
@@ -1028,7 +1076,7 @@
         "operationId": "listWorkbenchTasks",
         "summary": "查询我的任务",
         "description": "在成员范围内精确筛选；默认创建时间倒序。登记的扩展字段才可查。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "relation",
@@ -1235,7 +1283,7 @@
         "operationId": "getWorkbenchTask",
         "summary": "读取任务基线",
         "description": "任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -1392,7 +1440,7 @@
         "operationId": "getWorkbenchTaskProcess",
         "summary": "任务级过程",
         "description": "按 startedAt、operationId 稳定分页。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -1492,7 +1540,7 @@
         "operationId": "getWorkbenchStepProcess",
         "summary": "步骤过程与本轮等待",
         "description": "同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -1694,7 +1742,7 @@
         "operationId": "readWorkbenchFeed",
         "summary": "补读任务 feed",
         "description": "afterFeedSeq 之后的状态与 TASK 输出，不含步骤卡。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -1846,7 +1894,7 @@
         "operationId": "readWorkbenchLogs",
         "summary": "公开审计",
         "description": "不含凭据、私聊或卡片私有数据。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -1947,7 +1995,7 @@
         "operationId": "listWorkbenchSessions",
         "summary": "我的任务会话",
         "description": "仅返回当前用户有效关联。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -2041,7 +2089,7 @@
         "operationId": "openWorkbenchSession",
         "summary": "打开个人讨论",
         "description": "按任务、用户和 requestId 去重；新键可开新会话。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -2146,7 +2194,7 @@
         "operationId": "createChatRun",
         "summary": "任务私聊或受控动作",
         "description": "这里只描述已关联任务会话的 Runs 用法。按真实归属和当前主责路由；受理不代表任务变化。TERMINATE/DELETE 需确认凭据。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "requestBody": {
           "required": true,
           "content": {
@@ -2262,7 +2310,7 @@
         "operationId": "streamWorkbenchEvents",
         "summary": "从同一游标续读 SSE",
         "description": "只订阅一个范围；STEP 必传 stepId；Last-Event-ID 优先于 afterSeq。已开流再遇缺口发 refresh-required 后断开。",
-        "x-enterprise-authentication": "企业登录态，按当前租户和用户检查成员、会话及动作权限。",
+        "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份；不信浏览器租户头，拒绝固定 1111 开发身份。按当前租户和用户检查成员、会话及动作权限。",
         "parameters": [
           {
             "name": "taskId",
@@ -5666,6 +5714,23 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "MachineBadRequest": {
+        "description": "租户头缺失、空白、重复、多值或格式非法返回 INVALID_TENANT_HEADER；其他参数不合法也返回 400。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "invalidTenantHeader": {
+                "value": {
+                  "code": "INVALID_TENANT_HEADER"
+                }
+              }
             }
           }
         }

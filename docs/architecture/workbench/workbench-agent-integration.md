@@ -6,9 +6,15 @@
 
 ## 2. Agent / 产品写接口
 
-建单和 `/sync` 均使用 HTTPS JSON，复用企业服务间转发鉴权，不新增工作台身份头、令牌或调用服务 ID。**开放写入口的前提**：ChatService 能从可信转发上下文验证本次请求的租户、应用、可代理 Agent 及适用的代用户范围，或由不可绕过的企业转发层逐请求完成这些授权并向 ChatService 可信地绑定已授权的业务身份。仅知道“请求来自网关”不够；请求体中的 appId、agentId、owner 或自报请求头不构成授权。无法证明租户或授权范围时拒绝，不写入，也不返回历史回执。
+**仅网关可达（gateway only）。** `POST /v1/internal/tasks` 和 `POST /v1/internal/tasks/{taskId}/sync` 均使用 HTTPS JSON。网关须剥离外来同名头，从可信租户上下文注入唯一一个 `X-Tenant-Id`（本例 `X-Tenant-Id: demo`）。禁止绕过网关直连；持有该头不等于通过网关。值须完整匹配 `^[A-Za-z0-9_.-]{1,128}$`；缺失、空白、重复（即使值相同）、逗号合并的多值、超长或非法字符均返回 `400 INVALID_TENANT_HEADER`，不写入也不返回旧 ACK。
 
-建单校验请求中的应用、责任 Agent 和代用户范围；CHAT 还需验证原 Run 的建单凭据。`/sync` 按 taskId 读取已存任务的租户和应用，与可信授权范围核对，再核验本次 agentId。新写入须在事务内检查当前指派、步骤授权及版本；取原 ACK 也要先验证本次是否有权访问该任务及对应回执。幂等键不是访问凭证。不得保存鉴权凭据或 Cookie。
+服务端只从网关注入的头取机器请求的租户。appId、owner/participants、responsibleAgent/agentId 是业务字段，不据此认证调用方；不校验调用方的应用、代用户、可代理 Agent 或交接候选名单，不需要 MachineGrant。CHAT 建单（含重放）仍须验证原 Run 的 `taskCreationContext`。`/sync` 先在该租户定位任务，再查状态或输出批的幂等回执；跨租户与不存在均为 404，即使原键原内容也不返回旧 ACK 或水位。新写入仍在事务内核验业务主责、步骤执行方、指派代数及相应版本。不得保存鉴权凭据或 Cookie。
+
+以下是月结示例两个机器接口到达服务端时的 HTTP 头，不是请求体；用户接口不发送此头。
+
+```json
+{"X-Tenant-Id":"demo"}
+```
 
 以下均为目标字段；**新协议的版本、帧号和序号游标在 JSON 使用十进制字符串**，序号从 1 开始，0 表示尚无记录；已有非工作台 Run 协议不改。requestId（含 Runs 快捷动作）、eventId、stepId、groupId、operationId、agentId、appId 等输入机读标识须匹配 `^[A-Za-z0-9_.-]{1,128}$`。名称、标题、正文、签名凭据、opaque 分页游标不套用该标识规则。
 
@@ -19,9 +25,9 @@
 | 字段（类型） | 必填及来源 |
 |---|---|
 | requestId、channel、locale（string） | 必填；requestId 是租户和应用范围内的稳定建单号；channel 为 EXTERNAL/AGENT/SCHEDULED/CHAT；locale 为 zh/en |
-| appId、appName（顶层 string） | 均必填。一份任务归属一个应用：按 appId 校验调用方的应用授权，appName 只作展示，不参与授权或归属判断 |
-| owner、responsibleAgent（{id,name}） | 必填；分别校验代用户权限、可代表的责任 Agent |
-| creator（{type,id,name}）、title、status、agentExecutionStatus | 必填；创建者是产品或用户，CHAT 必须与签名用户一致；任务名称 ≤300 字，初态 PENDING；机机状态按产品登记字典，不对前端展示 |
+| appId、appName（顶层 string） | 均必填。一份任务归属一个应用：按 appId 选择该租户的应用语义字典并确定建单幂等范围，appName 只作展示，不参与授权或归属判断 |
+| owner、responsibleAgent（{id,name}） | 必填；分别指定任务责任用户和初始主责 Agent，不标识网关调用方 |
+| creator（{type,id,name}）、title、status、agentExecutionStatus | 必填；创建者是产品或用户；PRODUCT 的 id 与 appId 一致，CHAT 须为 USER，creator 和 owner 均与签名用户一致；任务名称 ≤300 字，初态 PENDING；机机状态按产品登记字典，不对前端展示 |
 | executingAgents（对象数组） | 必传，允许 []；参与人 participants、协作 collaboratingAgents、recommendedSkills 同为 {id,name} 数组但可省略 |
 | businessCode、tags、description、statusDescription、progressSummary | 可选；分别为业务编码、标签字符串数组、描述、状态说明和进展简述；描述/进展简述 ≤1000 字 |
 | plannedStart、plannedEnd（string） | 分别可选；任务和步骤均使用北京时间的分钟字符串，例如 `2026-11-30T09:03`。不另传精度、时区或偏移量 |
@@ -30,7 +36,7 @@
 
 **任务和步骤的计划时间**统一按北京时间（Asia/Shanghai）传输和展示，格式为 `YYYY-MM-DDTHH:mm`。只传日期或小时、带秒、带偏移量或传对象，均按格式错误返回 400，不补齐、不截断。服务端将所填分钟换算为确定时刻写入 TIMESTAMPTZ，按实际填写的截止分钟计算剩余时间；读取时返回同格式北京时间字符串，前端不按设备时区二次换算。开始和截止可独立省略；更新时缺失表示不修改，显式 null 表示清空。实际启动、完成和审计时间不变。
 
-**建单按租户、应用、请求号去重。** 先认证、校验授权，再用主表唯一键 `(tenant_id, app_id, create_request_id)` 定位任务。一个租户下同一应用的所有建单渠道共享 requestId 命名空间，不同应用或租户可以复用同号。每次独立建单建议生成 UUID，网络重试保留原号原内容；两个独立请求若同键同内容，服务端无法将其区分为两份任务。首次建单时，主表和版本 1 的 `task.created` 事件在同一事务写入；将规范化请求指纹存入该事件的 `payload_hash`，将初始公开回执存入 `ack_json`，提交后返回 201。首次成功不需要回读事件。
+**建单按租户、应用、请求号去重。** 先校验可信租户头（CHAT 另验原 Run 凭据），再用主表唯一键 `(tenant_id, app_id, create_request_id)` 定位任务。一个租户下同一应用的所有建单渠道共享 requestId 命名空间，不同应用或租户可以复用同号。每次独立建单建议生成 UUID，网络重试保留原号原内容；两个独立请求若同键同内容，服务端无法将其区分为两份任务。首次建单时，主表和版本 1 的 `task.created` 事件在同一事务写入；将规范化请求指纹存入该事件的 `payload_hash`，将初始公开回执存入 `ack_json`，提交后返回 201。首次成功不需要回读事件。
 
 重试命中已有任务时，用其 `task_id` 和固定的 `task_version=1` 读取创建事件，而不是读取最新事件或用当前主表状态拼回执。指纹相同返回 200 和事件中的原回执；指纹不同返回 409 CREATE_KEY_CONFLICT。两者都不写表、不推送。并发首次提交由主表唯一约束裁决，命中已提交的同键任务走同一重试路径。
 
@@ -40,7 +46,7 @@
 
 同一批可以先收口多个步骤，再把整单置为 `COMPLETED` 或 `TERMINATED`；整单终态必须是最后一项，否则返回 `400 INVALID_TERMINAL_MUST_BE_LAST` 并回滚整批。交接同样必须位于批尾，`task.deleted` 则必须单独提交。纠正未提交的请求后可以复用原 `eventId`。
 
-Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK 不通用。网络结果未知只重发**原键原内容**；401/403 不重试，409 先按错误原因修正。格式/枚举/范围不合法 400，超限 413，任务不可见 404。状态和输出均先校验身份和读取回执的权限；已接受原批可重取原回执，不代表有权开新批。旧指派不能修改任何数据。
+Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK 不通用。网络结果未知只重发**原键原内容**；业务权限不足的 403 不重试，409 先按错误原因修正。格式/枚举/范围不合法 400，超限 413，任务不可见 404。状态和输出均先按可信租户定位任务；已接受原批可重取原回执，不代表有权开新批。旧指派不能修改任何数据。
 
 | kind | 必填字段 | 检查与回执 |
 |---|---|---|
@@ -49,14 +55,14 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 | changes[].type | data 规则 | 允许上报者 |
 |---|---|---|
-| task.updated | 只传修改项：任务名称、描述、标签、计划、扩展、owner/participants、执行方、状态等；从任务读取所属 appId，不必重传应用信息，不允许换应用或绕过交接修改主责 | 主责；人员归属变更仍受租户授权限制 |
-| task.assigned | responsibleAgent:{id,name}；核实接任方获授权，单批只交接一次且为最后一项；返回新 assignmentVersion | 旧的当前主责 |
+| task.updated | 只传修改项：任务名称、描述、标签、计划、扩展、owner/participants、执行方、状态等；从任务读取所属 appId，不必重传应用信息，不允许换应用或绕过交接修改主责 | 主责；只修改本租户内的任务成员 |
+| task.assigned | responsibleAgent:{id,name}；由当前主责指定新主责，单批只交接一次且为最后一项；返回新 assignmentVersion | 旧的当前主责 |
 | task.deleted | requestId 指向责任人先前确认的删除动作；必须已有责任人授权的删除意图，并已完成或终止；保留审计与原记录 | 主责；删除后普通读取不可见 |
 | group.upsert / group.removed | groupId，新增时 title、sortOrder；更新只传差异；删除只传 ID | 主责 |
 | step.upsert / step.removed | 新增必传 stepId、title、sortOrder、status；可带 description、groupId、执行方、计划等；移组/重排用已有 ID。补丁中的 description、statusDescription、summary、groupId、plannedStart、plannedEnd 均可显式 null 清空，缺失则不改。移除只传 stepId | 主责 |
 | step.updated | stepId 加 status/statusDescription/summary 等变化；执行指派仅主责可更新 | 主责或该步当前执行方（仅业务状态/结果） |
 
-**状态事件号对整份任务唯一**：主责、协作 Agent、交接后的新主责共享命名空间，不按步骤或指派代数重置。建议新事件使用 UUID；不得使用创建事件保留的 `create:` 前缀。对有权取回执的请求，同键同指纹返回原 ACK（200），同键异指纹返回 409，两者都不推进状态、不通知。未命中才按新批检查 expectedTaskVersion 等写入条件；事件顺序以服务端 taskVersion 为准，不按 eventId 排序。输出帧仍按操作和首帧号去重，不使用 eventId。
+**状态事件号对整份任务唯一**：主责、协作 Agent、交接后的新主责共享命名空间，不按步骤或指派代数重置。建议新事件使用 UUID；不得使用创建事件保留的 `create:` 前缀。在网关租户内找到任务后，同键同指纹返回原 ACK（200），同键异指纹返回 409，两者都不推进状态、不通知。未命中才按新批检查 expectedTaskVersion 等写入条件；事件顺序以服务端 taskVersion 为准，不按 eventId 排序。输出帧仍按操作和首帧号去重，不使用 eventId。
 
 缺失键表示不修改；可空字段显式 null 表示清空，数组整体替换而非按下标合并。只接受登记字段。新批的 expectedTaskVersion 过期则拒绝**整批**，回读后以新事件号提交修订意图。状态 topic 只给公开变化或“需重读”的标记，绝不把原始 data 无过滤地广播。
 
@@ -132,7 +138,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 ### 01 · A 建单：已给计划起止时间，尚无步骤或会话
 
-**Agent A → ChatService** · `POST /v1/internal/tasks`。本例中，企业转发授权允许在租户 demo 下为应用 finance 代指定用户建单，并代表业务 Agent close-lead；不需要识别转发前的服务实例。
+**Agent A → ChatService** · `POST /v1/internal/tasks`。网关注入 `X-Tenant-Id: demo`。产品在请求体指定业务应用 finance、责任用户和主责 close-lead。
 
 请求：
 
@@ -140,7 +146,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 {"requestId":"close-1130","channel":"AGENT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"PRODUCT","id":"finance","name":"财务工作台"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"plannedStart":"2026-11-30T00:00","plannedEnd":"2026-11-30T23:59"}
 ```
 
-服务端处理：按 appId 检查应用授权，按租户和应用选择语义字典，校验代用户范围和责任 Agent。键 `(demo, finance, close-1130)` 首次出现：生成 taskId，同事务插入下方主表行及创建事件；指纹和回执只写事件行。
+服务端处理：按网关租户和业务 appId 选择语义字典，记录责任用户和初始主责 Agent。键 `(demo, finance, close-1130)` 首次出现：生成 taskId，同事务插入下方主表行及创建事件；指纹和回执只写事件行。
 
 Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数据库行以 UTC 表示同一时刻：`2026-11-29T16:00:00Z` 和 `2026-11-30T15:59:00Z`；详情以北京时间返回这两个输入分钟。
 
@@ -196,7 +202,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 {"kind":"STATE_CHANGE","eventId":"plan-1","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"1","changes":[{"type":"task.updated","data":{"status":"RUNNING","executingAgents":[{"id":"close-lead","name":"月结主责"}],"agentExecutionStatus":"BUSY"}},{"type":"group.upsert","data":{"groupId":"g1","title":"复核","sortOrder":1}},{"type":"step.upsert","data":{"stepId":"s1","groupId":"g1","title":"核差","sortOrder":1,"status":"RUNNING","executingAgents":[{"id":"close-lead","name":"月结主责"}],"plannedStart":"2026-11-30T09:03","plannedEnd":"2026-11-30T09:59"}},{"type":"step.upsert","data":{"stepId":"s2","groupId":"g1","title":"备款","sortOrder":2,"status":"RUNNING","executingAgents":[{"id":"close-lead","name":"月结主责"}]}}]}
 ```
 
-服务端处理：核对任务归属和授权，按 `(task_0123456789abcdef0123456789abcdef, plan-1)` 查事件。首次接受时同批校验分组、步骤和指派，建立计划与两个启动时刻，只分配一次整单版本。原批重发且仍有回执读取权限时返回下面同一 ACK，不再建组或启动步骤。
+服务端处理：先按网关租户定位任务，再按 `(task_0123456789abcdef0123456789abcdef, plan-1)` 查事件。首次接受时同批校验分组、步骤和指派，建立计划与两个启动时刻，只分配一次整单版本。同租户原批重发时返回下面同一 ACK，不再建组或启动步骤。
 
 核差步骤 s1 明确上报北京时间 09:03 开始、09:59 截止；09:07 查询时还剩 52 分钟（3120 秒），详情展示 09:03 和 09:59。备款步骤 s2 未上报计划时间，起止两列均为 NULL，不影响实际启动。
 
@@ -485,7 +491,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 {"requestId":"chat-close-1","channel":"CHAT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"USER","id":"u-lin","name":"林会计"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"taskCreationContext":"<原Run短期建单凭据>"}
 ```
 
-服务端处理：核验企业转发的租户、应用、代理 Agent 和代用户授权，验短期签名并核对原用户、会话、Run、Agent 和实际技能；锁读会话校验归属/未删除/未关联别的任务。
+服务端处理：校验网关租户头，验证短期签名、有效期及其与该租户、业务 appId、原用户、会话、Run、业务 Agent 和实际技能的绑定；锁读会话校验归属/未删除/未关联别的任务。
 
 事务提交后的回执 · 201：
 
@@ -611,22 +617,35 @@ CHAT 建单成功后回原 Run 展示的输入与公开输出：
 
 ## 8. 失败时怎样恢复、怎样证明没多写
 
-以下反例是同一案例在指定位置的分支，不是 V8 之后追加的操作。错误统一返回 code、可公开定位信息和必要的期望水位，不回显凭据、整份请求或私聊正文。语法/枚举错误为 400，未认证 401、无代理授权 403，未获准查看任务 404；未通过权限前不透露版本。
+以下反例是同一案例在指定位置的分支，不是 V8 之后追加的操作。错误统一返回 code、可公开定位信息和必要的期望水位，不回显凭据、整份请求或私聊正文。语法/枚举错误为 400，用户入口无可信身份 401，业务权限或 CHAT 凭据校验失败 403，未获准查看任务 404；未通过权限前不透露版本。
 
 | 触发位置 | 服务端结果 | 调用方下一步 |
 |---|---|---|
-| 01 建单响应丢失；15 整单完成后，授权请求仍用 finance 和 close-1130 原样重发 | 按 (demo, finance, close-1130) 定位原任务并读版本 1；指纹一致返回 200 和 01 的原回执（PENDING、V1/F1），不返回当前 COMPLETED、V8/F10 | 保存原 taskId；另一建单方在同应用下复用该号但改标题，同样是 409 CREATE_KEY_CONFLICT，不创建第二份任务 |
+| 01 建单响应丢失；15 整单完成后，同租户请求仍用 finance 和 close-1130 原样重发 | 按 (demo, finance, close-1130) 定位原任务并读版本 1；指纹一致返回 200 和 01 的原回执（PENDING、V1/F1），不返回当前 COMPLETED、V8/F10 | 保存原 taskId；另一建单方在同应用下复用该号但改标题，同样是 409 CREATE_KEY_CONFLICT，不创建第二份任务 |
 | B 接任后有权更新整单，却把 A 已用的 plan-1 用于新状态批 | 同一 taskId 下该 eventId 已占用；新指纹不同，返回 409。交接不重置事件号 | 新的业务变化生成新号；原批重试保持原号原内容，不把 409 当作成功 |
-| 只知道来自网关，无法证明本次可代表指定 Agent 或用户；提交新请求或猜测已用幂等键 | 拒绝受理；不透露该键是否存在、原 taskId、版本或回执 | 修复企业转发授权，不用自报请求头绕过 |
+| 两个机器接口收到缺失、重复、空白或格式非法的租户头 | 400 INVALID_TENANT_HEADER；不查旧回执、不写入 | 检查网关是否剥离外来头并注入单个合法值 |
+| 另一租户对本任务重放原状态批或原输出批 | 与不存在的任务同为 404；不泄露原 ACK、指纹冲突或任务水位 | 核对网关租户和 taskId，不改幂等键探测任务 |
 | 04 首批响应丢失，原 body 再 POST | 200，原 lastAcceptedFrameNo=2、lastOutputSeq=1，即使后续批已推进也不变 | 从确认水位继续。不是再发一次思考卡；回放超期不会抹掉原指纹 |
 | 04 之后先发 6 的尾批，或以首帧 1 换内容 | 409 FRAME_GAP，期望 3；同键异内容 409 BATCH_CONFLICT | 补真正缺失的原批；同键不同内容查生产端，不能改号伪装重试 |
 | 03 已提交，仍按 expectedTaskVersion=1 上报新状态 | 409 STALE_TASK_VERSION，当前 2 | 读快照、确认业务意图仍有效，再以新 eventId、新版本提交 |
-| 12 后 A 用旧 assignmentVersion=1 添加输出 | 409 STALE_ASSIGNMENT（已撤销服务授权则 403），不向已换人的操作追加 | B 从最新快照继续，业务重试换新 operationId；A 即便获知代数 2 也不自动获 s2 权限 |
+| 12 后 A 用旧 assignmentVersion=1 添加输出 | 409 STALE_ASSIGNMENT，不向已换人的操作追加 | B 从最新快照继续，业务重试换新 operationId；A 即便获知代数 2 也不自动获 s2 权限 |
 | 12 后立即上报整单完成，s2 仍 RUNNING | 409 TASK_NOT_SETTLED；示例如下 | B 先收口待办步骤，再显式结束整单。相反，仅到 14 时合法状态就是 RUNNING、2/2 |
 | 撤销周的成员资格 | 合法成员变更批写主表版本、删除 member 行、记事件/审计；其后周的读、订阅、控制均拒绝 | 停止两个 topic/SSE，清除视图；不依赖收到最后一条推送才撤权 |
 | 已应用 F1，但 F2 所在批的回放已过期 | HTTP 410 或流内 TASK_REFRESH_REQUIRED，对应范围有缺口 | 取 include=taskProcess 的一致详情及水位；步骤缺口只重取该步过程，旧正文仍在 |
 | WS 发布失败/进程在 commit 后中断 | 数据已提交，同键 HTTP 能取原 ACK；不会为了补通知再改业务状态 | 订阅端用游标重放；事务本身失败则整个批回滚，无事件、无成功回执 |
 | 人工卡片过期或非可见用户点开 | 不提供卡片数据；产品办理接口仍独立复核授权/幂等 | 重新取步骤详情；不能通过 Run 或换 SSE 取得他人的表单权限 |
+
+机器入口无法取得一个合法租户值时，返回 400：
+
+```json
+{"code":"INVALID_TENANT_HEADER"}
+```
+
+同步目标跨租户或不存在时返回相同的 404 响应（包括原状态批、原输出批重放）：
+
+```json
+{"code":"TASK_RESOURCE_NOT_FOUND"}
+```
 
 上述重复、冲突和被拒请求均**不写业务表、不推进水位、不推任务事件**。撤权本身是一次正常状态写，不能与“撤权后被拒的读取”混为一谈。示例：在 12 后尝试提早完成：
 
@@ -645,6 +664,6 @@ CHAT 建单成功后回原 Run 展示的输入与公开输出：
 3. 对同一组允许展示的原始帧分别走 Runs 与任务模式；比较类型、顺序、正文、Parts，含跨批标签、心跳、工具/卡片、同一步不同操作和进程重启恢复。Agent 只在最后一次性 POST 时不能承诺实时首帧效果。
    卡片另对照实时 WS、降级 SSE 和清缓存后的过程查询：卡与状态两种到达顺序、第二次等待、同 ID 更新/撤回、跨操作及跨页、短期回放过期，都不能重复显示或复活旧入口。以周复核和无卡片权限的另一成员分别核对 Parts、重放和办理权限；卡片批只改步骤输出水位，状态批不写卡片 Part。
 4. 测两实例重复建单、并发步骤输出、过期版本/指派、状态与尾帧/终止竞争、事务回滚；检查原键回执稳定、写入互斥范围、无重复分配 feedSeq。实测大正文写放大、合并 feed 回放索引与慢客户端队列。
-   服务间联调须验证：同租户同应用的不同建单方并发提交同号同内容只建一单，同号异内容返回 409；不同应用或租户在各自授权范围内使用同号应独立建单。多个 Agent 对同任务同号上报不得重复推进，不同任务可用相同事件号。缺少可信授权时不写入、不返回 ACK。不以能识别原始物理服务作为验收条件。
+   服务间联调须验证：同租户同应用的不同建单方并发提交同号同内容只建一单，同号异内容返回 409；不同业务应用或不同网关租户使用同号应独立建单。多个 Agent 对同任务同号上报不得重复推进，不同任务可用相同事件号。非法租户头不写入、不返回 ACK；跨租户状态和输出重放均返回 404。确认网关不可绕过，浏览器自报头不能改变登录租户，固定 1111 身份不能访问工作台。
 5. 控制命令与私聊按真实归属投递；原会话关联失败不创建半个任务，原 Run 没收到展示帧不重复建单。成员撤权、换 Agent、SSE 重连均不扩大权限。普通聊天、Run Stop/Resume 沿用原语义。
 6. 联调前与产品确定机机状态字典、业务卡数据边界和 SaaS 可信地址、回执字段、确认凭据寿命、限流/配额及留存期限。本文及 Swagger 给出目标示例；不据此启用入口、部署 DDL 或认定压测通过。

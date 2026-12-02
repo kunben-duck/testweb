@@ -4,13 +4,9 @@
 
 ## 启动
 
-先启动后端服务，并确保后端能从服务端身份上下文解析用户。当前开发环境可使用：
-
-```bash
-export FINANCEEX_DEV_TENANT_ID=tenant_dev
-export FINANCEEX_DEV_USER_ID=user_dev
-export FINANCEEX_DEV_USERNAME=developer
-```
+先启动后端服务。联调真实用户时，由对话入口的 `AuthContextProvider` Bean 解析企业登录身份。
+工作台拒绝固定 `1111` 开发身份；设置本地 tenant/user 环境变量或在代理里填写 `X-Tenant-Id` 不能替代登录。
+工作台建单和同步是仅网关可达的机器接口，不应通过这个浏览器代理调用。
 
 再启动联调前端：
 

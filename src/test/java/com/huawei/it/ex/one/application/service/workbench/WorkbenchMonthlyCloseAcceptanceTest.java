@@ -25,7 +25,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.Set;
 
 /** Opt in with -Dworkbench.monthly.postgres=true; no existing JDBC URL or running database can be selected. */
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
@@ -35,8 +34,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     private WorkbenchTaskQueries query;
     private WorkbenchTaskLive live;
     private WorkbenchTaskIngress ingress;
-    private WorkbenchTaskAccess.Caller a;
-    private WorkbenchTaskAccess.Caller b;
+    private WorkbenchTaskAccess.Caller caller;
     private String task;
     private final SoftAssertions contracts = new SoftAssertions();
 
@@ -48,8 +46,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             query = f.app.getBean(WorkbenchTaskQueries.class);
             live = f.app.getBean(WorkbenchTaskLive.class);
             ingress = f.app.getBean(WorkbenchTaskIngress.class);
-            a = f.caller(LEAD, Set.of(NEXT));
-            b = f.caller(NEXT, Set.of());
+            caller = f.caller("demo");
             startAndPlan();
             waitForReview();
             resumeAndHandoff();
@@ -60,27 +57,27 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     private void startAndPlan() {
-        var first = create.create(a, f.request("01"));
+        var first = create.create(caller, f.request("01"));
         task = first.response().required("taskId").textValue();
         assertThat(first.created()).isTrue();
         assertThat(task).matches("task_[0-9a-f]{32}");
         assertThat(first.response()).isEqualTo(f.expected("01").put("taskId", task));
         head(1, 1, 0, -1);
         assertThat(query.list(ZHOU, java.util.Map.of(), 10).at("/items/0/taskId").textValue()).isEqualTo(task);
-        ack("02", a); head(1, 3, 2, -1);
-        ack("03", a); head(2, 4, 2, 0);
-        ack("04", a); head(2, 4, 2, 1);
-        ack("05", a); head(2, 4, 2, 4);
+        ack("02"); head(1, 3, 2, -1);
+        ack("03"); head(2, 4, 2, 0);
+        ack("04"); head(2, 4, 2, 1);
+        ack("05"); head(2, 4, 2, 4);
         assertThat(query.process(ZHOU, task, "s1", null, 10).toString()).contains("case-page").doesNotContain("transit-17");
-        ack("06", a); head(2, 4, 2, 5);
-        ack("04", a); head(2, 4, 2, 5); // Retry the first batch after its operation has closed.
+        ack("06"); head(2, 4, 2, 5);
+        ack("04"); head(2, 4, 2, 5); // Retry the first batch after its operation has closed.
     }
 
     private void waitForReview() {
         var topic = new WorkbenchTaskLive.Topic(task, null);
         StepVerifier.create(live.follow(ZHOU, topic, 4))
                 .expectNextMatches(WorkbenchTaskLive.Delivery::idle)
-                .then(() -> ack("07", a))
+                .then(() -> ack("07"))
                 .thenConsumeWhile(WorkbenchTaskLive.Delivery::idle)
                 .assertNext(d -> {
                     var item = d.envelope();
@@ -124,16 +121,16 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     private void resumeAndHandoff() {
-        ack("10", a); head(4, 6, 2, 5);
+        ack("10"); head(4, 6, 2, 5);
         assertThat(query.process(ZHOU, task, "s1", null, 10).toString()).doesNotContain("transit-17", "case-17");
         assertThat(query.events(ZHOU, task, "s1", 3, 1).at("/items/0/details/event/refresh").booleanValue()).isTrue();
-        ack("11", a); head(4, 6, 2, 7);
-        var noCandidate = f.caller(LEAD, Set.of());
-        assertThatThrownBy(() -> ingress.sync(noCandidate, task, f.request("12"))).hasMessage("TASK_ACCESS_DENIED");
+        ack("11"); head(4, 6, 2, 7);
+        var premature = f.request("12").put("agentId", NEXT);
+        assertThatThrownBy(() -> ingress.sync(caller, task, premature)).hasMessage("TASK_ACCESS_DENIED");
         head(4, 6, 2, 7);
         assertThat(step(query.detail(LIN, task, null), "s1").required("status").textValue()).isEqualTo("RUNNING");
-        ack("12", a); head(5, 7, 2, 7);
-        ack("12", a);
+        ack("12"); head(5, 7, 2, 7);
+        ack("12");
         var entries = f.request("12").at("/changes/0/data").required("executionDetails");
         for (var member : List.of(LIN, ZHOU)) {
             var page = query.process(member, task, "s1", null, 1);
@@ -148,13 +145,14 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThatThrownBy(() -> query.process(new UserContext("demo", "other", "Other"), task, "s1", null, 1))
                 .hasMessage("TASK_RESOURCE_NOT_FOUND");
         var stale = f.request("13").put("agentId", LEAD).put("assignmentVersion", "1");
-        assertThatThrownBy(() -> ingress.sync(a, task, stale)).hasMessage("STALE_ASSIGNMENT");
-        assertThatThrownBy(() -> ingress.sync(a, task, f.request("13"))).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> ingress.sync(caller, task, stale)).hasMessage("STALE_ASSIGNMENT");
+        var oldLead = f.request("13").put("agentId", LEAD);
+        assertThatThrownBy(() -> ingress.sync(caller, task, oldLead)).hasMessage("TASK_ACCESS_DENIED");
         var early = f.request("15").put("eventId", "too-early").put("expectedTaskVersion", "5");
-        assertThatThrownBy(() -> ingress.sync(b, task, early)).hasMessage("TASK_NOT_SETTLED");
+        assertThatThrownBy(() -> ingress.sync(caller, task, early)).hasMessage("TASK_NOT_SETTLED");
         head(5, 7, 2, 7);
-        ack("13", b); head(6, 8, 2, 7);
-        ack("14", b); head(7, 9, 2, 7);
+        ack("13"); head(6, 8, 2, 7);
+        ack("14"); head(7, 9, 2, 7);
         assertThat(query.process(ZHOU, task, "s2", null, 1).has("executionDetails")).isFalse();
         var running = query.detail(ZHOU, task, null);
         assertThat(running.required("status").textValue()).isEqualTo("RUNNING");
@@ -168,7 +166,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         group.putObject("data").put("groupId", "rollback-probe").put("title", "Review").put("sortOrder", 99);
         changes.insert(0, group);
         changes.addObject().put("type", "group.removed").putObject("data").put("groupId", "rollback-probe");
-        assertThatThrownBy(() -> ingress.sync(b, task, request)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+        assertThatThrownBy(() -> ingress.sync(caller, task, request)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
                 fault -> {
                     assertThat(fault.status()).isEqualTo(400);
                     assertThat(fault.getMessage()).isEqualTo("INVALID_TERMINAL_MUST_BE_LAST");
@@ -179,7 +177,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     private void completeAndRecover() {
-        ack("15", b); head(8, 10, 2, 7);
+        ack("15"); head(8, 10, 2, 7);
         var done = query.detail(ZHOU, task, "taskProcess");
         assertThat(done.path("status").textValue()).isEqualTo("COMPLETED");
         assertThat(done.path("assignmentVersion").textValue()).isEqualTo("2");
@@ -188,10 +186,10 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         var s1 = query.events(ZHOU, task, "s1", 0, 10);
         assertThat(s1.path("items")).hasSize(7);
         assertThat(s1.toString()).doesNotContain("transit-17", "case-17", "visibleUserIds");
-        var replay = create.create(a, f.request("01"));
+        var replay = create.create(caller, f.request("01"));
         assertThat(replay.created()).isFalse();
         assertThat(replay.response()).isEqualTo(f.expected("01").put("taskId", task));
-        ack("15", b);
+        ack("15");
         assertThatThrownBy(() -> live.authorize(new UserContext("demo", "stranger", "X"),
                 new WorkbenchTaskLive.Topic(task, "s1"), 0)).hasMessage("TASK_RESOURCE_NOT_FOUND");
 
@@ -207,7 +205,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThat(refreshed.at("/taskProcess/operations/0/parts").size()).isPositive();
         assertThat(query.events(ZHOU, task, null, 10, 1).path("items")).isEmpty();
         assertThat(query.events(ZHOU, task, "s1", 6, 1).at("/items/0/offset").textValue()).isEqualTo("7");
-        ack("02", a); head(8, 10, 2, 7);
+        ack("02"); head(8, 10, 2, 7);
         assertThat(f.jdbc.update("update fin_ex_wb_task_output_frame_t set expires_at=now()-interval '1 second' "
                 + "where task_id=? and operation_id='op-post' and first_frame_no=1", task)).isEqualTo(1);
         assertThatThrownBy(() -> live.authorize(ZHOU, new WorkbenchTaskLive.Topic(task, "s1"), 5))
@@ -217,7 +215,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThat(history.path("operations").findValuesAsText("operationId")).containsExactlyInAnyOrder("op-post", "op-check");
         assertThat(history.toString()).contains("J17").doesNotContain("transit-17", "visibleUserIds");
         assertThat(query.events(ZHOU, task, null, 9, 1).at("/items/0/offset").textValue()).isEqualTo("10");
-        ack("11", a); head(8, 10, 2, 7);
+        ack("11"); head(8, 10, 2, 7);
     }
 
     private void checkFinalTaskStream() {
@@ -239,7 +237,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThat(index).isEqualTo(10);
     }
 
-    private void ack(String tx, WorkbenchTaskAccess.Caller caller) {
+    private void ack(String tx) {
         assertThat(ingress.sync(caller, task, f.request(tx))).as("documented ACK for transaction %s", tx)
                 .isEqualTo(f.expected(tx));
     }

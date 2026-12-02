@@ -7,6 +7,8 @@ from openapi_spec_validator import validate
 
 
 ROOT = Path(__file__).resolve().parent
+CREATE = "/v1/internal/tasks"
+SYNC = CREATE + "/{taskId}/sync"
 
 
 def local_schema(spec, node):
@@ -26,14 +28,45 @@ def local_schema(spec, node):
     return {key: local_schema(spec, value) for key, value in node.items()}
 
 
+def validate_identity(spec, route, op):
+    headers = [p for p in op.get("parameters", []) if p["in"] == "header"]
+    tenant = [p for p in headers if p["name"].lower() == "x-tenant-id"]
+    if route not in (CREATE, SYNC):
+        if tenant or "AuthContextProvider" not in op["x-enterprise-authentication"]:
+            raise ValueError(f"{route}: user identity must come from the chat provider")
+        return
+    if len(headers) != 1 or len(tenant) != 1 or not tenant[0]["required"]:
+        raise ValueError(f"{route}: expected a single required gateway tenant header")
+    schema = tenant[0]["schema"]
+    validator = OAS30WriteValidator(schema)
+    if schema.get("pattern") != "^[A-Za-z0-9_.-]{1,128}$":
+        raise ValueError(f"{route}: tenant header must use the business ID format")
+    for good in [tenant[0]["example"], "T_a.0-z", "a"*128]:
+        validator.validate(good)
+    for bad in ["", " ", "tenant,tenant", "租户", "a/b", "a"*129, ["demo", "demo"]]:
+        if validator.is_valid(bad):
+            raise ValueError(f"{route}: invalid tenant header accepted by schema")
+    media = local_schema(spec, op["responses"]["400"])["content"]["application/json"]
+    if media["examples"]["invalidTenantHeader"]["value"] != {"code": "INVALID_TENANT_HEADER"}:
+        raise ValueError(f"{route}: missing invalid tenant error")
+    if route == SYNC:
+        missing = local_schema(spec, op["responses"]["404"])["content"]["application/json"]
+        error = missing["examples"]["invisibleTask"]["value"]
+        validator = OAS30ReadValidator(missing["schema"])
+        validator.validate(error)
+        if error != {"code": "TASK_RESOURCE_NOT_FOUND"} or validator.is_valid({**error, "feedSeq": "1"}):
+            raise ValueError("Cross-tenant sync must not disclose the old acknowledgement")
+
+
 def validate_edition(path):
     spec = json.loads(path.read_text(encoding="utf-8"))
     validate(spec)
     count = 0
     for route, methods in spec["paths"].items():
         for method, op in methods.items():
+            validate_identity(spec, route, op)
             messages = [(OAS30WriteValidator, op.get("requestBody", {}))]
-            messages.extend((OAS30ReadValidator, part) for part in op["responses"].values())
+            messages.extend((OAS30ReadValidator, local_schema(spec, part)) for part in op["responses"].values())
             for validator_type, part in messages:
                 for media in part.get("content", {}).values():
                     validator = validator_type(local_schema(spec, media["schema"]))

@@ -80,7 +80,7 @@ final class WorkbenchPlanChanges {
         return notice(kind, (String) row.get("group_id"), data);
     }
 
-    ObjectNode step(Batch batch, WorkbenchChangeKind kind, ObjectNode data, WorkbenchTaskAccess.Caller caller) {
+    ObjectNode step(Batch batch, WorkbenchChangeKind kind, ObjectNode data) {
         String id = WorkbenchTaskJson.id(data, "stepId");
         var key = args("task_id", batch.taskId(), "step_id", id);
         var row = store.lockStep(key);
@@ -106,7 +106,7 @@ final class WorkbenchPlanChanges {
             }
             row.put("removed_at", batch.now());
         } else {
-            changeStep(batch, data, row, caller);
+            changeStep(batch, data, row);
             Object next = row.get("status");
             if (!next.equals(was) && ("TERMINATED".equals(next) || "FAILED".equals(next))) {
                 store.interruptOperations(args("task_id", batch.taskId(), "step_id", id, "now", batch.now()));
@@ -139,7 +139,7 @@ final class WorkbenchPlanChanges {
         return key;
     }
 
-    private void changeStep(Batch batch, JsonNode data, Map<String, Object> row, WorkbenchTaskAccess.Caller caller) {
+    private void changeStep(Batch batch, JsonNode data, Map<String, Object> row) {
         WorkbenchTaskJson.only(data, STEP_FIELDS);
         WorkbenchSnapshotFields.patchStep(row, data);
         if (data.hasNonNull("groupId")) {
@@ -149,12 +149,6 @@ final class WorkbenchPlanChanges {
             }
         }
         if (data.has("executingAgents")) {
-            for (var agent : data.path("executingAgents")) {
-                String target = agent.path("id").asText();
-                if (!caller.canRepresent(target)) {
-                    caller.handoff(target);
-                }
-            }
             long generation = batch.authority().assignment();
             row.put("executor_assignment_version", generation);
         }

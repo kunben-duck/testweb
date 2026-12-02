@@ -26,10 +26,9 @@ public class WorkbenchTaskIngress {
         if (body.has("changes") && body.has("frames")) throw WorkbenchTaskJson.bad("MIXED_BATCH");
         String kind = WorkbenchTaskJson.text(body, "kind", 32);
         if (!"STATE_CHANGE".equals(kind) && !"OUTPUT_FRAMES".equals(kind)) throw WorkbenchTaskJson.bad("kind");
-        var actor = caller.asAgent(WorkbenchTaskJson.id(body, "agentId"));
         Timer.Sample sample = metrics == null ? null : Timer.start(metrics);
         try {
-            return "STATE_CHANGE".equals(kind) ? changes.sync(actor, taskId, body) : outputs.append(actor, taskId, body);
+            return "STATE_CHANGE".equals(kind) ? changes.sync(caller, taskId, body) : outputs.append(caller, taskId, body);
         } catch (WorkbenchTaskFault ex) {
             if (metrics != null) metrics.counter("workbench.sync.rejections", "status", Integer.toString(ex.status())).increment();
             throw ex;

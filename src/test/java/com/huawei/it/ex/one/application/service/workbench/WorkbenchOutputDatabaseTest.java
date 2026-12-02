@@ -9,7 +9,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.CardBoundary;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchOutputMapper;
@@ -34,7 +33,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.io.StringReader;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
 class WorkbenchOutputDatabaseTest {
@@ -42,8 +40,7 @@ class WorkbenchOutputDatabaseTest {
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(mapper);
     private final UserContext owner = new UserContext("t", "owner", "owner");
     private final UserContext member = new UserContext("t", "member", "member");
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller(
-            new MachineGrant("t", "app", Set.of("A"), Set.of(), Set.of()));
+    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("t");
 
     @Test
     void independentTransactionsLockOnlyTheirOwnStepAndKeepDurableRightsAfterExpiry() throws Exception {

@@ -7,8 +7,9 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -18,8 +19,8 @@ import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.CreationScope;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.infrastructure.security.ApplicationAuthContextProvider;
 
@@ -30,17 +31,16 @@ import reactor.test.StepVerifier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.web.reactive.context.ReactiveWebApplicationContext;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -58,21 +58,17 @@ class WorkbenchAuthorizationBoundaryTest {
     void configure() {
         config.setEnabled(true);
         config.setSigningKey("k".repeat(32));
-        config.setAgentSkillMappings(Map.of("tenant", Map.of("A", "skill")));
+        config.setAgentSkillMappings(Map.of("tenant", Map.of("A", "skill"), "other", Map.of("A", "skill")));
     }
 
     private WorkbenchTaskAccess access(WorkbenchIdentityTrust identity) {
         return new WorkbenchTaskAccess(config, json, new WorkbenchAgentSkills(config), Optional.of(port), identity);
     }
-    private MachineGrant grant(String tenant, String app, Set<String> users) {
-        return new MachineGrant(tenant, app, Set.of("A", "B"), users, Set.of("candidate"));
-    }
 
     @Test
-    void missingEnterpriseAdapterAndFixedDevelopmentIdentityCannotAuthorize() {
+    void tenantHeaderAloneAdmitsMachinesButDoesNotIssueChatCredentials() {
         var access = new WorkbenchTaskAccess(config, json, new WorkbenchAgentSkills(config));
-        assertThatThrownBy(access::authenticate).hasMessage("SERVICE_IDENTITY_REQUIRED");
-        StepVerifier.create(access.authenticateReactive()).expectErrorMessage("SERVICE_IDENTITY_REQUIRED").verify();
+        assertThat(access.authenticate(List.of("tenant")).tenant()).isEqualTo("tenant");
         assertThat(access.issue(request)).isNull();
         var fixed = new WorkbenchIdentityTrust(new ApplicationAuthContextProvider());
         assertThatThrownBy(fixed::requireUser).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
@@ -101,85 +97,98 @@ class WorkbenchAuthorizationBoundaryTest {
     }
 
     @Test
-    void aGatewayPrincipalWithoutTenantAppOrAgentScopeCannotEnter() {
+    void tenantHeaderUsesTheFullBusinessIdRangeWithoutARegisteredCaller() {
         var access = access(trust);
-        when(port.machine()).thenReturn(Optional.of(grant(" ", "app", Set.of())));
-        assertThatThrownBy(access::authenticate).hasMessage("SERVICE_IDENTITY_REQUIRED");
-        when(port.machine()).thenReturn(Optional.of(grant("tenant", "", Set.of())));
-        assertThatThrownBy(access::authenticate).hasMessage("TASK_ACCESS_DENIED");
-        when(port.machine()).thenReturn(Optional.of(new MachineGrant("tenant", "app", null, null, Set.of("A"))));
-        assertThatThrownBy(access::authenticate).hasMessage("TASK_ACCESS_DENIED");
+        for (var tenant : List.of("A", "aB0_.-".repeat(21) + "Z9")) {
+            assertThat(access.authenticate(List.of(tenant)).tenant()).isEqualTo(tenant);
+        }
+        verifyNoInteractions(port);
     }
 
     @Test
-    void callerSnapshotSeparatesDelegationRepresentationAndHandoff() {
-        var mutable = new HashSet<>(Set.of("A", "B"));
-        when(port.machine()).thenReturn(Optional.of(new MachineGrant("tenant", "app", mutable, Set.of("u"), Set.of("C"))));
-        var caller = access(trust).authenticate();
-        var actor = caller.asAgent("B");
-        mutable.add("C");
-        assertThat(caller.canRepresent("C")).isFalse();
-        assertThat(actor.tenant()).isEqualTo("tenant");
-        assertThat(actor.canRepresent("A")).isFalse();
-        assertThat(actor.canRepresent("B")).isTrue();
-        assertThatThrownBy(() -> actor.asAgent("A")).hasMessage("TASK_ACCESS_DENIED");
-        assertThatThrownBy(() -> actor.app("other")).hasMessage("TASK_ACCESS_DENIED");
-        assertThatThrownBy(() -> actor.user("other")).hasMessage("TASK_ACCESS_DENIED");
-        assertThatThrownBy(() -> actor.agent("C")).hasMessage("TASK_ACCESS_DENIED");
-        assertThatThrownBy(() -> actor.handoff("B")).hasMessage("TASK_ACCESS_DENIED");
-        actor.handoff("C");
-        actor.user("u");
-    }
-
-    @Test
-    void syncChecksAndNarrowsActorBeforeEitherWritePath() {
+    void bothSyncPathsReceiveTheHeaderTenantAndTheDeclaredBusinessAgent() {
         var changes = mock(WorkbenchTaskStateChanges.class);
         var outputs = mock(WorkbenchTaskOutputs.class);
         var ingress = new WorkbenchTaskIngress(changes, outputs, new StaticListableBeanFactory()
                 .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
-        var caller = new WorkbenchTaskAccess.Caller(grant("tenant", "app", Set.of()));
-        for (String kind : List.of("STATE_CHANGE", "OUTPUT_FRAMES")) {
-            var forged = json.object().put("kind", kind).put("agentId", "C").put("tenantId", "tenant");
-            assertThatThrownBy(() -> ingress.sync(caller, "T", forged)).hasMessage("TASK_ACCESS_DENIED");
-        }
-        verifyNoInteractions(changes, outputs);
-        var batch = json.object().put("kind", "STATE_CHANGE").put("agentId", "B");
-        when(changes.sync(any(), eq("T"), eq(batch))).thenAnswer(i -> {
-            WorkbenchTaskAccess.Caller actor = i.getArgument(0);
-            assertThat(actor.id()).isEqualTo("B");
-            assertThat(actor.canRepresent("A")).isFalse();
-            return batch;
-        });
-        assertThat(ingress.sync(caller, "T", batch)).isEqualTo(batch);
+        var caller = access(trust).authenticate(List.of("tenant"));
+        var state = json.object().put("kind", "STATE_CHANGE").put("agentId", "B");
+        var frames = json.object().put("kind", "OUTPUT_FRAMES").put("agentId", "C");
+        when(changes.sync(caller, "T", state)).thenReturn(state);
+        when(outputs.append(caller, "T", frames)).thenReturn(frames);
+        assertThat(ingress.sync(caller, "T", state)).isEqualTo(state);
+        assertThat(ingress.sync(caller, "T", frames)).isEqualTo(frames);
+        verifyNoInteractions(port);
     }
 
     @Test
-    void creationNeedsUserAndAppPermissionAtIssueAndMachineScopeAtRedemption() throws Exception {
+    void chatCredentialBindsTenantAppAgentAndUserAtRedemption() throws Exception {
         var access = access(trust);
-        var caller = new WorkbenchTaskAccess.Caller(grant("tenant", "app", Set.of("user")));
+        var caller = access.authenticate(List.of("tenant"));
         assertThat(access.issue(request)).isNull();
         when(port.creationApp(new CreationScope(user, "session", "run", "A", "skill"))).thenReturn(Optional.of("app"));
         String token = access.issue(request);
-        var claims = access.verify(token, caller, "A", "user");
+        var claims = access.verify(token, caller, "app", "A", "user");
         assertThat(claims.path("session").asText()).isEqualTo("session");
         assertThat(claims.path("run").asText()).isEqualTo("run");
         assertThat(claims.path("skillId").asText()).isEqualTo("skill");
-        for (var denied : List.of(grant("other", "app", Set.of("user")), grant("tenant", "other", Set.of("user")),
-                grant("tenant", "app", Set.of()))) {
-            assertThatThrownBy(() -> access.verify(token, new WorkbenchTaskAccess.Caller(denied), "A", "user"))
-                    .hasMessage("TASK_ACCESS_DENIED");
-        }
-        assertThatThrownBy(() -> access.verify(token, caller, "B", "user")).hasMessage("TASK_ACCESS_DENIED");
-        assertThatThrownBy(() -> access.verify(token + "x", caller, "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+        var other = access.authenticate(List.of("other"));
+        assertThatThrownBy(() -> access.verify(token, other, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access.verify(token, caller, "other", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access.verify(token, caller, "app", "B", "user")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access.verify(token, caller, "app", "A", "other")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access.verify(token + "x", caller, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
         claims.put("expires", Instant.now().getEpochSecond() - 1);
         var encoder = Base64.getUrlEncoder().withoutPadding();
         String data = encoder.encodeToString(claims.toString().getBytes(StandardCharsets.UTF_8));
         var mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(config.getSigningKey().getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
         String expired = data + "." + encoder.encodeToString(mac.doFinal(("create:" + data).getBytes(StandardCharsets.UTF_8)));
-        assertThatThrownBy(() -> access.verify(expired, caller, "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access.verify(expired, caller, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
         config.setAgentSkillMappings(Map.of("tenant", Map.of("A", "remapped")));
-        assertThatThrownBy(() -> access(trust).verify(token, caller, "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> access(trust).verify(token, caller, "app", "A", "user")).hasMessage("TASK_ACCESS_DENIED");
+    }
+
+    @Test
+    void foreignChatCredentialCannotCreateOrRecoverTheLegitimateCreationAck() {
+        var access = access(trust);
+        when(port.creationApp(new CreationScope(user, "session", "run", "A", "skill"))).thenReturn(Optional.of("app"));
+        var body = json.read("""
+                {"channel":"CHAT","appId":"app","appName":"App","requestId":"request","locale":"en","title":"Review",
+                 "status":"PENDING","agentExecutionStatus":"IDLE","owner":{"id":"user","name":"User"},
+                 "creator":{"type":"USER","id":"user","name":"User"},"responsibleAgent":{"id":"A","name":"Agent"},
+                 "executingAgents":[]}
+                """).put("taskCreationContext", access.issue(request));
+        var store = mock(WorkbenchTaskRepository.class);
+        var signals = mock(WorkbenchTaskSignals.class);
+        var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
+                new WorkbenchTaskLedger(store, signals, json), json);
+        var home = access.authenticate(List.of("tenant"));
+        var other = access.authenticate(List.of("other"));
+        when(store.creationReceipt(any())).thenReturn(null);
+        when(store.lockSourceSession(any())).thenReturn("session");
+        when(store.schema(any())).thenReturn(Map.of("schema_version", "1", "definition_json", "{}"));
+        when(store.insertTask(any())).thenReturn(1);
+
+        assertThatThrownBy(() -> create.create(other, body)).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> create.create(home, body.deepCopy().put("appId", "different"))).hasMessage("TASK_ACCESS_DENIED");
+        verifyNoInteractions(store, signals);
+        var accepted = create.create(home, body);
+        assertThat(accepted.created()).isTrue();
+        String id = accepted.response().required("taskId").textValue();
+        assertThat(access.validReference(id, "run", "session", accepted.response().required("referenceToken").asText())).isTrue();
+        ArgumentCaptor<Map<String, Object>> receipt = ArgumentCaptor.captor();
+        verify(store).insertEvent(receipt.capture());
+        verify(signals).changed(id, null);
+        when(store.creationReceipt(any())).thenReturn(receipt.getValue());
+        clearInvocations(store, signals);
+
+        assertThatThrownBy(() -> create.create(other, body)).hasMessage("TASK_ACCESS_DENIED");
+        verifyNoInteractions(store, signals);
+        var replay = create.create(home, body);
+        assertThat(replay.created()).isFalse();
+        assertThat(replay.response().required("taskId").textValue()).isEqualTo(id);
+        verifyNoInteractions(signals);
     }
 
     @Test

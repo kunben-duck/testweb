@@ -48,12 +48,10 @@ public class WorkbenchTaskStateChanges {
         WorkbenchTaskJson.only(body,
                 Set.of("kind", "eventId", "expectedTaskVersion", "assignmentVersion", "agentId", "changes"));
         String sender = WorkbenchTaskJson.id(body, "agentId");
-        caller.agent(sender);
         var task = store.lockTask(args("task_id", taskId, "tenant_id", caller.tenant()));
         if (task == null) {
             throw WorkbenchTaskJson.missing();
         }
-        caller.app((String) task.get("app_id"));
         String event = WorkbenchTaskJson.id(body, "eventId");
         String hash = json.hash(body);
         var prior = store.findEvent(args("task_id", taskId, "source_event_id", event));
@@ -74,7 +72,7 @@ public class WorkbenchTaskStateChanges {
             throw WorkbenchTaskJson.conflict("STALE_TASK_VERSION");
         }
         var batch = new WorkbenchPlanChanges.Batch(task, sender, event, new WorkbenchPlan(), Instant.now());
-        var changes = applyBatch(batch, body, caller);
+        var changes = applyBatch(batch, body);
         plans.validateFinalPlan(batch);
         checkSettlement(batch);
         long version = Math.incrementExact(state.version());
@@ -91,7 +89,7 @@ public class WorkbenchTaskStateChanges {
         return ack;
     }
 
-    private ArrayNode applyBatch(WorkbenchPlanChanges.Batch b, ObjectNode body, WorkbenchTaskAccess.Caller caller) {
+    private ArrayNode applyBatch(WorkbenchPlanChanges.Batch b, ObjectNode body) {
         var input = WorkbenchTaskJson.items(body, "changes", 128);
         if (input.isEmpty()) {
             throw WorkbenchTaskJson.bad("changes");
@@ -114,8 +112,8 @@ public class WorkbenchTaskStateChanges {
             }
             var notice = switch (kind) {
                 case GROUP_UPSERT, GROUP_REMOVED -> plans.group(b, kind, data);
-                case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> plans.step(b, kind, data, caller);
-                case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data, caller);
+                case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> plans.step(b, kind, data);
+                case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data);
             };
             if (kind == WorkbenchChangeKind.TASK_UPDATED) {
                 requirePlacement(kind, b.authority().status(), i, input.size());
@@ -132,26 +130,22 @@ public class WorkbenchTaskStateChanges {
         }
     }
 
-    private ObjectNode taskChange(WorkbenchPlanChanges.Batch b, WorkbenchChangeKind kind, ObjectNode data,
-            WorkbenchTaskAccess.Caller caller) {
+    private ObjectNode taskChange(WorkbenchPlanChanges.Batch b, WorkbenchChangeKind kind, ObjectNode data) {
         b.requireReporter(kind, null);
         switch (kind) {
-            case TASK_UPDATED -> patch(b, data, caller);
-            case TASK_ASSIGNED -> handoff(b, data, caller);
+            case TASK_UPDATED -> patch(b, data);
+            case TASK_ASSIGNED -> handoff(b, data);
             case TASK_DELETED -> delete(b, data);
             default -> throw new IllegalArgumentException("Not a task change: " + kind);
         }
         return plans.notice(kind, b.taskId(), data);
     }
 
-    private void patch(WorkbenchPlanChanges.Batch b, ObjectNode data, WorkbenchTaskAccess.Caller caller) {
+    private void patch(WorkbenchPlanChanges.Batch b, ObjectNode data) {
         if (data.isEmpty()) {
             throw WorkbenchTaskJson.bad("task.updated");
         }
         WorkbenchTaskJson.only(data, PATCH);
-        if (data.has("owner")) {
-            caller.user(WorkbenchTaskJson.id(data.path("owner"), "id"));
-        }
         WorkbenchSnapshotFields.patchTask(b.task(), data);
         WorkbenchStatus before = b.authority().status();
         WorkbenchSnapshotFields.transition(b.task(), data, false, b.now());
@@ -160,7 +154,6 @@ public class WorkbenchTaskStateChanges {
         }
         if (data.has("participants")) {
             WorkbenchSnapshotFields.names(data, "participants");
-            ledger.authorizeMembers(caller, data.path("participants"));
             ledger.replaceMembers(b.task(), data.get("participants"));
         }
         if (data.has("extensions")) {
@@ -168,12 +161,11 @@ public class WorkbenchTaskStateChanges {
         }
     }
 
-    private void handoff(WorkbenchPlanChanges.Batch b, ObjectNode data, WorkbenchTaskAccess.Caller caller) {
+    private void handoff(WorkbenchPlanChanges.Batch b, ObjectNode data) {
         WorkbenchTaskJson.only(data, Set.of("responsibleAgent"));
         String target = WorkbenchTaskJson.id(data.path("responsibleAgent"), "id");
         WorkbenchTask state = b.authority();
         if (!state.leads(target)) {
-            caller.handoff(target);
             var key = args("task_id", b.taskId());
             if (!store.openOperations(key).isEmpty()) {
                 throw WorkbenchTaskJson.conflict("HANDOFF_HAS_OPEN_OPERATIONS");

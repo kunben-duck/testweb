@@ -45,14 +45,10 @@ public class WorkbenchTaskCreation {
     @Transactional
     public Result create(WorkbenchTaskAccess.Caller caller, ObjectNode body) {
         WorkbenchTaskJson.only(body, FIELDS);
-        caller.app(WorkbenchTaskJson.id(body, "appId"));
-        caller.user(WorkbenchTaskJson.id(body.path("owner"), "id"));
-        caller.agent(WorkbenchTaskJson.id(body.path("responsibleAgent"), "id"));
         var task = build(caller.tenant(), body);
         if (body.has("participants")) {
             WorkbenchSnapshotFields.names(body, "participants");
         }
-        ledger.authorizeMembers(caller, body.get("participants"));
         var context = verifiedContext(caller, body, task);
         String hash = fingerprint(body, context);
         var prior = store.creationReceipt(task);
@@ -111,6 +107,7 @@ public class WorkbenchTaskCreation {
         WorkbenchTaskJson.text(body, "title", 300);
         WorkbenchTaskJson.text(body, "agentExecutionStatus", 128);
         WorkbenchTaskJson.text(body, "status", 32);
+        if (!body.has("owner")) throw WorkbenchTaskJson.bad("owner");
         WorkbenchTaskJson.items(body, "executingAgents", 128);
         WorkbenchSnapshotFields.patchTask(row, body);
         WorkbenchSnapshotFields.transition(row, body, false, now);
@@ -124,11 +121,9 @@ public class WorkbenchTaskCreation {
     }
 
     private ObjectNode verifiedContext(WorkbenchTaskAccess.Caller caller, ObjectNode body, Map<String, Object> task) {
-        if ("USER".equals(task.get("creator_type"))) {
-            caller.user((String) task.get("creator_id"));
-        } else if ("PRODUCT".equals(task.get("creator_type"))) {
-            caller.app((String) task.get("creator_id"));
-        } else {
+        if ("PRODUCT".equals(task.get("creator_type"))) {
+            if (!task.get("app_id").equals(task.get("creator_id"))) throw WorkbenchTaskJson.denied();
+        } else if (!"USER".equals(task.get("creator_type"))) {
             throw WorkbenchTaskJson.bad("creator");
         }
         if (!"CHAT".equals(task.get("channel"))) {
@@ -140,7 +135,7 @@ public class WorkbenchTaskCreation {
         if (!"USER".equals(task.get("creator_type")) || !task.get("owner_id").equals(task.get("creator_id"))) {
             throw WorkbenchTaskJson.denied();
         }
-        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), caller,
+        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), caller, (String) task.get("app_id"),
                 (String) task.get("responsible_agent_id"), (String) task.get("owner_id"));
     }
 

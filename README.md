@@ -36,7 +36,7 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 
 新开发人员建议先阅读 [开发导读](docs/onboarding.md)，再按具体需求进入下述分层。
 
-智能工作台目标契约：任务状态与执行过程由 Agent 建单和同步，用户追问及受控动作走已关联会话的 Runs。月结主线的请求、原批 ACK、授权过程和 12 表逐行样本见[工作台入口](docs/architecture/workbench/README.md)。示例不代表现网已启用或联调通过。
+智能工作台目标契约：只有建单和同步两个机器接口信任不可绕过的网关注入的单个 `X-Tenant-Id`。用户入口复用对话的 `AuthContextProvider` Bean，不信任浏览器租户头，固定 `1111` 开发身份不能访问工作台。用户追问及受控动作走已关联会话的 Runs。月结主线的请求、原批 ACK、授权过程和 12 表逐行样本见[工作台入口](docs/architecture/workbench/README.md)。示例不代表现网已启用或联调通过。
 
 按接入方选择：[产品与 Agent 手册](docs/architecture/workbench/workbench-agent-integration.md)（[Swagger](docs/openapi/workbench-agent-v1.json)）或[前端 HTTP 与 WS 手册](docs/architecture/workbench/workbench-frontend-integration.md)（[Swagger](docs/openapi/workbench-frontend-v1.json)）；另有[完整工作台 Swagger](docs/openapi/workbench-tasks-v1.json)。
 
@@ -203,7 +203,7 @@ Cookie不进入请求体、缓存、事件、metadata、数据库或日志。Age
 可信source run继承策略和占位文案，但不会继承来源run的Runtime启动标记；相似命名的未知下游事件不会因
 包含approval、clarification或confirmation字样而被当作控制事实落库。Intent过程Event仍按既定边界持久化。
 
-租户和用户身份不从前端 Header/Query/Body 透传，统一由请求入口通过 `AuthContextProvider` 从服务端身份上下文解析一次，并以不可变 `UserContext` 传入应用层。系统内部 `user_id/owner_user_id` 写入值统一来自 `UserContext.ownerUserId()`，优先使用企业 `globalUserId`，缺省回退本地开发态 `userId`。应用层、后台 run 和 `boundedElastic` 阻塞线程不会再次读取请求 ThreadLocal。当前 `ApplicationAuthContextProvider` 直接构造完整 `UserContext`，接入企业身份源时替换该防腐层即可。
+租户和用户身份不从前端 Header/Query/Body 透传，统一由请求入口通过 `AuthContextProvider` 从服务端身份上下文解析一次，并以不可变 `UserContext` 传入应用层。系统内部 `user_id/owner_user_id` 写入值统一来自 `UserContext.ownerUserId()`，优先使用企业 `globalUserId`，缺省回退本地开发态 `userId`。应用层、后台 run 和 `boundedElastic` 阻塞线程不会再次读取请求 ThreadLocal。默认 `ApplicationAuthContextProvider` 仅构造普通对话的固定开发身份。工作台接入时，把可信企业实现 `VerifiedWorkbenchIdentity` 选为对话的唯一或首选 `AuthContextProvider` Bean；不能另挂一个工作台专用 Bean，也不能在认证失败时回退到占位身份。
 
 MVC/Servlet WebSocket 是一个特殊入口：用户身份必须在 `HandshakeInterceptor.beforeHandshake`
 阶段从企业 ThreadLocal 解析并写入 WebSocket session attributes。`afterConnectionEstablished`、
@@ -251,7 +251,7 @@ sequence 分配顺序，但不执行 Event INSERT；`run.lastSeq` 和 `stream-st
 缺口，页面未订阅或断线期间遗漏的业务内容不可恢复。
 
 当前 `ApplicationAuthContextProvider` 直接构造完整 `UserContext`，不再通过配置文件或环境变量模拟
-tenant/user。接入企业身份源时，只需替换该防腐层的身份读取逻辑。
+tenant/user。工作台不能使用这个占位实现；企业身份接入条件见[工作台入口](docs/architecture/workbench/README.md)。
 
 同一个 ChatService 会话下，Relay Delegate 与 Domain Expert 分别维护可恢复会话：各 Profile 首次进入时使用 `new`，再次命中相同 Profile 和相同 `appMode/roleName` 时使用 `resume`。敏感信息意图与普通复杂任务共用 Delegate Profile，但仅该 run 保留答案 `message.delta/message.snapshot`、问卷和必要会话状态；Relay 的 thinking、progress、agent、tool、reference、普通 card 及未知过程事件会在公共 Event 管线前丢弃，不推送、不落库且不生成历史 Parts。答案仍逐帧实时输出并可通过 Event Resume 恢复。该模式只保存在 run 私有 metadata，不写入 Binding，因此后续普通 Delegate run 恢复完整事件流。Delegate正常完成后把Binding从`ACTIVE`改为`RESUMABLE`，下一轮重新路由；Domain Expert默认保持`ACTIVE`并优先续接。两者均保留真实`runtimeSessionId`，不同Profile和角色不交叉复用。
 

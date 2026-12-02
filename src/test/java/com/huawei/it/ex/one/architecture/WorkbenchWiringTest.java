@@ -92,7 +92,7 @@ class WorkbenchWiringTest {
             .withUserConfiguration(Wiring.class).withInitializer(WorkbenchWiringTest::peripherals);
 
     @Test
-    void enabledWritesAreTransactionalAndMissingEnterpriseAuthorityRejectsBeforeDatabaseAccess() {
+    void enabledWritesAreTransactionalAndMachineTenantNeedsNoEnterpriseAdapter() {
         mvc.withPropertyValues("financeex.workbench.enabled=true").run(ctx -> {
             assertThat(ctx).hasNotFailed().hasSingleBean(WorkbenchInternalTaskController.class)
                     .hasSingleBean(WorkbenchTaskController.class).hasBean("workbenchTaskTopicSubscriptions")
@@ -102,7 +102,9 @@ class WorkbenchWiringTest {
             assertWrite(ctx.getBean(WorkbenchTaskOutputs.class), "append");
             assertWrite(ctx.getBean(WorkbenchTaskChatBinding.class), "admit");
             var access = ctx.getBean(WorkbenchTaskAccess.class);
-            assertThatThrownBy(access::authenticate).isInstanceOf(WorkbenchTaskFault.class).hasMessage("SERVICE_IDENTITY_REQUIRED");
+            assertThat(access.authenticate(List.of("tenant")).tenant()).isEqualTo("tenant");
+            assertThatThrownBy(() -> access.authenticate(List.of())).isInstanceOf(WorkbenchTaskFault.class)
+                    .hasMessage("INVALID_TENANT_HEADER");
             assertThatThrownBy(() -> ctx.getBean(WorkbenchIdentityTrust.class).requireUser()).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
             verifyNoInteractions(ctx.getBean(WorkbenchMapper.class), ctx.getBean(WorkbenchOutputMapper.class));
         });
@@ -122,12 +124,12 @@ class WorkbenchWiringTest {
     }
 
     @Test
-    void reactiveEntryFollowsFeatureFlagAndUsesReactiveAuthorization() {
+    void reactiveEntryFollowsFeatureFlagAndUsesTenantHeaderWithoutEnterpriseAdapter() {
         reactive.withPropertyValues("financeex.workbench.enabled=true").run(ctx -> {
             assertThat(ctx).hasNotFailed().hasSingleBean(WorkbenchReactiveInternalTaskController.class)
                     .doesNotHaveBean(WorkbenchInternalTaskController.class);
-            assertThatThrownBy(() -> ctx.getBean(WorkbenchTaskAccess.class).authenticateReactive().block())
-                    .hasMessage("SERVICE_IDENTITY_REQUIRED");
+            assertThat(ctx).doesNotHaveBean(WorkbenchAuthorizationPort.class);
+            assertThat(ctx.getBean(WorkbenchTaskAccess.class).authenticate(List.of("reactive")).tenant()).isEqualTo("reactive");
         });
         reactive.run(ctx -> assertThat(ctx).hasNotFailed().doesNotHaveBean(WorkbenchTaskController.class)
                 .doesNotHaveBean(WorkbenchReactiveInternalTaskController.class).doesNotHaveBean("workbenchTaskTopicSubscriptions"));

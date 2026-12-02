@@ -7,16 +7,16 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Batch;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Card;
@@ -35,6 +35,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
@@ -55,14 +57,15 @@ class WorkbenchOutputSubsystemTest {
     private final Task task = new Task("app", "A", "RUNNING", 1, 7, 5, "owner", 5);
     private final Step step = new Step("WAITING_HUMAN", 7, "[{\"id\":\"A\"}]", 1, null);
     private final UserContext viewer = new UserContext("tenant", "viewer", "viewer");
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller(new MachineGrant("tenant", "app", Set.of("A"), Set.of(), Set.of()));
+    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("tenant");
 
     @BeforeEach
     void setUp() {
         when(read.visibleTask("tenant", "viewer", "T")).thenReturn(task);
         when(read.step("T", "S")).thenReturn(step);
         when(read.cardBoundary("T", "S")).thenReturn(new CardBoundary(null, 0));
-        when(write.lockTask(anyString(), anyString(), anyBoolean())).thenReturn(task);
+        when(write.lockTask("tenant", "T", true)).thenReturn(task);
+        when(write.lockTask("tenant", "T", false)).thenReturn(task);
         when(write.saveOperation(any())).thenReturn(1);
         when(write.advanceTask(any())).thenReturn(1);
         when(write.advanceStep(any())).thenReturn(1);
@@ -125,8 +128,66 @@ class WorkbenchOutputSubsystemTest {
         assertThat(outputs.append(caller, "T", body)).isEqualTo(j.read(ack));
         body.withArray("frames").addObject().put("content", "different");
         assertThatThrownBy(() -> outputs.append(caller, "T", body)).hasMessage("BATCH_CONFLICT");
-        assertThatThrownBy(() -> outputs.append(caller, "T", body.put("agentId", "B"))).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> outputs.append(caller, "T", body.put("agentId", "B"))).hasMessage("STALE_ASSIGNMENT");
+        assertThatThrownBy(() -> outputs.append(caller, "T", body.put("assignmentVersion", "2"))).hasMessage("OPERATION_MISMATCH");
         verify(write, never()).insertBatch(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TASK", "STEP"})
+    void foreignTenantCannotReadReceiptWriteOrNotifyBeforeOrAfterTheSameBatch(String scope) {
+        boolean taskScope = "TASK".equals(scope);
+        var body = input().put("scope", scope);
+        if (!taskScope) {
+            body.put("stepId", "S");
+            when(write.lockStep("T", "S")).thenReturn(new Step("RUNNING", 7, step.executors(), 1, null));
+        }
+        body.putArray("frames").addObject().put("content", "done").put("endFlag", true);
+        var op = new WorkbenchTaskOperation(scope, taskScope ? null : "S", "A", 1, "RUNNING", 0, 0, "{}");
+        when(write.lockOperation(any())).thenReturn(null, op);
+        assertForeignBatchRejected(body, taskScope);
+
+        var ack = outputs.append(caller, "T", body);
+        var saved = ArgumentCaptor.forClass(WorkbenchOutputWriter.Batch.class);
+        verify(write).insertBatch(saved.capture());
+        verify(signals).changed("T", taskScope ? null : "s:S");
+        var batch = saved.getValue();
+        when(write.lockOperation(any())).thenReturn(new WorkbenchTaskOperation(scope, taskScope ? null : "S", "A",
+                1, "COMPLETED", batch.lastFrame(), 0, "{}"));
+        when(write.receipt(any())).thenReturn(new WorkbenchOutputWriter.Receipt(batch.hash(), batch.ack()));
+        clearInvocations(write, read, signals);
+
+        assertForeignBatchRejected(body, taskScope);
+        assertThat(outputs.append(caller, "T", body)).isEqualTo(ack);
+        verify(write).lockTask("tenant", "T", taskScope);
+        if (!taskScope) verify(write).lockStep("T", "S");
+        verify(write).lockOperation(any());
+        verify(write).receipt(any());
+        verifyNoMoreInteractions(write);
+        verifyNoInteractions(read, signals);
+    }
+
+    private void assertForeignBatchRejected(ObjectNode body, boolean taskScope) {
+        var foreign = new WorkbenchTaskAccess.Caller("other");
+        assertThatThrownBy(() -> outputs.append(foreign, "T", body)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+                e -> {
+                    assertThat(e.status()).isEqualTo(404);
+                    assertThat(e.publicResponse()).containsOnly(Map.entry("code", "TASK_RESOURCE_NOT_FOUND"));
+                });
+        verify(write).lockTask("other", "T", taskScope);
+        verifyNoMoreInteractions(write);
+        verifyNoInteractions(read, signals);
+    }
+
+    @Test
+    void unassignedAgentCannotStartTaskOutputAndOldGenerationCannotReserveAnOperation() {
+        assertThatThrownBy(() -> outputs.append(caller, "T", input().put("agentId", "B")))
+                .hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> outputs.append(caller, "T", input().put("assignmentVersion", "2")))
+                .hasMessage("STALE_ASSIGNMENT");
+        verify(write, never()).reserve(any());
+        verify(write, never()).insertBatch(any());
+        verifyNoInteractions(signals);
     }
 
     @Test

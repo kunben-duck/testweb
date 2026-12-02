@@ -21,15 +21,15 @@ const timeline = tx.slice(0,16).map(t=>{
     String(stepRow?.last_output_seq??0),String(t.writes.length)].join(' | ')+' |';
 }).join('\n');
 const summaryTable='| 事务 | 发生了什么 | 已提交任务水位 | s1 水位 | 写行数 |\n|---|---|---|---:|---:|\n'+timeline;
-const overview = '林会计负责十一月月结，周复核参与。产品授权 close-lead 建单，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。';
+const overview = '林会计负责十一月月结，周复核参与。网关注入 X-Tenant-Id: demo；产品指定 close-lead 为初始主责，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。';
 const branch = '事务 16、17 是另一份 CHAT 来源任务。绑定真实原会话、投递 START Run 均不改主线的 V8/F10、s1 S7。个人追问、产品回执、退订或停止聊天也不构成任务状态迁移。';
-const reading = '从请求到展示：Agent 提交原批 → 服务端验权并提交状态或输出 → 返回该批原始 ACK → 按成员授权回放。任务 topic 用 feedSeq；步骤 topic 用该步 outputSeq；操作的输入帧号按 operationId 单独计数。';
+const reading = '从请求到展示：Agent 提交原批 → 服务端先按网关租户定位任务，再校验业务指派并提交状态或输出 → 返回该批原始 ACK → 按成员授权回放。任务 topic 用 feedSeq；步骤 topic 用该步 outputSeq；操作的输入帧号按 operationId 单独计数。';
 const flow = page('月结数据流：从建单到登记 J17',overview,reading,summaryTable,
   '下列每笔包含入参、回执、可见事件。展开数据库行可查每项 INSERT 的完整新行及 UPDATE 的完整前后行；[JSON](monthly-close-example.json) 和[离线 HTML](agent-task-dataflow.html)使用同一账本。',
   ...tx.slice(0,16).map(full), '## 私聊与原对话旁路',branch,...tx.slice(16).map(full),
   '## 前端读取与续传',link(sections.read),link(sections.confirm),link(sections.live),link(sections.projection),link(sections.retraction));
 const walk = page('月结逐笔核对',overview,summaryTable,
-  '## 如何对账','先从建单 ACK 找 taskId。01 的 V1/F1 是不可变回执；即使整单已完成，同键同内容重发也不读最新状态伪造回执。02 的 TASK 输出占 F2、F3；03 四个变化只占 V2/F4。04–06 虽然有 6 个输入帧（含心跳），仅产出 S1 至 S5，不占用任务 feed。',
+  '## 如何对账','先从建单 ACK 找 taskId。01 的 V1/F1 是不可变回执；即使整单已完成，同租户同应用同键同内容重发也不读最新状态伪造回执。02 的 TASK 输出占 F2、F3；03 四个变化只占 V2/F4。04–06 虽然有 6 个输入帧（含心跳），仅产出 S1 至 S5，不占用任务 feed。',
   '07 的状态批进入 wait-1。未收到匹配卡的成员只见待人工。08 仅开周自己的会话；09 由产品办理，工作台写零行。10 报告恢复后禁用本轮入口。11 换 operationId 从输入帧 1 开始，仍接着同一步输出 S6、S7。',
   '12 交接后指派代数从 1 到 2。14 完成两步并不完成整单；15 显式上报才是 V8/F10、s1 S7、s2 S0。',branch,
   '[全量数据流](agent-task-dataflow.md) · [字段字典](monthly-close-fields.md) · [逐行机器样本](monthly-close-example.json)');
@@ -52,7 +52,7 @@ const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const pre = o => '<pre>'+esc(JSON.stringify(o,null,2))+'</pre>';
 function htmlTx(t) {
   return '<article id="tx'+t.id+'"><h3>'+esc(t.id+' · '+t.title)+'</h3><p>'+esc(t.caller)+' · <code>'+esc(t.endpoint)+'</code></p>'+
-    '<h4>请求</h4>'+pre(t.request)+'<h4>回执 · '+esc(t.result)+'</h4>'+pre(t.response)+'<h4>提交后的授权事件</h4>'+
+    (t.headers ? '<h4>网关注入的 HTTP 头</h4>'+pre(t.headers) : '')+'<h4>请求</h4>'+pre(t.request)+'<h4>回执 · '+esc(t.result)+'</h4>'+pre(t.response)+'<h4>提交后的授权事件</h4>'+
     (t.events.length?t.events.map(pre).join(''):'<p>无工作台推送。</p>')+
     '<details><summary>完整数据库行（'+t.writes.length+' 项写入）</summary>'+t.writes.map(w=>'<h4>'+esc(w.operation+' '+w.table)+'</h4>'+
       (w.before?'<p>变化列：'+esc(w.changed.join(', '))+'</p><p>提交前：</p>'+pre(w.before):'')+'<p>提交后：</p>'+pre(w.after)).join('')+'</details>'+

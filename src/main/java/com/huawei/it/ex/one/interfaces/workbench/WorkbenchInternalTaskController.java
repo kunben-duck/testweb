@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
+import java.util.Collections;
 
 @RestController
 @RequestMapping("/v1/internal/tasks")
@@ -44,15 +45,21 @@ public class WorkbenchInternalTaskController extends WorkbenchTaskHttpErrors {
     }
     @PostMapping(consumes = "application/json")
     public ResponseEntity<ObjectNode> create(HttpServletRequest request) throws IOException {
-        var caller = access.authenticate();
+        var caller = caller(request);
         var result = creation.create(caller, input.read(request));
         return ResponseEntity.status(result.created() ? 201 : 200).body(result.response());
     }
     @PostMapping(path = "/{taskId}/sync", consumes = "application/json")
     public ObjectNode sync(@PathVariable String taskId, HttpServletRequest request) throws IOException {
-        var caller = access.authenticate();
+        var caller = caller(request);
         return ingress.sync(caller, taskId, input.read(request));
     }
+
+    private WorkbenchTaskAccess.Caller caller(HttpServletRequest request) {
+        var headers = request.getHeaders(WorkbenchTaskAccess.TENANT_HEADER);
+        return access.authenticate(headers == null ? null : Collections.list(headers));
+    }
+
     @org.springframework.stereotype.Component
     static class Input {
         private final ObjectMapper mapper;

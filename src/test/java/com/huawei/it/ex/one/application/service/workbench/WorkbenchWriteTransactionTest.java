@@ -12,7 +12,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputDisplay;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchMapper;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchOutputMapper;
@@ -39,7 +38,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -58,8 +56,7 @@ class WorkbenchWriteTransactionTest {
     private static final String TERMINATE = """
             {"type":"task.updated","data":{"status":"TERMINATED"}}""";
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller(
-            new MachineGrant("demo", "finance", Set.of("lead"), Set.of("owner"), Set.of("successor")));
+    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("demo");
     private WorkbenchMonthlyClosePostgresFixture pg;
     private SqlSessionFactory sessions;
     private JdbcTemplate jdbc;
@@ -404,7 +401,7 @@ class WorkbenchWriteTransactionTest {
         var extensions = new WorkbenchTaskExtensions(store, json);
         var access = mock(WorkbenchTaskAccess.class);
         // The race starts after successful identity verification; do not simulate authentication over the network.
-        when(access.verify(anyString(), any(), anyString(), anyString())).thenAnswer(i -> json.object()
+        when(access.verify(anyString(), any(), anyString(), anyString(), anyString())).thenAnswer(i -> json.object()
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
                 .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
         return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json),

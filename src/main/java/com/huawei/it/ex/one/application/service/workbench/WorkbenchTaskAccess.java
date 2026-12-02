@@ -8,12 +8,9 @@ import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.CreationScope;
-import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.MachineGrant;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-
-import reactor.core.publisher.Mono;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -23,48 +20,23 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 @Component
 public class WorkbenchTaskAccess {
-    public static final class Caller {
-        private final MachineGrant grant;
-        private final String actingAgent;
+    public static final String TENANT_HEADER = "X-Tenant-Id";
+    private static final Pattern TENANT_ID = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
 
-        Caller(MachineGrant grant) { this(grant, null); }
-
-        private Caller(MachineGrant grant, String actingAgent) {
-            if (grant == null || !present(grant.tenant())) throw missingIdentity();
-            if (!present(grant.app()) || grant.agents().stream().noneMatch(WorkbenchTaskAccess::present)) {
-                throw WorkbenchTaskJson.denied();
+    /** Tenant asserted by the trusted gateway; does not authenticate a particular app or agent. */
+    public record Caller(String tenant) {
+        public Caller {
+            if (tenant == null || !TENANT_ID.matcher(tenant).matches()) {
+                throw WorkbenchTaskJson.bad("TENANT_HEADER");
             }
-            this.grant = grant;
-            this.actingAgent = actingAgent;
-        }
-
-        public String tenant() { return grant.tenant(); }
-        /** Business app for creation, or the verified acting agent for a sync. Not a physical client ID. */
-        public String id() { return actingAgent == null ? grant.app() : actingAgent; }
-        public boolean canRepresent(String id) {
-            return present(id) && (actingAgent == null || actingAgent.equals(id)) && grant.agents().contains(id);
-        }
-        public void agent(String id) {
-            if (!canRepresent(id)) throw WorkbenchTaskJson.denied();
-        }
-        public void app(String id) {
-            if (!grant.app().equals(id)) throw WorkbenchTaskJson.denied();
-        }
-        public void user(String id) {
-            if (!present(id) || !grant.delegatedUsers().contains(id)) throw WorkbenchTaskJson.denied();
-        }
-        public void handoff(String target) {
-            if (!present(target) || !grant.handoffCandidates().contains(target)) throw WorkbenchTaskJson.denied();
-        }
-        public Caller asAgent(String id) {
-            agent(id);
-            return new Caller(grant, id);
         }
     }
 
@@ -91,19 +63,10 @@ public class WorkbenchTaskAccess {
         this.identity = identity;
     }
 
-    public Caller authenticate() {
+    public Caller authenticate(List<String> tenantHeaders) {
         if (!enabled()) throw WorkbenchTaskJson.missing();
-        return authorization.machine().map(Caller::new).orElseThrow(WorkbenchTaskAccess::missingIdentity);
-    }
-
-    public Mono<Caller> authenticateReactive() {
-        if (!enabled()) return Mono.error(WorkbenchTaskJson.missing());
-        return Mono.defer(authorization::machineReactive).map(Caller::new)
-                .switchIfEmpty(Mono.error(WorkbenchTaskAccess::missingIdentity));
-    }
-
-    private static WorkbenchTaskFault missingIdentity() {
-        return new WorkbenchTaskFault(401, "SERVICE_IDENTITY_REQUIRED");
+        if (tenantHeaders == null || tenantHeaders.size() != 1) throw WorkbenchTaskJson.bad("TENANT_HEADER");
+        return new Caller(tenantHeaders.getFirst());
     }
 
     public String issue(DomainAgentRequest request) {
@@ -124,14 +87,12 @@ public class WorkbenchTaskAccess {
         String token = payload + "." + sign("create:" + payload);
         return token.length() <= 4096 ? token : null;
     }
-    public ObjectNode verify(String token, Caller caller, String agent, String user) {
+    public ObjectNode verify(String token, Caller caller, String app, String agent, String user) {
         if (!canSign() || token == null || token.length() > 4096) throw WorkbenchTaskJson.denied();
         String[] pieces = token.split("\\.", -1);
         if (pieces.length != 2 || !equal(sign("create:" + pieces[0]), pieces[1])) throw WorkbenchTaskJson.denied();
         ObjectNode c = json.read(new String(Base64.getUrlDecoder().decode(pieces[0]), StandardCharsets.UTF_8));
-        caller.app(c.path("app").textValue());
-        caller.user(user);
-        caller.agent(agent);
+        if (!app.equals(c.path("app").textValue())) throw WorkbenchTaskJson.denied();
         if (c.path("expires").asLong() <= Instant.now().getEpochSecond() || !present(c.path("run").textValue())
                 || !present(c.path("session").textValue())) throw WorkbenchTaskJson.denied();
         if (!caller.tenant().equals(c.path("tenant").textValue()) || !user.equals(c.path("user").textValue())

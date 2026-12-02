@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月结逐笔数据流</title><style>body{font:16px/1.65 system-ui,sans-serif;color:#202a31;max-width:68rem;margin:auto;padding:1.2rem}h1,h2,h3{line-height:1.35}article{border-top:1px solid #aebcb8;padding:1rem 0}a,summary{color:#005a68}summary{cursor:pointer}pre{overflow:auto;background:#f3f6f5;padding:1rem;font-size:.88rem}code{overflow-wrap:anywhere}nav a{display:inline-block;padding:.2rem .45rem}</style><body><h1>月结账差 1,200 元：逐笔数据流</h1><p>林会计负责十一月月结，周复核参与。产品授权 close-lead 建单，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。</p><p>目标示例，非实测。12 表，主表 39 列、步骤 21 列。主线收于 V8/F10，s1 S7、s2 S0。</p><p><a href="monthly-close-example.json">机器样本</a> · <a href="workbench-task-redesign.md">完整设计</a></p><nav aria-label="事务"><a href="#tx00">00</a><a href="#tx01">01</a><a href="#tx02">02</a><a href="#tx03">03</a><a href="#tx04">04</a><a href="#tx05">05</a><a href="#tx06">06</a><a href="#tx07">07</a><a href="#tx08">08</a><a href="#tx09">09</a><a href="#tx10">10</a><a href="#tx11">11</a><a href="#tx12">12</a><a href="#tx13">13</a><a href="#tx14">14</a><a href="#tx15">15</a><a href="#tx16">16</a><a href="#tx17">17</a></nav><h2>月结主线</h2><article id="tx00"><h3>00 · 产品接入：登记语义字典</h3><p>财务产品管理员 → ChatService 运维发布流程 · <code>接入登记；不是第三个 Agent HTTP 接口</code></p><h4>请求</h4><pre>{
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月结逐笔数据流</title><style>body{font:16px/1.65 system-ui,sans-serif;color:#202a31;max-width:68rem;margin:auto;padding:1.2rem}h1,h2,h3{line-height:1.35}article{border-top:1px solid #aebcb8;padding:1rem 0}a,summary{color:#005a68}summary{cursor:pointer}pre{overflow:auto;background:#f3f6f5;padding:1rem;font-size:.88rem}code{overflow-wrap:anywhere}nav a{display:inline-block;padding:.2rem .45rem}</style><body><h1>月结账差 1,200 元：逐笔数据流</h1><p>林会计负责十一月月结，周复核参与。网关注入 X-Tenant-Id: demo；产品指定 close-lead 为初始主责，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。</p><p>目标示例，非实测。12 表，主表 39 列、步骤 21 列。主线收于 V8/F10，s1 S7、s2 S0。</p><p><a href="monthly-close-example.json">机器样本</a> · <a href="workbench-task-redesign.md">完整设计</a></p><nav aria-label="事务"><a href="#tx00">00</a><a href="#tx01">01</a><a href="#tx02">02</a><a href="#tx03">03</a><a href="#tx04">04</a><a href="#tx05">05</a><a href="#tx06">06</a><a href="#tx07">07</a><a href="#tx08">08</a><a href="#tx09">09</a><a href="#tx10">10</a><a href="#tx11">11</a><a href="#tx12">12</a><a href="#tx13">13</a><a href="#tx14">14</a><a href="#tx15">15</a><a href="#tx16">16</a><a href="#tx17">17</a></nav><h2>月结主线</h2><article id="tx00"><h3>00 · 产品接入：登记语义字典</h3><p>财务产品管理员 → ChatService 运维发布流程 · <code>接入登记；不是第三个 Agent HTTP 接口</code></p><h4>请求</h4><pre>{
   &quot;tenantId&quot;: &quot;demo&quot;,
   &quot;appId&quot;: &quot;finance&quot;,
   &quot;schemaVersion&quot;: &quot;1&quot;,
@@ -31,7 +31,9 @@
   &quot;semantic_doc_ref&quot;: &quot;catalog:finance/1&quot;,
   &quot;creation_date&quot;: &quot;2026-11-30T01:00:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:00:00Z&quot;
-}</pre></details></article><article id="tx01"><h3>01 · A 建单：已给计划起止时间，尚无步骤或会话</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx01"><h3>01 · A 建单：已给计划起止时间，尚无步骤或会话</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;requestId&quot;: &quot;close-1130&quot;,
   &quot;channel&quot;: &quot;AGENT&quot;,
   &quot;locale&quot;: &quot;zh&quot;,
@@ -194,7 +196,9 @@
   &quot;detail_json&quot;: {},
   &quot;creation_date&quot;: &quot;2026-11-30T01:01:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:01:00Z&quot;
-}</pre></details></article><article id="tx02"><h3>02 · 无步骤：A 先说明规划，不隐式启动整单</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx02"><h3>02 · 无步骤：A 先说明规划，不隐式启动整单</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;OUTPUT_FRAMES&quot;,
   &quot;scope&quot;: &quot;TASK&quot;,
   &quot;operationId&quot;: &quot;op-plan&quot;,
@@ -417,7 +421,9 @@
   &quot;expires_at&quot;: &quot;2026-12-01T01:02:00Z&quot;,
   &quot;creation_date&quot;: &quot;2026-11-30T01:02:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:02:00Z&quot;
-}</pre></details></article><article id="tx03"><h3>03 · A 建立一个分组、同时启动核差与备款</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx03"><h3>03 · A 建立一个分组、同时启动核差与备款</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;plan-1&quot;,
   &quot;agentId&quot;: &quot;close-lead&quot;,
@@ -768,7 +774,9 @@
   },
   &quot;creation_date&quot;: &quot;2026-11-30T01:03:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:03:00Z&quot;
-}</pre></details></article><article id="tx04"><h3>04 · 核差首批：心跳加可展示过程，仅推一个步骤事件</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx04"><h3>04 · 核差首批：心跳加可展示过程，仅推一个步骤事件</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;OUTPUT_FRAMES&quot;,
   &quot;scope&quot;: &quot;STEP&quot;,
   &quot;stepId&quot;: &quot;s1&quot;,
@@ -933,7 +941,9 @@
   &quot;expires_at&quot;: &quot;2026-12-01T01:04:00Z&quot;,
   &quot;creation_date&quot;: &quot;2026-11-30T01:04:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:04:00Z&quot;
-}</pre></details></article><article id="tx05"><h3>05 · 核差续批：正文、SaaS 与人工卡同属 s1 输出</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx05"><h3>05 · 核差续批：正文、SaaS 与人工卡同属 s1 输出</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;OUTPUT_FRAMES&quot;,
   &quot;scope&quot;: &quot;STEP&quot;,
   &quot;stepId&quot;: &quot;s1&quot;,
@@ -1249,7 +1259,9 @@
   &quot;expires_at&quot;: &quot;2026-12-01T01:05:00Z&quot;,
   &quot;creation_date&quot;: &quot;2026-11-30T01:05:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:05:00Z&quot;
-}</pre></details></article><article id="tx06"><h3>06 · 核差尾批：操作完成，步骤仍 RUNNING</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx06"><h3>06 · 核差尾批：操作完成，步骤仍 RUNNING</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;OUTPUT_FRAMES&quot;,
   &quot;scope&quot;: &quot;STEP&quot;,
   &quot;stepId&quot;: &quot;s1&quot;,
@@ -1424,7 +1436,9 @@
   &quot;expires_at&quot;: &quot;2026-12-01T01:06:00Z&quot;,
   &quot;creation_date&quot;: &quot;2026-11-30T01:06:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:06:00Z&quot;
-}</pre></details></article><article id="tx07"><h3>07 · A 要求周复核处理：只改变 s1；s2 和整单继续运行</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx07"><h3>07 · A 要求周复核处理：只改变 s1；s2 和整单继续运行</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;wait-1&quot;,
   &quot;agentId&quot;: &quot;close-lead&quot;,
@@ -1698,7 +1712,9 @@
 }</pre><h4>回执 · 产品示意回执，真实契约待联调</h4><pre>{
   &quot;receiptId&quot;: &quot;J17&quot;,
   &quot;accepted&quot;: true
-}</pre><h4>提交后的授权事件</h4><p>无工作台推送。</p><details><summary>完整数据库行（0 项写入）</summary></details></article><article id="tx10"><h3>10 · A 同步恢复 RUNNING，本轮人工入口随之失效</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre><h4>提交后的授权事件</h4><p>无工作台推送。</p><details><summary>完整数据库行（0 项写入）</summary></details></article><article id="tx10"><h3>10 · A 同步恢复 RUNNING，本轮人工入口随之失效</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;resume-1&quot;,
   &quot;agentId&quot;: &quot;close-lead&quot;,
@@ -1937,7 +1953,9 @@
   },
   &quot;creation_date&quot;: &quot;2026-11-30T01:10:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:10:00Z&quot;
-}</pre></details></article><article id="tx11"><h3>11 · s1 第二次操作：同一步、新 operationId；步骤输出序号不归零</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx11"><h3>11 · s1 第二次操作：同一步、新 operationId；步骤输出序号不归零</h3><p>Agent A → ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;OUTPUT_FRAMES&quot;,
   &quot;scope&quot;: &quot;STEP&quot;,
   &quot;stepId&quot;: &quot;s1&quot;,
@@ -2119,7 +2137,9 @@
   &quot;expires_at&quot;: &quot;2026-12-01T01:11:00Z&quot;,
   &quot;creation_date&quot;: &quot;2026-11-30T01:11:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:11:00Z&quot;
-}</pre></details></article><article id="tx12"><h3>12 · A 显式结束 s1，交接整单给 B</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx12"><h3>12 · A 显式结束 s1，交接整单给 B</h3><p>Agent 月结主责（close-lead）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;handoff-1&quot;,
   &quot;agentId&quot;: &quot;close-lead&quot;,
@@ -2404,7 +2424,9 @@
   },
   &quot;creation_date&quot;: &quot;2026-11-30T01:12:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:12:00Z&quot;
-}</pre></details></article><article id="tx13"><h3>13 · B 显式接手 s2，更新执行方而非回写历史操作</h3><p>Agent 对账助手（recon-agent）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx13"><h3>13 · B 显式接手 s2，更新执行方而非回写历史操作</h3><p>Agent 对账助手（recon-agent）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;accept-2&quot;,
   &quot;agentId&quot;: &quot;recon-agent&quot;,
@@ -2664,7 +2686,9 @@
   },
   &quot;creation_date&quot;: &quot;2026-11-30T01:13:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:13:00Z&quot;
-}</pre></details></article><article id="tx14"><h3>14 · B 报告 s2 完成；全部步骤已完成但整单仍 RUNNING</h3><p>Agent 对账助手（recon-agent）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx14"><h3>14 · B 报告 s2 完成；全部步骤已完成但整单仍 RUNNING</h3><p>Agent 对账助手（recon-agent）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;done-s2&quot;,
   &quot;agentId&quot;: &quot;recon-agent&quot;,
@@ -2903,7 +2927,9 @@
   },
   &quot;creation_date&quot;: &quot;2026-11-30T01:14:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:14:00Z&quot;
-}</pre></details></article><article id="tx15"><h3>15 · B 单独上报整单完成</h3><p>Agent 对账助手（recon-agent）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>请求</h4><pre>{
+}</pre></details></article><article id="tx15"><h3>15 · B 单独上报整单完成</h3><p>Agent 对账助手（recon-agent）→ ChatService · <code>POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;kind&quot;: &quot;STATE_CHANGE&quot;,
   &quot;eventId&quot;: &quot;done-task&quot;,
   &quot;agentId&quot;: &quot;recon-agent&quot;,
@@ -3084,7 +3110,9 @@
   },
   &quot;creation_date&quot;: &quot;2026-11-30T01:15:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:15:00Z&quot;
-}</pre></details></article><h2>独立 CHAT 分支</h2><p>事务 16、17 是另一份 CHAT 来源任务。绑定真实原会话、投递 START Run 均不改主线的 V8/F10、s1 S7。个人追问、产品回执、退订或停止聊天也不构成任务状态迁移。</p><article id="tx16"><h3>16 · 独立分支：原对话创建另一份任务，并原子绑定来源会话</h3><p>原 Run 的 Agent A → ChatService · <code>POST /v1/internal/tasks</code></p><h4>请求</h4><pre>{
+}</pre></details></article><h2>独立 CHAT 分支</h2><p>事务 16、17 是另一份 CHAT 来源任务。绑定真实原会话、投递 START Run 均不改主线的 V8/F10、s1 S7。个人追问、产品回执、退订或停止聊天也不构成任务状态迁移。</p><article id="tx16"><h3>16 · 独立分支：原对话创建另一份任务，并原子绑定来源会话</h3><p>原 Run 的 Agent A → ChatService · <code>POST /v1/internal/tasks</code></p><h4>网关注入的 HTTP 头</h4><pre>{
+  &quot;X-Tenant-Id&quot;: &quot;demo&quot;
+}</pre><h4>请求</h4><pre>{
   &quot;requestId&quot;: &quot;chat-close-1&quot;,
   &quot;channel&quot;: &quot;CHAT&quot;,
   &quot;locale&quot;: &quot;zh&quot;,
