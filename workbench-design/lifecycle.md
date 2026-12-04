@@ -1,52 +1,48 @@
-# 月结账差复核：从待启动到整单完成
+# 月结账差复核的任务生命周期
 
-业务任务回答“哪一份工作”；Run 回答“这次由谁执行，从哪里继续”。等待子任务是**调度原因**，根仍对用户显示处理中。一个层级只有一个主责 Agent 和最多一个当前 Run；不同子项可以同时执行。分组 G1 只组织展示，没有 Run、执行权限或独立状态机。
+根任务 `T100` 绑定一个 SuperAgent A。本例选用领域月结 Agent，也可以选择 EX Supervisor。A 对计划、内部步骤和最终结论负责。EX-Workbench 在同一服务内使用 Manager 持久化任务、处理用户动作，Runner 负责与 A 的执行连接。一个根任务最多有一个有效的外层 Run。
 
-## 两套状态
+任务详情可以展示分组 G1、步骤 `recon`（核差）和 `voucher`（凭证检查）。这些记录是 A 报告给工作台的计划与进展。A 自行决定步骤的顺序、并行、委派及内部故障恢复，工作台按上报内容展示。
 
-| 任务当前状态 | 接受的动作/事实 | 目标状态与条件 |
+## 任务与执行轮次
+
+| 根任务当前状态 | 触发 | 目标状态与条件 |
 | --- | --- | --- |
-| PENDING 待处理 | 授权启动/父启动请求 | 准入登记 QUEUED；Runner 领取并开始尝试时为 RUNNING。可选且未运行的子项可经授权跳过为 SKIPPED；根不支持跳过。 |
-| RUNNING 处理中 | 元数据、计划、子项派发 | 通常仍是 RUNNING。派发后允许释放父 SSE 等子项，不把并行兄弟也置为等待。 |
-| RUNNING | 合法人工帧、暂停确认、明确错误或完成 | 转 WAITING_HUMAN / PAUSED / FAILED / COMPLETED。完成需当前有效 Run、必需子项都成功、没有 OPEN 待办；可选项已完成或经授权跳过；失败/终止的依赖不能伪作成功。 |
-| WAITING_HUMAN | 有权、有效、未过期答案 | 事务内将待办置 ANSWERED 并登记一次新 Run；任务回到 RUNNING（可能尚在排队）。过期不替用户选择答案；可按产品策略失败或重新发起人工处理。 |
-| PAUSED | 责任人恢复 | 重新验证上下文、技能与恢复点，登记新 Run；保留 taskId 和首次启动时间。 |
-| FAILED | 获授权的显式重试/终止 | 仅允许可恢复的错误；新 Run 引用失败 Run。若子项失败，父不自动完成，展示阻塞原因，由主责重规划或人工处置。 |
-| 活动/等待/暂停/失败 | 终止 | 责任人明确确认；Server 冻结派发，撤销相应待办/租约，按已受理的控制策略收口为 TERMINATED。用户端区分“请求中”“工作台已终止”“下游已确认停止”。 |
-| COMPLETED / TERMINATED / SKIPPED | 重发、查历史、逻辑删除 | 不再启动。重复终态事实按幂等回执返回。仅根的责任人可逻辑删除已完成/已终止树；关联私聊不随之转移归属。 |
+| PENDING 待处理 | 获授权启动 | Manager 登记 QUEUED Run，Runner 领取并开始调用时任务为 RUNNING。建单可以没有步骤或会话。 |
+| RUNNING 处理中 | 计划、步骤或输出更新 | Manager 记录计划与状态变化，Runner 将有序输出发布到当前 Run。步骤终态仅更新该步骤。 |
+| RUNNING | 选定 SuperAgent 请求人工 | Manager 保存待办、受理范围和恢复点，根任务进入 WAITING_HUMAN，本轮结束。待办可归属某个展示步骤。 |
+| WAITING_HUMAN | 有权人员提交有效且未过期的答案 | 在同一事务中关闭待办、保存答案并登记一个恢复 Run。根任务回到 RUNNING，可处于等待领取阶段。待办过期后保留现场，由有权人员按产品策略处置。 |
+| RUNNING | SuperAgent 报告暂停、失败、完成或已确认终止 | Manager 按事件和前置条件写 PAUSED、FAILED、COMPLETED 或 TERMINATED。整单完成需要显式结果、无 OPEN 待办，公开计划中的必需步骤完成，可选步骤完成或已说明原因地跳过。 |
+| PAUSED / FAILED | 有权主体恢复或显式重试可恢复故障 | 复核权限、技能、上下文和恢复依据，登记新的根 Run，保留 taskId 和首次启动时间。 |
+| 活动、等待、暂停或失败 | 已授权终止 | Manager 登记意图，阻止新的执行并封禁过期写入。按控制策略完成本地收口，区分远端已确认和待核实。 |
+| COMPLETED / TERMINATED | 重发、查历史、逻辑删除 | 重复终态事实按原回执返回。任务责任人可按约定逻辑删除，原关联私聊维持其本身的访问控制。 |
 
-Run 状态：QUEUED → RUNNING → SUCCEEDED / YIELDED_CHILDREN / YIELDED_HUMAN / PAUSED / FAILED / CANCELLED / UNKNOWN。YIELDED 表示**这轮已经结束**，不占 SSE、线程或租约。UNKNOWN 用于可能已执行但回执丢失；同一 runId 只能走下游支持的恢复/对账，不能作为新尝试绕过准入。新一轮靠 previousRunId 追溯；不同业务节点绝不共用一个活动 Run。
+外层 Run 由 QUEUED 到 RUNNING，之后可为 SUCCEEDED、YIELDED_HUMAN、PAUSED、FAILED、CANCELLED 或 UNKNOWN。YIELDED_HUMAN 意味着执行轮次已结束，连接、执行权和线程可释放。人工续跑用 previousRunId 关联上轮。UNKNOWN 表示断流造成结果未知，应向原 SuperAgent 对账。
 
-**暂停/终止的实现约束**：SSE 只有下行，不能假定在原 SSE 里给 Agent 回一条停止指令。Server 先持久化控制意图并阻止新派发；待启动/等待态可在本地安全边界直接收口。活动 Run 可等到已协商的检查点，结束原连接后经同一 chat 入口发送带 commandId 的控制轮次（原 Run 写权先封禁），由 Agent 回报确认。下游不支持远端中止时，暂停只在安全边界生效；终止可本地封禁并标明“远端停止未确认”。禁止两个可写 Run 同时操作同一层。根级暂停/终止冻结其子树派发；暂停要等活动分支各自到达安全点，不能在 C 仍执行时谎报整树已暂停；终止拒绝所有晚到成功。
+暂停和终止由 Manager 登记意图，Runner 按 SuperAgent 支持的控制方式交付，SuperAgent 处理内部执行。活动 SSE 为单向响应。若契约采用检查点后的控制调用，先封存旧轮次写权，再发送带 commandId 的请求。待启动或等待中的任务可按安全边界本地收口。下游不能确认停止时，对用户明确展示“远端停止未确认”。
 
-## 逐跳对账（字段、帧及请求体见同目录协议）
+## 从启动到完成
 
-| 时点 | 交互 | 持久化、状态与前端可见结果 |
+| 时点 | 谁做什么 | 工作台记录及前端可见结果 |
 | --- | --- | --- |
-| 1 建单 | 第三方财务产品用 req-close-11 建“11 月月结复核”，owner 为复核负责人、主责 A。亦可由 EX 对话/人工/定时发起 | openGauss 创建 T100，无父、无步骤、无 Run。响应 taskId。用户离线仍然存在；重复建单返回原任务。 |
-| 2 启动 | 获授权的启动请求；Server 选取 CTX_A、ledger11、vouchers11。Runner 认领 R_A1 并调用 A 的 skill-close-001 | R_A1.task_id=T100；只把本轮可用的文件/环境交给 A。前端收到启动后的状态更新，通过 Run 专题看执行过程。 |
-| 3 主任务规划 | A 在 R_A1 返回 plan.proposed(P1)：G1；recon 给 B、voucher 给 C。随后 children.start_requested(P1,PARALLEL,K_A1) | 前一事务生成两个子 taskId，T101/T102.parent=T100；后一事务固化 join 并登记 R_B1、R_C1。两次事实分别可去重，计划不自动开跑。A 本轮 YIELDED_CHILDREN。 |
-| 4 并行派发 | Runner 经两条独立 chat-SSE 调 B（CTX_B、ledger11/J17）与 C（CTX_C、vouchers11） | 两个 Run 可落在不同 Runner 实例。B/C 都只写各自 taskId；前端按各 runId 的 outputSeq 展示，不做跨 Run 的“全局文本顺序”。 |
-| 5 等人工 | B 问“是否接受 J17 的 320 元差异？”，帧含 Q1 和 K_B1 | 同事务存待办、T101→WAITING_HUMAN、R_B1→YIELDED_HUMAN。提交后推状态/待办引用；只有受权人能取问题或办理。 |
-| 6 另一支先完成 | C 在 R_C1 返回 task.completed(RES_C) | T102→COMPLETED，满足 join 的 C 项；T100 仍 RUNNING，T101 仍等人。 |
-| 7 用户回答 | Web 或 Mobile 用 HTTPS 对 Q1 提交 ACCEPT；不是往旧 SSE 写入答案 | 校验身份、轮次和待办，原子存答案并登记 R_B2。双击、换设备、重复调度都不能产生第二次恢复。 |
-| 8 子任务续跑 | Runner 取同一 B 的下游 session、CTX_B、R_B1、K_B1 与答案，打开 **新的** SSE | R_B2.task_id 仍是 T101。B 显式返回 task.completed(RES_B) 后 T101 才完成；不是用户一点同意即完成。 |
-| 9 父任务续跑 | 最后一项依赖满足；Server 按 join:R_A1 只派发一条 R_A2。Runner 调 A，带 K_A1、RES_B、RES_C | R_A2.task_id=T100。A 只收到许可的两个摘要引用，而不是 B 的私有人工表单或 C 的内部过程。 |
-| 10 整单结束 | A 返回 task.completed(RES_A) | Server 在事务中再校验无未结依赖/待办、保存整单结论与完成时间，提交后发布 T100.COMPLETED。无显式完成帧则仍未完成。 |
+| 1. 建单 | 人工、已授权对话或业务应用创建“11 月月结复核”，选择 SuperAgent A | Manager 创建 T100，状态 PENDING。来源会话可关联，步骤稍后由 A 提供。 |
+| 2. 启动 | 用户或服务授权启动。Manager 登记 R_A1 和 CTX_A。Runner 调 A，传入本轮获准的台账与凭证引用 | R_A1 属于 T100，前端可订阅这一轮的进展。 |
+| 3. 规划与执行 | A 上报 plan.updated(P1)，计划含 recon 和 voucher，自行安排并行检查。可以在内部调用 B、C | Manager 更新计划树。A 上报两步开始及 voucher 完成后，前端看到凭证结果摘要。 |
+| 4. 等人工 | A 上报 human.input_required，针对 recon 询问是否接受 J17 的 320 元差异，并给出 Q1 和恢复点 K_A1 | Manager 原子保存 Q1、K_A1 与等待状态，T100 → WAITING_HUMAN，R_A1 → YIELDED_HUMAN，随后通知有权人员。 |
+| 5. 答题与续跑 | 用户通过工作台 HTTP 回答 Q1。Manager 核实授权和轮次、保存答案并登记 R_A2。Runner 向同一 A 发起新请求，带原下游会话、R_A1、K_A1 及答案 | T100 保留原 taskId，R_A2 使用新的 runId 和 messageId。相同的回答请求只触发一次恢复。 |
+| 6. 业务推进 | A 从自己的恢复点继续核差，上报 step.updated(recon, COMPLETED)，汇总凭证和核差结果 | 工作台展示两项已完成，T100 此时仍在处理中。 |
+| 7. 整单完成 | A 显式返回 task.completed，附摘要和结果引用 RES_A | Manager 校验并提交 T100 → COMPLETED、R_A2 → SUCCEEDED，提交后发布最终状态，供前端查看。 |
 
-最终关联：
-
-| runId | taskId | previousRunId | 触发、出口 |
+| runId | taskId | previousRunId | 触发及出口 |
 | --- | --- | --- | --- |
-| R_A1 | T100 | 无 | 主任务启动，派发后让出 |
-| R_B1 | T101 | 无 | 父计划派发，Q1 挂起 |
-| R_C1 | T102 | 无 | 父计划派发，RES_C |
-| R_B2 | T101 | R_B1 | Q1 已答，RES_B |
-| R_A2 | T100 | R_A1 | 两个子结果就绪，RES_A |
+| R_A1 | T100 | 无 | 启动 A，A 报计划和步骤进度，在 Q1 等待点让出执行。 |
+| R_A2 | T100 | R_A1 | 用户已答 Q1，同一 A 恢复、汇总并提交结果。 |
 
-### 竞争与失败的裁决
+月结完整的两个请求、各轮控制帧和一次答题请求见 [monthly-close.json](monthly-close.json)。字段和线格式见 [SuperAgent 协议](agent-sse.md)。
 
-- 同一父计划下并行完成 B、C：锁定依赖和父节点后检查整批，用唯一恢复键区分“最后满足条件”和“重复通知”。父任务也可继续递归拆分，按相同边界执行，不准越层写入。
-- 人工回答与终止/撤权并发：锁内复核当前授权及待办状态。终止先提交则回答失败；答案先提交则终止撤销尚未执行的新 Run。不撤回已在外部系统发生的业务副作用。
-- 计划修改与子任务启动相撞：校验 planRef、节点状态、成员归属及写入代次，失败整体不派发。换 Agent 后旧 Run 的元数据、完成或输出不能覆盖新指派。
-- 聊天 Stop/关页面只影响当轮对话或订阅；暂停/终止整树必须显式走任务控制。用户自然语言表达动作也须经过同一权限、确认和幂等入口。
+## 并发与异常
+
+- SuperAgent 内部步骤并行时，由它确定对外事件的先后，同一根 Run 按 seq 应用。进入 WAITING_HUMAN 时结束当前 SSE。如有内部进展，须由 SuperAgent 在合法恢复轮次中报告，页面显示最近一次确认的状态。
+- 回答与终止或撤权并发时，Manager 在事务中复核权限与待办状态。终止已提交则拒绝回答。回答先提交则终止可撤销尚未执行的恢复 Run。外部已执行的业务动作由 SuperAgent 核实。
+- 计划修订使用版本和稳定步骤键。对已开始或已留结果的步骤保留历史。迟到 Run 或过期版本的帧不能覆盖当前事实。
+- 用户关闭工作台页面只释放订阅。暂停或终止须经过显式工作台控制。网络中断也不能代替整单完成信号。应优先用原 Run 向 SuperAgent 核实，避免重复执行财务操作。

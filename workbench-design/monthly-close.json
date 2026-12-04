@@ -5,7 +5,7 @@
       "sessionId": "s-close-100",
       "runId": "R_A1",
       "messageId": "M_A1",
-      "query": "规划 11 月月结复核，并指明可并行启动的检查。",
+      "query": "规划并推进 11 月月结复核，按步骤报告进展与最终结论。",
       "workbench": {
         "taskId": "T100",
         "contextRef": "CTX_A",
@@ -16,79 +16,26 @@
       }
     },
     {
-      "skillId": "skill-recon-017",
-      "sessionId": "s-recon-101",
-      "runId": "R_B1",
-      "messageId": "M_B1",
-      "query": "核对 J17 的账差。",
+      "skillId": "skill-close-001",
+      "sessionId": "s-close-100",
+      "runId": "R_A2",
+      "messageId": "M_A2",
+      "query": "根据复核人的确认继续月结复核并汇总结果。",
       "workbench": {
-        "taskId": "T101",
-        "parentTaskId": "T100",
-        "contextRef": "CTX_B",
+        "taskId": "T100",
+        "contextRef": "CTX_A",
         "inputRefs": [
-          "ledger11/J17"
-        ]
-      }
-    },
-    {
-      "skillId": "skill-voucher-008",
-      "sessionId": "s-voucher-102",
-      "runId": "R_C1",
-      "messageId": "M_C1",
-      "query": "检查本月凭证是否齐全。",
-      "workbench": {
-        "taskId": "T102",
-        "parentTaskId": "T100",
-        "contextRef": "CTX_C",
-        "inputRefs": [
+          "ledger11",
           "vouchers11"
-        ]
-      }
-    },
-    {
-      "skillId": "skill-recon-017",
-      "sessionId": "s-recon-101",
-      "runId": "R_B2",
-      "messageId": "M_B2",
-      "query": "根据复核人的确认继续核差。",
-      "workbench": {
-        "taskId": "T101",
-        "parentTaskId": "T100",
-        "contextRef": "CTX_B",
-        "inputRefs": [
-          "ledger11/J17"
         ],
-        "previousRunId": "R_B1",
-        "resumeRef": "K_B1",
+        "previousRunId": "R_A1",
+        "resumeRef": "K_A1",
         "interaction": {
           "id": "Q1",
           "answer": {
             "decision": "ACCEPT"
           }
         }
-      }
-    },
-    {
-      "skillId": "skill-close-001",
-      "sessionId": "s-close-100",
-      "runId": "R_A2",
-      "messageId": "M_A2",
-      "query": "根据两个已完成子任务的结果汇总月结复核。",
-      "workbench": {
-        "taskId": "T100",
-        "contextRef": "CTX_A",
-        "previousRunId": "R_A1",
-        "resumeRef": "K_A1",
-        "childResults": [
-          {
-            "taskId": "T101",
-            "resultRef": "RES_B"
-          },
-          {
-            "taskId": "T102",
-            "resultRef": "RES_C"
-          }
-        ]
       }
     }
   ],
@@ -98,26 +45,24 @@
       "runId": "R_A1",
       "taskId": "T100",
       "seq": 1,
-      "type": "plan.proposed",
+      "type": "plan.updated",
       "data": {
         "planRef": "P1",
         "groups": [
           {
-            "key": "G1",
+            "groupKey": "G1",
             "name": "月结复核"
           }
         ],
-        "children": [
+        "steps": [
           {
-            "key": "recon",
+            "stepKey": "recon",
             "groupKey": "G1",
-            "responsibleAgentId": "recon-agent",
             "title": "核对 J17 账差"
           },
           {
-            "key": "voucher",
+            "stepKey": "voucher",
             "groupKey": "G1",
-            "responsibleAgentId": "voucher-agent",
             "title": "检查凭证完整性"
           }
         ]
@@ -128,26 +73,48 @@
       "runId": "R_A1",
       "taskId": "T100",
       "seq": 2,
-      "type": "children.start_requested",
+      "type": "step.updated",
       "data": {
         "planRef": "P1",
-        "childKeys": [
-          "recon",
-          "voucher"
-        ],
-        "mode": "PARALLEL",
-        "afterDispatch": "WAIT_CHILDREN",
-        "resumeRef": "K_A1"
+        "stepKey": "recon",
+        "status": "RUNNING"
       }
     },
     {
-      "eventId": "R_B1-1",
-      "runId": "R_B1",
-      "taskId": "T101",
-      "seq": 1,
+      "eventId": "R_A1-3",
+      "runId": "R_A1",
+      "taskId": "T100",
+      "seq": 3,
+      "type": "step.updated",
+      "data": {
+        "planRef": "P1",
+        "stepKey": "voucher",
+        "status": "RUNNING"
+      }
+    },
+    {
+      "eventId": "R_A1-4",
+      "runId": "R_A1",
+      "taskId": "T100",
+      "seq": 4,
+      "type": "step.updated",
+      "data": {
+        "planRef": "P1",
+        "stepKey": "voucher",
+        "status": "COMPLETED",
+        "summary": "本月凭证齐全。",
+        "resultRef": "RES_C"
+      }
+    },
+    {
+      "eventId": "R_A1-5",
+      "runId": "R_A1",
+      "taskId": "T100",
+      "seq": 5,
       "type": "human.input_required",
       "data": {
         "interactionId": "Q1",
+        "stepKey": "recon",
         "question": "是否接受 J17 的 320 元差异？",
         "options": [
           {
@@ -159,29 +126,7 @@
             "label": "退回"
           }
         ],
-        "resumeRef": "K_B1"
-      }
-    },
-    {
-      "eventId": "R_C1-1",
-      "runId": "R_C1",
-      "taskId": "T102",
-      "seq": 1,
-      "type": "task.completed",
-      "data": {
-        "resultRef": "RES_C",
-        "summary": "本月凭证齐全。"
-      }
-    },
-    {
-      "eventId": "R_B2-1",
-      "runId": "R_B2",
-      "taskId": "T101",
-      "seq": 1,
-      "type": "task.completed",
-      "data": {
-        "resultRef": "RES_B",
-        "summary": "复核人已接受 J17 的 320 元差异。"
+        "resumeRef": "K_A1"
       }
     },
     {
@@ -189,15 +134,29 @@
       "runId": "R_A2",
       "taskId": "T100",
       "seq": 1,
+      "type": "step.updated",
+      "data": {
+        "planRef": "P1",
+        "stepKey": "recon",
+        "status": "COMPLETED",
+        "summary": "复核人已接受 J17 的 320 元差异。",
+        "resultRef": "RES_B"
+      }
+    },
+    {
+      "eventId": "R_A2-2",
+      "runId": "R_A2",
+      "taskId": "T100",
+      "seq": 2,
       "type": "task.completed",
       "data": {
-        "resultRef": "RES_A",
-        "summary": "两项复核均已完成，J17 差异已确认。"
+        "summary": "两项复核均已完成，J17 差异已确认。",
+        "resultRef": "RES_A"
       }
     }
   ],
   "answer": {
-    "taskId": "T101",
+    "taskId": "T100",
     "interactionId": "Q1",
     "idempotencyKey": "answer-Q1-01",
     "answer": {
