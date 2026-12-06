@@ -106,9 +106,10 @@ WAIT和异步等待不结束Trace；最终完成、失败或取消结束Trace。
 
 首次建表的完整DDL及中文注释：[观测建表脚本](../src/main/resources/db/incremental-20261018-turn-observation.sql)，同步包含于[初始化DDL](../src/main/resources/db/init-20260718.sql)。
 已部署旧版观测表使用[存量字段升级脚本](../src/main/resources/db/incremental-20261027-observation-column-standardization.sql)，不要通过重跑`CREATE TABLE IF NOT EXISTS`升级已有表。
-两表共50列，不修改既有业务表，不建立依赖异步写入顺序的强外键。下表“可空”表示尚未确定或未发生时允许NULL。
+已有观测表尚无 `assistant_message_id` 时，先执行[最终回答关联增量 DDL](../src/main/resources/db/incremental-20261206-turn-trace-assistant-message-id.sql)，再部署新版 Mapper；历史记录不回填。
+两表共51列，不修改既有业务表，不建立依赖异步写入顺序的强外键。下表“可空”表示尚未确定或未发生时允许NULL。
 
-### fin_ex_turn_trace_t（22列）
+### fin_ex_turn_trace_t（23列）
 
 | 字段 | SQL类型 | 可空 | 含义 |
 | --- | --- | --- | --- |
@@ -118,11 +119,12 @@ WAIT和异步等待不结束Trace；最终完成、失败或取消结束Trace。
 | session_id | NVARCHAR2(64) | 是 | ChatService会话，准入前可未知 |
 | root_run_id | NVARCHAR2(64) | 否 | 首次启动分配的Run |
 | root_user_message_id | NVARCHAR2(64) | 是 | 根user消息，澄清不会覆盖，准入失败可空 |
+| assistant_message_id | NVARCHAR2(64) | 是 | 仅记录成功终态事务实际保存或更新的最终回答（含占位消息）；非空不保证有真实正文。问卷续跑关联复用的消息，普通意图澄清关联最后一轮新回答，不记录中间卡片。等待、Stop（即使保存了部分回答）、失败和无回答完成均为空。复用现有异步 Trace 写入，不补查消息。 |
 | source_run_id | NVARCHAR2(64) | 是 | 派生问答/存量续跑的来源Run |
 | source_trace_id | NVARCHAR2(64) | 是 | 来源独立Trace，无法取得则空 |
 | current_run_id | NVARCHAR2(64) | 是 | 当前阶段Run；ordinal=0仅为预分配ID |
 | origin_type | NVARCHAR2(32) | 否 | NEXT/EDIT_USER/REGENERATE_ASSISTANT/CANDIDATE_SWITCH/LEGACY_CONTINUATION/LEGACY_STOP |
-| current_run_ordinal | BIGINT | 否 | 未准入0、首Run1、成功续跑递增 |
+| current_run_ordinal | BIGINT | 否 | 未准入0、首Run1，续跑取来源序号加1；同一问卷恢复等待后再次提交，两个尝试的序号相同 |
 | state_version | INTEGER | 否 | 启动0、运行1、等待2、结束3 |
 | status | NVARCHAR2(32) | 否 | STARTED/RUNNING/WAITING_USER/ASYNC_WAITING/COMPLETED/FAILED/CANCELLED |
 | is_refusal | BOOLEAN DEFAULT false | 否 | 曾记录明确Agent拒答，累计OR |
@@ -178,7 +180,7 @@ A拒答后B成功，Trace仍为`is_refusal=true`；附件拒绝、Intent无匹�
 ## 提交、一致性与失败
 
 Run阶段/WAIT/最终状态在业务事务提交后入队；回滚、终态CAS失败不记成功。调用结束与Run提交分别记录，不能相互替代。
-Trace按`(current_run_ordinal,state_version)`条件推进，相同ordinal还须匹配Run ID；首帧独立合并最早值，拒答独立OR合并。
+Trace 优先采用更高的 `current_run_ordinal`；同一序号、同一 Run 只接受更高的 `state_version`。同一问卷失败后重试会产生不同 Run，但续跑序号相同。此时重试的 `RUNNING` 不覆盖旧失败；已提交的 `CANCELLED` 或带最终回答 ID 的 `COMPLETED` 可以替换另一尝试的 `RUNNING` 或 `FAILED`。迟到的旧失败不能覆盖取消或成功，迟到的取消也不能覆盖已保存的成功。首帧仍独立取最早值，拒答标记仍独立合并。
 失败准入不接管旧Trace；结束快照可补建丢失的开始记录，迟到开始不覆盖终态。Observation只允许STARTED到FINISHED。
 采样、分类器、入队、序列化及数据库错误均隔离，不改写业务异常或取消规则。退出时放弃未完成观测写入，不保证落库完整性。
 单实例进程崩溃可能丢失尚未写入业务metadata的采样；跨实例只能恢复已保存的事实。观测不能用于可靠账务或准确计费。

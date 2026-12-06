@@ -246,6 +246,11 @@ public final class TurnTraceCoordinator {
     }
 
     public void committed(ChatRun run, String errorCode) {
+        committed(run, errorCode, null);
+    }
+
+    /** 仅传本次终态事务实际保存或更新的回答，不从等待记录或事件 payload 推断。 */
+    public void committed(ChatRun run, String errorCode, String savedAssistantId) {
         safely(() -> {
             TurnTraceContext context = restore(run, false);
             if (context == null) { return; }
@@ -256,8 +261,9 @@ public final class TurnTraceCoordinator {
             if ("CANCELLING".equals(status)) { return; }
             boolean terminal = "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status);
             int version = terminal ? 3 : "WAITING_USER".equals(status) || "ASYNC_WAITING".equals(status) ? 2 : 1;
-            TurnTraceSnapshot snapshot = snapshot(context, status, version, terminal ? clock.instant() : null,
-                    "FAILED".equals(status) ? boundedCode(errorCode) : null);
+            TurnTraceSnapshot snapshot = snapshot(context, status, version,
+                    "FAILED".equals(status) ? boundedCode(errorCode) : null,
+                    "COMPLETED".equals(status) ? savedAssistantId : null);
             State state = states.get(run.id());
             writer.afterCommit(() -> {
                 if (state != null) {
@@ -305,7 +311,7 @@ public final class TurnTraceCoordinator {
                 try {
                     if (!state.admitted && !state.continuation) {
                         // 未提交准入只能结束自己的预备Trace，不能抢占原问答的等待阶段。
-                        writer.trace(snapshot(state.context, "FAILED", 3, clock.instant(), null).beforeAdmission());
+                        writer.trace(snapshot(state.context, "FAILED", 3, null, null).beforeAdmission());
                     }
                 } finally {
                     // 远端终态和失权不会推进本机版本；释放不能依赖审计或业务终态提交成功。
@@ -320,7 +326,7 @@ public final class TurnTraceCoordinator {
         safely(() -> {
             TurnTraceContext context = restore(run, true);
             if (context == null) { return; }
-            TurnTraceSnapshot snapshot = snapshot(context, "CANCELLED", 3, clock.instant(), null);
+            TurnTraceSnapshot snapshot = snapshot(context, "CANCELLED", 3, null, null);
             writer.afterCommit(() -> writer.trace(snapshot));
         });
     }
@@ -340,10 +346,11 @@ public final class TurnTraceCoordinator {
         if (!state.executing && state.holders == 0) { states.remove(runId, state); }
     }
 
-    private TurnTraceSnapshot snapshot(TurnTraceContext c, String status, int version, Instant end, String code) {
+    private TurnTraceSnapshot snapshot(TurnTraceContext c, String status, int version, String code, String assistantId) {
+        Instant end = version == 3 ? clock.instant() : null;
         Long elapsed = end == null ? null : elapsed(c, end);
         return new TurnTraceSnapshot(c.traceId(), c.tenantId(), c.userId(), c.sessionId(), c.rootRunId(),
-                c.rootUserMessageId(), c.sourceRunId(), c.sourceTraceId(), c.runId(), c.originType(),
+                c.rootUserMessageId(), assistantId, c.sourceRunId(), c.sourceTraceId(), c.runId(), c.originType(),
                 c.runOrdinal(), version, status, c.refusal(), c.startedAt(), c.firstBusinessFrameAt(),
                 c.firstBusinessFrameLatencyMs(), end, elapsed, code, c.startedAt(), clock.instant());
     }

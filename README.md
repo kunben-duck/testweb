@@ -46,7 +46,10 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 ## 问答与Agent调用观测
 
 独立观测默认关闭，通过 `FINANCEEX_OBSERVABILITY_ENABLED=true` 受控启用。
-部署前先执行 `src/main/resources/db/incremental-20261018-turn-observation.sql`。
+
+- **首次建表**：尚无观测表时，执行[观测建表脚本](src/main/resources/db/incremental-20261018-turn-observation.sql)。新版脚本已包含 `assistant_message_id`，无需再执行加列脚本。
+- **存量 openGauss 升级**：若已有 `fin_ex_turn_trace_t` 但缺少 `assistant_message_id`，须先在业务 schema 执行并提交[最终回答 ID 加列脚本](src/main/resources/db/incremental-20261206-turn-trace-assistant-message-id.sql)，再部署新版 Mapper。已存在该列时不要重复执行。重跑首次建表脚本不会补列；缺列时开启观测，整条 Trace 的写入都会失败，而不只是回答 ID 为空。
+
 问答使用 `turn_` 标识，单次调用使用 `obs_` 标识；不替换原日志Trace、不新增前端事件。
 DomainAgent HTTP及Relay WS握手透传 `X-Trace-Id/X-Observation-Id`，Intent仅记录观测、不透传。
 配置、两表字段、计时口径、失败隔离及发布验证见 [问答观测说明](docs/observability.md)。

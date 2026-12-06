@@ -540,6 +540,7 @@ class DomainAgentAsyncTaskCallbackCommitServiceTest {
             com.huawei.it.ex.one.application.service.observation.ObservationTestFixture.await(
                     () -> observation.traces.size() == 2);
             assertThat(observation.traces.getLast().status()).isEqualTo("ASYNC_WAITING");
+            assertThat(observation.traces.getLast().assistantMessageId()).isNull();
             var tx = new org.springframework.transaction.support.TransactionTemplate(observation.transactions);
             tx.executeWithoutResult(status -> {
                 assertThat(fixture.service.commit(new DomainAgentAsyncTaskCallbackCommitService.PreparedCallback(
@@ -563,7 +564,8 @@ class DomainAgentAsyncTaskCallbackCommitServiceTest {
             });
             com.huawei.it.ex.one.application.service.observation.ObservationTestFixture.await(
                     () -> observation.traces.stream().anyMatch(t -> "COMPLETED".equals(t.status())));
-            assertThat(observation.traces.stream().filter(t -> "COMPLETED".equals(t.status()))).hasSize(1);
+            assertThat(observation.traces).filteredOn(t -> "COMPLETED".equals(t.status())).singleElement()
+                    .satisfies(t -> assertThat(t.assistantMessageId()).isEqualTo(fixture.assistant.id()));
         }
     }
 

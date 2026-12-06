@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS fin_ex_turn_trace_t (
     session_id NVARCHAR2(64),
     root_run_id NVARCHAR2(64) NOT NULL,
     root_user_message_id NVARCHAR2(64),
+    assistant_message_id NVARCHAR2(64),
     source_run_id NVARCHAR2(64),
     source_trace_id NVARCHAR2(64),
     current_run_id NVARCHAR2(64),
@@ -31,6 +32,7 @@ COMMENT ON COLUMN fin_ex_turn_trace_t.user_id IS '服务端可信归属用户标
 COMMENT ON COLUMN fin_ex_turn_trace_t.session_id IS 'ChatService会话ID，Trace准入前可为空。';
 COMMENT ON COLUMN fin_ex_turn_trace_t.root_run_id IS '首次问答启动分配的Run ID。';
 COMMENT ON COLUMN fin_ex_turn_trace_t.root_user_message_id IS '最初可信user消息ID，后续澄清新增消息不覆盖。';
+COMMENT ON COLUMN fin_ex_turn_trace_t.assistant_message_id IS '成功完成时实际保存的最终assistant消息ID，含占位消息；等待、取消、失败或未保存回答时为空。';
 COMMENT ON COLUMN fin_ex_turn_trace_t.source_run_id IS '编辑、重新生成、候选切换或旧流程关联的来源Run ID，可空。';
 COMMENT ON COLUMN fin_ex_turn_trace_t.source_trace_id IS '来源问答Trace ID，可空，不读取旧日志Trace。';
 COMMENT ON COLUMN fin_ex_turn_trace_t.current_run_id IS '当前Run ID；ordinal为0时仅为启动预分配值，成功准入后按阶段递增更新。';

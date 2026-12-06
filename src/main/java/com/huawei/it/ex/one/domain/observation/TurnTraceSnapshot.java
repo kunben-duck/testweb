@@ -14,6 +14,7 @@ public record TurnTraceSnapshot(
         String sessionId,
         String rootRunId,
         String rootUserMessageId,
+        String assistantMessageId,
         String sourceRunId,
         String sourceTraceId,
         String currentRunId,
@@ -33,14 +34,14 @@ public record TurnTraceSnapshot(
 ) {
     /** 业务准入回滚时不发布尚未提交的消息归属或运行阶段。 */
     public TurnTraceSnapshot beforeAdmission() {
-        return new TurnTraceSnapshot(traceId, tenantId, userId, sessionId, rootRunId, null,
+        return new TurnTraceSnapshot(traceId, tenantId, userId, sessionId, rootRunId, null, null,
                 sourceRunId, sourceTraceId, currentRunId, originType, 0, stateVersion, status,
                 isRefusal, startedAt, firstBusinessFrameAt, firstBusinessFrameLatencyMs, finishedAt,
                 durationMs, errorCode, createdAt, updatedAt);
     }
 
     public TurnTraceSnapshot withSourceTrace(String source) {
-        return new TurnTraceSnapshot(traceId, tenantId, userId, sessionId, rootRunId, rootUserMessageId,
+        return new TurnTraceSnapshot(traceId, tenantId, userId, sessionId, rootRunId, rootUserMessageId, assistantMessageId,
                 sourceRunId, source, currentRunId, originType, currentRunOrdinal, stateVersion, status,
                 isRefusal, startedAt, firstBusinessFrameAt, firstBusinessFrameLatencyMs, finishedAt,
                 durationMs, errorCode, createdAt, updatedAt);

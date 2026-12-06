@@ -1,12 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.ObservationMapper">
+    <sql id="advancesTraceState">
+        (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal
+         OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND (
+             (EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id
+              AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)
+             <!-- 同一 Interaction 重新认领时序号不变；取消或带最终回答的成功可接替另一尝试。 -->
+             OR (EXCLUDED.current_run_ordinal &gt; 1
+                 AND EXCLUDED.current_run_id != fin_ex_turn_trace_t.current_run_id
+                 AND fin_ex_turn_trace_t.status IN ('RUNNING', 'FAILED')
+                 AND (EXCLUDED.status = 'CANCELLED'
+                      OR (EXCLUDED.status = 'COMPLETED' AND EXCLUDED.assistant_message_id IS NOT NULL))
+                 AND EXCLUDED.tenant_id = fin_ex_turn_trace_t.tenant_id
+                 AND EXCLUDED.user_id = fin_ex_turn_trace_t.user_id
+                 AND EXCLUDED.session_id = fin_ex_turn_trace_t.session_id
+                 AND EXCLUDED.root_run_id = fin_ex_turn_trace_t.root_run_id))))
+    </sql>
     <!-- 合并问答快照。入参：可信快照；阶段单调更新，首帧及拒答独立合并。 -->
     <insert id="saveTrace">
         INSERT INTO fin_ex_turn_trace_t (
-            trace_id, tenant_id, user_id, session_id, root_run_id, root_user_message_id, source_run_id, source_trace_id, current_run_id, origin_type, current_run_ordinal, state_version, status, is_refusal, started_at, first_business_frame_at, first_business_frame_latency_ms, finished_at, duration_ms, error_code, creation_date, last_update_date
+            trace_id, tenant_id, user_id, session_id, root_run_id, root_user_message_id, assistant_message_id, source_run_id, source_trace_id, current_run_id, origin_type, current_run_ordinal, state_version, status, is_refusal, started_at, first_business_frame_at, first_business_frame_latency_ms, finished_at, duration_ms, error_code, creation_date, last_update_date
         ) VALUES (
-            #{traceId}, #{tenantId}, #{userId}, #{sessionId}, #{rootRunId}, #{rootUserMessageId}, #{sourceRunId}, #{sourceTraceId}, #{currentRunId}, #{originType}, #{currentRunOrdinal}, #{stateVersion}, #{status}, #{isRefusal}, #{startedAt}, #{firstBusinessFrameAt}, #{firstBusinessFrameLatencyMs}, #{finishedAt}, #{durationMs}, #{errorCode}, #{createdAt}, #{updatedAt}
+            #{traceId}, #{tenantId}, #{userId}, #{sessionId}, #{rootRunId}, #{rootUserMessageId}, #{assistantMessageId}, #{sourceRunId}, #{sourceTraceId}, #{currentRunId}, #{originType}, #{currentRunOrdinal}, #{stateVersion}, #{status}, #{isRefusal}, #{startedAt}, #{firstBusinessFrameAt}, #{firstBusinessFrameLatencyMs}, #{finishedAt}, #{durationMs}, #{errorCode}, #{createdAt}, #{updatedAt}
         )
         ON DUPLICATE KEY UPDATE
             session_id = CASE WHEN fin_ex_turn_trace_t.session_id IS NULL THEN EXCLUDED.session_id ELSE fin_ex_turn_trace_t.session_id END,
@@ -14,16 +30,17 @@
             source_run_id = CASE WHEN fin_ex_turn_trace_t.source_run_id IS NULL THEN EXCLUDED.source_run_id ELSE fin_ex_turn_trace_t.source_run_id END,
             source_trace_id = CASE WHEN fin_ex_turn_trace_t.source_trace_id IS NULL THEN EXCLUDED.source_trace_id ELSE fin_ex_turn_trace_t.source_trace_id END,
             origin_type = CASE WHEN fin_ex_turn_trace_t.current_run_ordinal = 0 THEN EXCLUDED.origin_type ELSE fin_ex_turn_trace_t.origin_type END,
-            current_run_id = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.current_run_id ELSE fin_ex_turn_trace_t.current_run_id END,
-            current_run_ordinal = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.current_run_ordinal ELSE fin_ex_turn_trace_t.current_run_ordinal END,
-            state_version = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.state_version ELSE fin_ex_turn_trace_t.state_version END,
-            status = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.status ELSE fin_ex_turn_trace_t.status END,
+            current_run_id = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.current_run_id ELSE fin_ex_turn_trace_t.current_run_id END,
+            current_run_ordinal = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.current_run_ordinal ELSE fin_ex_turn_trace_t.current_run_ordinal END,
+            state_version = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.state_version ELSE fin_ex_turn_trace_t.state_version END,
+            status = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.status ELSE fin_ex_turn_trace_t.status END,
+            assistant_message_id = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.assistant_message_id ELSE fin_ex_turn_trace_t.assistant_message_id END,
             is_refusal = fin_ex_turn_trace_t.is_refusal OR EXCLUDED.is_refusal,
             first_business_frame_at = CASE WHEN (EXCLUDED.first_business_frame_at IS NOT NULL AND (fin_ex_turn_trace_t.first_business_frame_at IS NULL OR EXCLUDED.first_business_frame_at &lt; fin_ex_turn_trace_t.first_business_frame_at)) THEN EXCLUDED.first_business_frame_at ELSE fin_ex_turn_trace_t.first_business_frame_at END,
             first_business_frame_latency_ms = CASE WHEN (EXCLUDED.first_business_frame_at IS NOT NULL AND (fin_ex_turn_trace_t.first_business_frame_at IS NULL OR EXCLUDED.first_business_frame_at &lt; fin_ex_turn_trace_t.first_business_frame_at)) THEN EXCLUDED.first_business_frame_latency_ms ELSE fin_ex_turn_trace_t.first_business_frame_latency_ms END,
-            finished_at = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.finished_at ELSE fin_ex_turn_trace_t.finished_at END,
-            duration_ms = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.duration_ms ELSE fin_ex_turn_trace_t.duration_ms END,
-            error_code = CASE WHEN (EXCLUDED.current_run_ordinal &gt; fin_ex_turn_trace_t.current_run_ordinal OR (EXCLUDED.current_run_ordinal = fin_ex_turn_trace_t.current_run_ordinal AND EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id AND EXCLUDED.state_version &gt; fin_ex_turn_trace_t.state_version)) THEN EXCLUDED.error_code ELSE fin_ex_turn_trace_t.error_code END,
+            finished_at = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.finished_at ELSE fin_ex_turn_trace_t.finished_at END,
+            duration_ms = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.duration_ms ELSE fin_ex_turn_trace_t.duration_ms END,
+            error_code = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.error_code ELSE fin_ex_turn_trace_t.error_code END,
             last_update_date = CASE WHEN EXCLUDED.last_update_date > fin_ex_turn_trace_t.last_update_date THEN EXCLUDED.last_update_date ELSE fin_ex_turn_trace_t.last_update_date END
     </insert>
     <!-- 合并调用快照。入参：单次实际尝试快照；只允许STARTED转为FINISHED。 -->

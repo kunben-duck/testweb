@@ -13,30 +13,44 @@ import static org.mockito.Mockito.when;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
 import com.huawei.it.ex.one.application.service.observation.AgentObservationRecorder;
 import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
+import com.huawei.it.ex.one.domain.observation.TurnTraceSnapshot;
 
 import reactor.core.publisher.SignalType;
 
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.MappedStatement;
 import org.apache.ibatis.mapping.ParameterMapping;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+
 class ObservationPersistenceTest {
-    @Test
-    void bothUpsertsBindEveryFieldAndKeepIndependentMonotonicMergeGuards() throws Exception {
+    private Configuration mapperConfiguration() throws Exception {
         Configuration config = new Configuration();
         String path = "mapper/persistence/ObservationMapper.opengauss.xml";
         try (var input = getClass().getClassLoader().getResourceAsStream(path)) {
             new XMLMapperBuilder(input, config, path, config.getSqlFragments()).parse();
         }
+        return config;
+    }
+
+    @Test
+    void bothUpsertsBindEveryFieldAndKeepIndependentMonotonicMergeGuards() throws Exception {
+        Configuration config = mapperConfiguration();
         try (var f = new ObservationTestFixture()) {
             f.start("run-a");
             ObservationTestFixture.await(() -> f.traces.size() == 2);
@@ -46,9 +60,12 @@ class ObservationPersistenceTest {
             ObservationTestFixture.await(() -> f.calls.size() == 2);
             var trace = config.getMappedStatement(ObservationMapper.class.getName() + ".saveTrace")
                     .getBoundSql(f.traces.getLast());
-            assertThat(trace.getParameterMappings()).hasSize(22);
+            assertThat(trace.getParameterMappings()).extracting(ParameterMapping::getProperty)
+                    .hasSize(23).containsSubsequence("rootUserMessageId", "assistantMessageId", "sourceRunId");
             assertAuditColumnBindings(trace);
             String sql = trace.getSql().replaceAll("\\s+", " ");
+            assertThat(sql).contains("root_user_message_id, assistant_message_id, source_run_id",
+                    "THEN EXCLUDED.assistant_message_id ELSE fin_ex_turn_trace_t.assistant_message_id END");
             assertThat(sql).contains("EXCLUDED.current_run_ordinal > fin_ex_turn_trace_t.current_run_ordinal",
                     "EXCLUDED.current_run_id = fin_ex_turn_trace_t.current_run_id",
                     "EXCLUDED.state_version > fin_ex_turn_trace_t.state_version",
@@ -70,6 +87,80 @@ class ObservationPersistenceTest {
             for (var parameter : observation.getParameterMappings()) {
                 assertThat(config.newMetaObject(f.calls.getLast()).hasGetter(parameter.getProperty())).isTrue();
             }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"COMPLETED, true", "COMPLETED, false", "CANCELLED, true", "CANCELLED, false"})
+    void retryTerminalWinsRegardlessOfSnapshotDeliveryOrder(String retryStatus, boolean failureFirst) throws Exception {
+        var statement = mapperConfiguration().getMappedStatement(ObservationMapper.class.getName() + ".saveTrace");
+        try (var db = DriverManager.getConnection("jdbc:h2:mem:;MODE=MySQL");
+                var sql = db.createStatement()) {
+            String ddl = Files.readString(Path.of("src/main/resources/db/incremental-20261018-turn-observation.sql"));
+            sql.execute(tableDefinition(ddl, "fin_ex_turn_trace_t").replace("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"));
+            var failed = snapshot("attempt-1", 2, 3, "FAILED", null);
+            String answerId = "COMPLETED".equals(retryStatus) ? "final-answer" : null;
+            var retry = snapshot("attempt-2", 2, 3, retryStatus, answerId);
+            save(db, statement, snapshot("root", 1, 2, "WAITING_USER", null));
+            save(db, statement, snapshot("attempt-1", 2, 1, "RUNNING", null));
+            save(db, statement, snapshot("no-saved-answer", 2, 3, "COMPLETED", null));
+            if (failureFirst) {
+                save(db, statement, failed);
+            }
+            save(db, statement, snapshot("attempt-2", 2, 1, "RUNNING", null));
+            try (var row = sql.executeQuery("SELECT current_run_id, status FROM fin_ex_turn_trace_t")) {
+                assertThat(row.next()).isTrue();
+                assertThat(row.getString("current_run_id")).isEqualTo("attempt-1");
+                assertThat(row.getString("status")).isEqualTo(failureFirst ? "FAILED" : "RUNNING");
+            }
+            save(db, statement, retry);
+            if (!failureFirst) {
+                save(db, statement, failed);
+            }
+            save(db, statement, snapshot("root", 1, 2, "WAITING_USER", null));
+            save(db, statement, snapshot("attempt-1", 2, 1, "RUNNING", null));
+            if (answerId != null) {
+                save(db, statement, snapshot("another-completion", 2, 3, "COMPLETED", "wrong-answer"));
+                save(db, statement, snapshot("late-cancellation", 2, 3, "CANCELLED", null));
+            }
+            save(db, statement, snapshot("older-run", 1, 3, "COMPLETED", "older-answer"));
+            try (var row = sql.executeQuery("SELECT * FROM fin_ex_turn_trace_t")) {
+                assertThat(row.next()).isTrue();
+                assertThat(row.getString("status")).isEqualTo(retryStatus);
+                assertThat(row.getString("assistant_message_id")).isEqualTo(answerId);
+                assertThat(row.getString("current_run_id")).isEqualTo("attempt-2");
+                assertThat(row.getLong("current_run_ordinal")).isEqualTo(2);
+                assertThat(row.getInt("state_version")).isEqualTo(3);
+                assertThat(row.getString("error_code")).isNull();
+                assertThat(row.getTimestamp("finished_at").toInstant()).isEqualTo(retry.finishedAt());
+                assertThat(row.getLong("duration_ms")).isEqualTo(retry.durationMs());
+                assertThat(row.next()).isFalse();
+            }
+        }
+    }
+
+    private static TurnTraceSnapshot snapshot(String runId, long ordinal, int version, String status, String assistantId) {
+        long millis = "attempt-2".equals(runId) ? 4000 : 2000;
+        Instant start = Instant.parse("2026-12-06T10:00:00Z");
+        return new TurnTraceSnapshot("turn", "tenant", "owner", "session", "root", "question", assistantId,
+                null, null, runId, "NEXT", ordinal, version, status, false, start, null, null,
+                version == 3 ? start.plusMillis(millis) : null, version == 3 ? millis : null,
+                "FAILED".equals(status) ? "SUBMISSION_FAILED" : null, start, start.plusMillis(millis));
+    }
+
+    private static void save(Connection db, MappedStatement statement, TurnTraceSnapshot snapshot) throws SQLException {
+        var bound = statement.getBoundSql(snapshot);
+        // Adapt only the upsert syntax to H2 MERGE; run every SET expression unchanged.
+        String[] upsert = bound.getSql().split("ON DUPLICATE KEY UPDATE");
+        String columns = upsert[0].substring(upsert[0].indexOf('(') + 1, upsert[0].indexOf(')')).trim();
+        String values = upsert[0].substring(upsert[0].indexOf("VALUES")).trim();
+        String sql = "MERGE INTO fin_ex_turn_trace_t USING (" + values + ") EXCLUDED (" + columns + ") "
+                + "ON fin_ex_turn_trace_t.trace_id = EXCLUDED.trace_id WHEN MATCHED THEN UPDATE SET " + upsert[1]
+                + " WHEN NOT MATCHED THEN INSERT (" + columns + ") VALUES (EXCLUDED."
+                + columns.replaceAll(",\\s*", ", EXCLUDED.") + ")";
+        try (var insert = db.prepareStatement(sql)) {
+            statement.getConfiguration().newParameterHandler(statement, snapshot, bound).setParameters(insert);
+            insert.executeUpdate();
         }
     }
 
@@ -97,6 +188,19 @@ class ObservationPersistenceTest {
     }
 
     @Test
+    void finalAnswerUpgradeAddsOnlyTheNullableTraceColumn() throws Exception {
+        String schema = Files.readString(Path.of("src/main/resources/db/init-20260718.sql"));
+        String column = "assistant_message_id NVARCHAR2(64)";
+        assertThat(tableDefinition(schema, "fin_ex_turn_trace_t")).contains(column + ",\n");
+        assertThat(tableDefinition(schema, "fin_ex_agent_observation_t")).doesNotContain("assistant_message_id");
+        String comment = schema.lines().filter(line ->
+                line.startsWith("COMMENT ON COLUMN fin_ex_turn_trace_t.assistant_message_id IS ")).findFirst().orElseThrow();
+        var upgrade = Files.readAllLines(Path.of("src/main/resources/db/incremental-20261206-turn-trace-assistant-message-id.sql"));
+        assertThat(upgrade.stream().filter(line -> !line.isBlank() && !line.startsWith("--")))
+                .containsExactly("BEGIN;", "ALTER TABLE fin_ex_turn_trace_t ADD COLUMN " + column + ";", comment, "COMMIT;");
+    }
+
+    @Test
     void deployedSchemaUpgradeOnlyRenamesAuditColumnsAndConvertsDeclaredStringsInOneTransaction() throws Exception {
         String schema = Files.readString(Path.of("src/main/resources/db/init-20260718.sql"));
         String migration = Files.readString(Path.of(
@@ -112,6 +216,7 @@ class ObservationPersistenceTest {
         for (int i = 0; i < tables.size(); i++) {
             String table = tables.get(i);
             List<String> alterations = stringColumn.matcher(tableDefinition(schema, table)).results()
+                    .filter(match -> !match.group(1).equals("assistant_message_id")) // Added after the 20261027 upgrade.
                     .map(match -> "ALTER COLUMN " + match.group(1) + " TYPE " + match.group(2))
                     .toList();
             assertThat(alterations).hasSize(i == 0 ? 12 : 18);
@@ -159,12 +264,15 @@ class ObservationPersistenceTest {
             verifyNoInteractions(runs);
             f.start("run-new");
             f.turns.source("run-new", original.id(), null, "CANDIDATE_SWITCH");
-            f.turns.committed(f.turns.decorate(f.run("run-new", "user-1", java.util.Map.of()).completed(3)), null);
+            f.turns.committed(f.turns.decorate(f.run("run-new", "user-1", java.util.Map.of()).completed(3)),
+                    null, "msg-new-answer");
             ObservationTestFixture.await(() -> f.traces.size() == 5);
             var derived = f.traces.getLast();
             when(runs.findById(original.id())).thenReturn(Optional.of(original));
             repository.saveTrace(derived);
-            verify(mapper).saveTrace(derived.withSourceTrace(f.turns.context(original.id()).traceId()));
+            var withSource = derived.withSourceTrace(f.turns.context(original.id()).traceId());
+            assertThat(withSource.assistantMessageId()).isEqualTo("msg-new-answer");
+            verify(mapper).saveTrace(withSource);
             var foreign = mock(com.huawei.it.ex.one.domain.chat.ChatRun.class);
             when(foreign.tenantId()).thenReturn("other-tenant");
             when(runs.findById(original.id())).thenReturn(Optional.of(foreign));

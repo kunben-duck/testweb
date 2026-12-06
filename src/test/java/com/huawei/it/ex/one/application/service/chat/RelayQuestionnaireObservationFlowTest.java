@@ -87,6 +87,7 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
             assertThat(root).isNotNull();
             fixture.awaitFinishedSubscription(root.runId(), ChatRunStatus.WAITING_USER, first);
             ChatInteractionRequest waiting = fixture.waiting(root.runId());
+            String assistantId = waiting.assistantMessageId();
             TurnTraceContext original = fixture.context(waiting);
             assertThat(waiting.requestPayload()).containsEntry("optionalDetail", null);
             assertThat(root.turnTraceId()).isEqualTo(original == null ? null : original.traceId());
@@ -145,6 +146,7 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
                                 .singleElement().satisfies(trace -> {
                                     assertThat(trace.traceId()).isEqualTo(original.traceId());
                                     assertThat(trace.currentRunId()).isEqualTo(next.runId());
+                                    assertThat(trace.assistantMessageId()).isNotBlank().isEqualTo(assistantId);
                                     assertThat(trace.startedAt()).isEqualTo(original.startedAt());
                                     assertThat(trace.firstBusinessFrameAt()).isEqualTo(original.firstBusinessFrameAt());
                                     assertThat(trace.firstBusinessFrameLatencyMs())

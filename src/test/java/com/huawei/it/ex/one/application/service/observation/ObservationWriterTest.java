@@ -172,7 +172,7 @@ class ObservationWriterTest {
 
     private TurnTraceSnapshot snapshot() {
         Instant now = Instant.now();
-        return new TurnTraceSnapshot("turn_test", "t", "u", "session", "run", "message", null, null,
+        return new TurnTraceSnapshot("turn_test", "t", "u", "session", "run", "message", null, null, null,
                 "run", "NEXT", 1, 1, "RUNNING", false, now, null, null, null, null, null, now, now);
     }
 }

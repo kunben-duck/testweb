@@ -31,6 +31,7 @@ import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicy;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceState;
 import com.huawei.it.ex.one.application.service.memory.MemoryApplicationService;
+import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalFrame;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalRequest;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalResult;
@@ -265,6 +266,8 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
                 com.huawei.it.ex.one.application.service.observation.ObservationTestFixture.await(() ->
                         observation.traces.stream().anyMatch(t -> terminal.equals(t.status())));
                 assertThat(observation.traces.stream().map(t -> t.traceId()).distinct()).containsExactly(trace.traceId());
+                assertThat(observation.traces).allSatisfy(t -> assertThat(t.assistantMessageId())
+                        .isEqualTo("COMPLETED".equals(t.status()) ? waiting.assistantMessageId() : null));
             } else {
                 assertThat(trace).isNull();
                 assertThat(observation.traces).isEmpty();
@@ -814,13 +817,35 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
     }
 
     @Test
-    void failureBeforeSubmissionRestoresWaitingAndOriginalBinding() {
-        ChatInteractionRequest waiting = start();
-        answer = request -> Flux.error(new IllegalStateException("not submitted"));
-        assertThat(respond(waiting, false, Map.of("ignore", true)).getLast().type()).isEqualTo("run.failed");
-        assertThat(interactions.requests.get(waiting.id()).status()).isEqualTo(ChatInteractionStatus.WAITING);
-        assertThat(bindings.saved.status()).isEqualTo(RuntimeBindingStatus.ACTIVE);
-        assertThat(bindings.saved.lastRunId()).isEqualTo(waiting.sourceRunId());
+    void failureBeforeSubmissionRestoresWaitingAndRetryCompletesWithTheSavedAnswer() {
+        try (var observation = new ObservationTestFixture()) {
+            observation.wire(service);
+            var root = service.startRun(user, new ChatCommand(null, null, null, null, null,
+                    "web", "original question", List.of(), Map.of(), "DOMAIN_AGENT", "skill-a",
+                    ChatRunMode.NEXT, null, null, null), RuntimeForwardHeaders.empty()).block(Duration.ofSeconds(10));
+            assertThat(awaitTerminal(root).getLast().type()).isEqualTo("run.waiting_user");
+            var waiting = interactions.requests.values().iterator().next();
+            var successfulAnswer = answer;
+            answer = request -> Flux.error(new IllegalStateException("not submitted"));
+            var failure = respond(waiting, false, Map.of("ignore", true)).getLast();
+            assertThat(failure.type()).isEqualTo("run.failed");
+            assertThat(interactions.requests.get(waiting.id()).status()).isEqualTo(ChatInteractionStatus.WAITING);
+            assertThat(bindings.saved.status()).isEqualTo(RuntimeBindingStatus.ACTIVE);
+            assertThat(bindings.saved.lastRunId()).isEqualTo(waiting.sourceRunId());
+            answer = successfulAnswer;
+            var success = respond(waiting, true, Map.of("label", Map.of("期间", "本月"))).getLast();
+            assertThat(success.type()).isEqualTo("run.completed");
+            assertThat(success.runId()).isNotEqualTo(failure.runId());
+            ObservationTestFixture.await(() -> observation.traces.stream().filter(t -> t.stateVersion() == 3).count() == 2);
+            assertThat(observation.traces).filteredOn(t -> t.stateVersion() == 3).allSatisfy(t -> {
+                assertThat(t.traceId()).isEqualTo(root.turnTraceId());
+                assertThat(t.currentRunOrdinal()).isEqualTo(2);
+                assertThat(t.assistantMessageId()).isEqualTo(t.currentRunId().equals(success.runId())
+                        ? waiting.assistantMessageId() : null);
+            });
+            assertThat(messages.messages).filteredOn(m -> waiting.assistantMessageId().equals(m.id()))
+                    .singleElement().satisfies(m -> assertThat(m.content()).isEqualTo("beforeafter"));
+        }
     }
 
     @Test

@@ -153,9 +153,9 @@ final class ChatEventCommitCoordinator {
         context.assistant().observe(stored);
         cancelPersistedAutomaticDomainAgentBinding(stored, context);
         completionCoordinator.rememberPendingInteractionRequest(stored, context);
-        saveCompletedAssistant(stored, target, context);
+        String finalAssistantId = saveCompletedAssistant(stored, target, context);
         saveWaitingAssistant(stored, target, waitingRequest, context);
-        chatRunService.observeEvent(stored);
+        chatRunService.observeEvent(stored, finalAssistantId);
         restoreContinuationInteractionOnFailure(stored, context);
         markRuntimeSessionUnavailable(stored, context);
         committedEventObserver.observeBindingAndPublish(stored, context, context.bindingRef().get());
@@ -164,12 +164,12 @@ final class ChatEventCommitCoordinator {
         return stored;
     }
 
-    private void saveCompletedAssistant(
+    private String saveCompletedAssistant(
             ChatEvent stored,
             ChatRunCompletionCoordinator.CompletionMessageTarget target,
             RunEventPipelineContext context) {
         if (!"run.completed".equals(stored.type()) || !target.messageReady()) {
-            return;
+            return null;
         }
         ChatMessage savedAssistant = context.continuationInteractionRequest() == null
                 || InteractionMessageStrategy.newTurn(context.continuationInteractionRequest())
@@ -200,6 +200,7 @@ final class ChatEventCommitCoordinator {
         context.bindingRef().set(runtimeBindingService.completeAfterRun(
                 context.bindingRef().get(), context.runId(), savedAssistant.id()));
         markContinuationAnswered(context);
+        return savedAssistant.id();
     }
 
     private void saveWaitingAssistant(

@@ -21,6 +21,7 @@ import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.id.IdGenerator;
 import com.huawei.it.ex.one.application.integration.identity.ApplicationInstanceIdProvider;
 import com.huawei.it.ex.one.application.service.memory.MemoryApplicationService;
+import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalApplicationService;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalFrame;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalRequest;
@@ -687,6 +688,12 @@ class ChatInteractionFlowTest extends ChatFlowTestSupport {
 
     @Test
     void intentClarificationInteractionResponseStartsContinuationWithoutApprovalIdOrApproved() {
+        try (var observation = new ObservationTestFixture()) {
+            verifyIntentClarificationContinuation(observation);
+        }
+    }
+
+    private void verifyIntentClarificationContinuation(ObservationTestFixture observation) {
         InMemorySessionRepository sessions = new InMemorySessionRepository();
         InMemoryMessageRepository messages = new InMemoryMessageRepository();
         InMemoryRunRepository runs = new InMemoryRunRepository();
@@ -774,6 +781,13 @@ class ChatInteractionFlowTest extends ChatFlowTestSupport {
         messages.save(new ChatMessage("msg-assistant", user.tenantId(), user.ownerUserId(), "session1",
                 "msg-user", 2L, 1, 1, "assistant", "您提到的方案具体是指哪个方案？", null, "run-source",
                 "NORMAL", false, null, null, null, null, null, now));
+        observation.wire(service);
+        observation.turns.begin(user, "run-source", "NEXT", "session1");
+        var source = observation.turns.decorate(new ChatRun("run-source", user.tenantId(), user.ownerUserId(),
+                "session1", ChatRunStatus.WAITING_USER, null, null, null, null, ChatRunMode.NEXT, null,
+                "msg-user", "msg-assistant", 1L, 2L, null, now, null, Map.of(), now, now));
+        observation.turns.committed(source, null);
+        var sourceTrace = observation.turns.context(source.id());
         ChatInteractionRequest waiting = new ChatInteractionRequest(
                 "interaction1",
                 user.tenantId(),
@@ -789,7 +803,7 @@ class ChatInteractionFlowTest extends ChatFlowTestSupport {
                 null,
                 ChatInteractionType.INTENT_CLARIFICATION,
                 ChatInteractionStatus.WAITING,
-                Map.of(
+                observation.turns.interactionMetadata(source.id(), Map.of(
                         "source", "intent-agent",
                         "sourceType", "intent-clarification-request",
                         "interactionType", "INTENT_CLARIFICATION",
@@ -800,7 +814,7 @@ class ChatInteractionFlowTest extends ChatFlowTestSupport {
                                 "query", "再帮我看下方案",
                                 "clarifyQuestion", "您是想看支付方案还是账务方案？",
                                 "answer", "账务相关")),
-                        "clarifyQuestion", "您提到的方案具体是指哪个方案？"),
+                        "clarifyQuestion", "您提到的方案具体是指哪个方案？")),
                 Map.of(),
                 now.plus(Duration.ofHours(1)),
                 null,
@@ -809,6 +823,7 @@ class ChatInteractionFlowTest extends ChatFlowTestSupport {
                 now);
         interactionRequests.insert(waiting);
 
+        observation.turns.finishStart(source.id());
         StepVerifier.create(service.startRun(user, new ChatCommand(
                         null, null, null, "session1", null, "mobile", null,
                         List.of(new AttachmentRef("doc1", "forged-name.txt", "text/plain", 1L)),
@@ -865,6 +880,11 @@ class ChatInteractionFlowTest extends ChatFlowTestSupport {
                 .findFirst()
                 .orElseThrow();
         assertThat(finalAssistant.id()).isNotEqualTo(waiting.assistantMessageId());
+        ObservationTestFixture.await(() -> observation.traces.stream().anyMatch(t -> "COMPLETED".equals(t.status())));
+        assertThat(observation.traces).allSatisfy(t -> {
+            assertThat(t.traceId()).isEqualTo(sourceTrace.traceId());
+            assertThat(t.assistantMessageId()).isEqualTo("COMPLETED".equals(t.status()) ? finalAssistant.id() : null);
+        });
         assertThat(finalAssistant.channel()).isEqualTo("mobile");
         assertThat(runtimeMetadata.get()).doesNotContainKey("_messageChannel");
         assertThat(finalAssistant.parts()).extracting(ChatMessagePart::partType)

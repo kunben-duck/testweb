@@ -25,6 +25,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 class TurnTraceLifecycleTest {
     @Test
+    void terminalWithoutSavedAnswerDoesNotReuseAnEarlierMessageId() {
+        try (var f = new ObservationTestFixture()) {
+            var empty = f.start("empty").withAssistantMessageId("earlier-card");
+            var stopped = f.start("stopped").withAssistantMessageId("partial-answer");
+            var failed = f.start("failed").withAssistantMessageId("async-card");
+            f.turns.committed(empty.completed(5), null);
+            f.turns.committed(stopped.cancelled(5), null, stopped.assistantMessageId());
+            f.turns.committed(failed.failed(5), "TEST_FAILURE", failed.assistantMessageId());
+            await(() -> f.traces.stream().filter(t -> t.stateVersion() == 3).count() == 3);
+            assertThat(f.traces).allSatisfy(t -> assertThat(t.assistantMessageId()).isNull());
+        }
+    }
+
+    @Test
     void remoteCancellationReleasesBothInstancesWithoutInventingLocalTerminal() {
         try (var owner = new ObservationTestFixture(); var remote = new ObservationTestFixture()) {
             var run = owner.start("remote-stop");

@@ -225,6 +225,10 @@ public class ChatRunApplicationService {
      * 根据已持久化事件推进 run 状态和序号。
      */
     public ChatRun observeEvent(ChatEvent event) {
+        return observeEvent(event, null);
+    }
+
+    ChatRun observeEvent(ChatEvent event, String finalAssistantId) {
         if (event == null || event.runId() == null || event.runId().isBlank()) {
             return null;
         }
@@ -249,7 +253,7 @@ public class ChatRunApplicationService {
         ChatRun next = nextRunForEvent(run, event);
         next = withEventRuntimeSession(next, event);
         ChatRun saved = repository.save(turns.decorate(next));
-        turns.committed(saved, event.payload().get("code") instanceof String code ? code : null);
+        turns.committed(saved, event.payload().get("code") instanceof String code ? code : null, finalAssistantId);
         synchronizeActiveRunCache(saved);
         return saved;
     }

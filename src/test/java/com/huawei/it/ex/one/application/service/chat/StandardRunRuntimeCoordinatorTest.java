@@ -395,10 +395,12 @@ class StandardRunRuntimeCoordinatorTest {
                     .thenAnswer(invocation -> invocation.<List<ChatEvent>>getArgument(0).stream().map(this::persist).toList());
             when(streamService.sequenceLiveBatchWithExecutionGuard(anyList(), eq(CLAIM)))
                     .thenAnswer(invocation -> invocation.<List<ChatEvent>>getArgument(0).stream().map(this::sequenced).toList());
-            doAnswer(invocation -> {
+            org.mockito.stubbing.Answer<Void> observePersisted = invocation -> {
                 afterPersist.accept(invocation.getArgument(0));
                 return null;
-            }).when(runService).observeEvent(any());
+            };
+            doAnswer(observePersisted).when(runService).observeEvent(any());
+            doAnswer(observePersisted).when(runService).observeEvent(any(), any());
             doAnswer(invocation -> {
                 published.add(invocation.getArgument(0));
                 return null;

@@ -127,7 +127,8 @@ public class DomainAgentAsyncTaskCallbackCommitService {
                 session,
                 terminal.sequence());
         notifyAsyncFinished(initial, terminalStatus);
-        turns.committed(committedRun, terminal.payload().get("code") instanceof String code ? code : null);
+        turns.committed(committedRun, terminal.payload().get("code") instanceof String code ? code : null,
+                callback.completed() ? existing.id() : null);
         return new CommitResult(true, committedRun, existing.id(), List.copyOf(sequenced));
     }
 
