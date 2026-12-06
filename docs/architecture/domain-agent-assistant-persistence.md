@@ -141,6 +141,29 @@ source run 已固化的策略，不因等待期间配置变化重新查询或放
 `agentDataPersistenceIoScheduler`有界调度器中；默认
 Provider的HTTP交换使用WebClient非阻塞执行，并由配置的总超时约束。
 
+### 管理侧主动失效
+
+ex-admin 新增、更新或删除技能配置后，待新值可从企业配置查询端读到，在原租户的可信上下文中异步调用：
+
+```http
+POST /v1/internal/domain-agent/skills/skill-sales-001/cache/invalidate
+```
+
+无请求体，不传 `tenantId` 或 Redis key。企业网关负责对此 POST 路径授权给 ex-admin，并限制绕过网关的直接访问。
+ChatService 不接收或校验调用方服务名；与其他接口一样，通过 `AuthContextProvider.resolve()` 取得
+`ApplicationAuthContextProvider` 提供的用户上下文，只使用其中的 `tenantId` 定位缓存。
+现有缓存键使用冒号分隔租户和技能；任一 ID 本身含冒号时，本接口拒绝删除，以免误删其他归属的键。
+
+| 响应 | 调用方处理 |
+| --- | --- |
+| 204，无响应体 | 该键已删除或原本不存在，包括已缓存“未配置”的情况。未预热配置。 |
+| 400 / 401 / 403 | 对于已到达 ChatService 的请求，分别表示技能参数无效、租户上下文缺失、租户标识含分隔符；均不操作 Redis。网关拒绝的请求不会进入该接口。 |
+| 503 或未收到回执 | 可在同一租户上下文中退避重试；重复调用只影响同一个键。 |
+
+通知只执行单键 `DEL`，不访问数据库或企业配置接口。下一次未命中才回源，不会更新已固化的 Run 策略。
+通知失败或有在途查询在删除后重新写回旧值时，仍由原 TTL 兜底：从该缓存值写入时起算，过期后**下次请求**才重新查询。
+多实例需使用同一 Redis 和缓存命名空间。ChatService 不新增定时任务，也不代 ex-admin 投递或重试。
+
 ## 6. 附件数量与类型校验
 
 数量只统计本次已解析的可信附件列表，不累计历史附件，不计入客户端metadata中的docList。
@@ -230,6 +253,6 @@ financeex:
 - live-only 业务 Event 不支持 Event Resume。页面初次订阅前、断线期间或 Redis 发布失败时遗漏的内容不可恢复。
 - `stream-status.latestSeq` 是最新持久化 Event 位置，不代表最新实时业务 sequence。
 - 该能力不向 DomainAgent 或 Relay 发送留存参数，不控制下游存储。
-- 缓存开启时，配置变更最多延迟一个 TTL 周期生效；需要每次实时获取时可关闭缓存并重启服务。
+- 缓存开启时可通过管理接口主动失效，未送达时依靠现有 TTL；需要每次查询时可关闭缓存并重启服务。
 - `financeex.agent-runtime.forward-cookie.enabled=false` 时配置查询仍会执行，但不会携带 Cookie。
 - run metadata 和 assistant metadata 只保存内部策略标记及占位文案，不保存外部配置响应。

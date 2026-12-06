@@ -6,7 +6,7 @@ info:
     FinanceEX ChatService 当前公开业务接口的 OpenAPI 3.0.3 定义。
 
     本文档以当前代码实现为准，覆盖聊天 Run、会话与消息、流式恢复、反馈、分享、文档和
-    WebSocket 实时订阅。除显式列出的 DomainAgent 异步任务回调外，Actuator 以及 IntentAgent、
+    WebSocket 实时订阅。除显式列出的 DomainAgent 异步回调和管理侧技能缓存失效接口外，Actuator 以及 IntentAgent、
     DomainAgent、Relay 的其他内部服务接口不属于公开 API。
 
     所有接口依赖企业网关或企业框架在服务端建立身份上下文。本文档不约定或虚构固定的身份
@@ -34,6 +34,8 @@ tags:
     description: Run topic 的实时订阅协议
   - name: Internal DomainAgent
     description: 仅允许企业网关ACL内的DomainAgent调用
+  - name: Internal Skill Administration
+    description: 仅允许企业平台授权的 ex-admin 调用
 
 x-enterprise-authentication:
   description: |
@@ -886,6 +888,37 @@ paths:
                 error: Service Unavailable
                 code: INTENT_PREFERENCE_UNAVAILABLE
                 message: 意图偏好记录暂不可用，请稍后重试
+
+  /v1/internal/domain-agent/skills/{skillId}/cache/invalidate:
+    post:
+      tags: [Internal Skill Administration]
+      operationId: invalidateDomainAgentSkillConfigurationCache
+      summary: 使当前租户的单个领域技能配置缓存失效
+      description: |
+        管理侧保存后，待新配置可从企业查询接口读到，再异步调用。无请求体，无租户参数。
+        调用权限由企业网关独立控制；部署时仅向 ex-admin 开放此方法和路径，并阻断绕过网关的访问。
+        ChatService 通过 ApplicationAuthContextProvider 取得当前租户，不读取或校验调用方服务名。
+        只删除一个 Redis 键，不读取技能配置。下一次缓存未命中时沿用正常回源逻辑；
+        通知失败或并发旧查询重新写入时，仍靠现有 TTL 自然过期。重试须保持同一租户上下文。
+      x-enterprise-gateway-acl: required
+      parameters:
+        - in: path
+          name: skillId
+          required: true
+          description: 单个技能标识，不能全为空白或包含现有缓存键分隔符冒号。不支持批量或模式删除。
+          schema: {type: string, minLength: 1}
+          example: skill-sales-001
+      responses:
+        '204':
+          description: 已删除或键原本不存在，无响应体；不表示已预加载新配置
+        '400':
+          description: 技能标识无效
+        '401':
+          description: ChatService 未取得有效租户上下文
+        '403':
+          description: ChatService 拒绝含缓存键分隔符的租户标识；企业网关也可能在请求进入服务前拒绝访问
+        '503':
+          description: 无法确认删除结果，管理侧可退避重试
 
   /v1/internal/domain-agent/async-tasks/callback:
     post:

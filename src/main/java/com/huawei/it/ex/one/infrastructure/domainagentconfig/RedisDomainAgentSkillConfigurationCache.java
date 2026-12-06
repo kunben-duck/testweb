@@ -4,6 +4,7 @@
 
 package com.huawei.it.ex.one.infrastructure.domainagentconfig;
 
+import com.huawei.it.ex.one.application.integration.domainagentconfig.DomainAgentSkillCacheInvalidator;
 import com.huawei.it.ex.one.application.integration.domainagentconfig.DomainAgentSkillConfiguration;
 import com.huawei.it.ex.one.application.integration.domainagentconfig.DomainAgentSkillConfigurationCache;
 import com.huawei.it.ex.one.infrastructure.redis.FinanceExRedisKeyBuilder;
@@ -19,7 +20,8 @@ import java.util.Optional;
 
 /** Redis跨实例DomainAgent完整技能配置缓存。 */
 @Component
-public class RedisDomainAgentSkillConfigurationCache implements DomainAgentSkillConfigurationCache {
+public class RedisDomainAgentSkillConfigurationCache implements DomainAgentSkillConfigurationCache,
+        DomainAgentSkillCacheInvalidator {
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
     private final FinanceExRedisKeyBuilder redisKeys;
@@ -71,6 +73,14 @@ public class RedisDomainAgentSkillConfigurationCache implements DomainAgentSkill
             redis.opsForValue().set(key(tenantId, skillId), objectMapper.writeValueAsString(configuration), ttl);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("DomainAgent skill configuration cache serialization failed", ex);
+        }
+    }
+
+    @Override
+    public void invalidate(String tenantId, String skillId) {
+        // False means absent; a null (queued) result does not confirm the deletion.
+        if (redis.delete(key(tenantId, skillId)) == null) {
+            throw new IllegalStateException("Skill cache deletion was not confirmed");
         }
     }
 
