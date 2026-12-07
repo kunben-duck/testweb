@@ -1,0 +1,883 @@
+# 领域 Agent 工作台对接指南
+
+本指南面向负责建单和回报任务进展的领域 Agent 开发者。第 2 节示例 A 创建任务，第 4 节沿用建单回执，依次演示分组、步骤、人工确认和整单完成。首次联调人工确认时，重点看第 4 节的 J、J2、K：发卡、更新同一张卡、记录办理结果并恢复步骤。
+
+适用版本为 `202611/fin_ex_web_v1` 分支的 `613a2336` 提交。下列接口均使用相对路径。
+
+## 1　接口与联调约定
+
+| 接口 | 用途 | 调用方需要保存的值 |
+| --- | --- | --- |
+| `POST /v1/internal/tasks` | 创建任务。此时可以还没有分组、步骤或关联会话。 | `taskId`、`taskVersion`、`assignmentVersion`、`feedSeq`。 |
+| `POST /v1/internal/tasks/{taskId}/sync` | `STATE_CHANGE` 更新任务、分组、步骤、人工待办及办理结果；`OUTPUT_FRAMES` 追加任务或步骤的执行输出。 | 状态批保存业务版本与任务事件游标；输出批保存输入帧号和展示输出序号。 |
+
+**接入与身份。** 平台开启工作台后，产品和 Agent 通过企业网关调用以上相对路径，请求头使用 `Content-Type: application/json`。企业网关负责调用方鉴权。工作台用请求中的业务 `agentId` 和任务记录校验谁能改计划、报进度、发卡或登记回执。若需限制某调用服务只能代表指定应用，这一对应关系由网关控制。两个接口均无需 `X-Tenant-Id`。
+
+**租户归属。** 独立建单传企业 SDK 用户上下文使用的实际 `tenantId`。CHAT 建单由原会话签名凭据确定归属。同步只把建单回执中的 `taskId` 填入路径，服务从原任务获取归属；同步请求体不接受 `taskId` 或 `tenantId`。
+
+**标识与数值。** 平台生成 `taskId`。主责 Agent 给任务内的分组和步骤指定稳定的 `groupId`、`stepId`，后续更新沿用原 ID。机器标识为 1–128 个 ASCII 字母、数字、下划线、点或短横线；SDK 租户值另按第 2 节规则。版本、游标、帧号用十进制**字符串**，如 `"1"`。排序 `sortOrder` 用非负 JSON 整数，如 `1`。
+
+本文联调使用租户 `demo`、应用 `finance`、任务主责 `close-lead`、步骤执行方 `recon-agent` 和责任人 `u-lin`。人员、Agent、技能的命名对象采用 `{"id":"…","name":"…"}`，显示名非空白，最多 256 个字符。命名对象数组最多 128 项，同一数组内 ID 唯一。联调时保存实际返回的 `taskId`，取代后文的路径占位符。
+
+## 2　创建任务
+
+### 请求字段
+
+`POST /v1/internal/tasks` 接收 12 个各渠道共用的必填字段。独立渠道通常另传 `tenantId`，CHAT 渠道另传 `taskCreationContext`。
+
+| 必填字段 | 类型 | 用途与约束 |
+| --- | --- | --- |
+| `requestId` | string | 一笔业务建单的稳定请求号。重发使用原值。 |
+| `channel` | string | `AGENT` 为 Agent 自主发起，`EXTERNAL` 为外部产品发起，`SCHEDULED` 为定时触发，`CHAT` 为已有聊天 Run 发起。 |
+| `locale` | string | `zh` 或 `en`。 |
+| `appId`、`appName` | string | 所属应用的稳定标识与显示名。显示名非空白，最多 256 个字符。 |
+| `title` | string | 任务名称，非空白，最多 300 个字符。 |
+| `owner` | object | 任务责任用户，填写其 `id`、`name`。 |
+| `creator` | object | 填 `type`、`id`、`name`。产品创建时 `type="PRODUCT"` 且 `id=appId`；用户创建时 `type="USER"`。 |
+| `responsibleAgent` | object | 唯一任务主责 Agent，填写工作台业务 Agent 的 `id`、`name`。 |
+| `executingAgents` | array | 任务级当前执行方。无人执行时填 `[]`。某一步的执行资格单独由该步骤的 `executingAgents` 授予。 |
+| `status` | string | 建单固定 `PENDING`。实际启动后用状态批上报 `RUNNING`。 |
+| `agentExecutionStatus` | string | 产品定义的执行状态，如 `IDLE`、`BUSY`。非空白，最多 128 个字符。 |
+
+| 条件或可选字段 | 类型 | 用途与约束 |
+| --- | --- | --- |
+| `tenantId` | string | 独立建单直接传 SDK 使用的原始值。必须是有效 Unicode 字符串，非空白，最多 128 个码点，不能含 NUL。CHAT 可以省略；传入时须与签名租户完全一致，否则返回 `403 TASK_ACCESS_DENIED`。 |
+| `taskCreationContext` | string | 仅 CHAT 必填。原样回传原 Run 下发的短期签名凭据，最多 4096 个字符。此时 `creator.type="USER"`，`creator.id` 与 `owner.id` 都必须是凭据中的用户。其他渠道省略此字段。 |
+| `description`、`progressSummary` | string 或 null | 分别为任务说明、用户可见的进展摘要，各最多 1000 个字符。 |
+| `businessCode`、`statusDescription` | string 或 null | 外部业务编码最多 128 个字符；业务状态说明最多 8192 个字符。 |
+| `tags` | array | 最多 128 个非空白标签，同一标签保留首次出现的位置。 |
+| `participants`、`collaboratingAgents`、`recommendedSkills` | array | 分别列出参与用户、协作 Agent 和推荐技能。任务责任人已在 `owner` 中指定。 |
+| `plannedStart`、`plannedEnd` | string 或 null | 北京时间，格式 `YYYY-MM-DDTHH:mm`，例如 `2026-12-02T09:00`。起止可独立省略，同时提供时开始不得晚于截止。 |
+| `taskContext` | object 或 null | 产品自定义业务上下文。 |
+| `extensions` | object | 可省略或传 `{}`。有字段时最多 64 个键，按该租户及应用的字典校验。支持 TEXT、NUMBER、BOOLEAN、TIME；某个已登记键取 null 时不生成该键的查询值。 |
+
+普通任务显式传 `tenantId`，并省略 `extensions` 或传 `{}`，即可在没有预置应用字典或租户映射的情况下建单。旧的独立建单方若省略 `tenantId`，服务按 `appId` 查既有字典登记。同一租户的多个字典版本视作一个归属；查不到归属返回 `400 INVALID_TENANT_ID`，有多个不同归属返回 `409 APP_TENANT_AMBIGUOUS`。两种情况均可改传实际租户。
+
+建单时若已有字典，任务绑定该租户和应用当时最新的已发布版本。普通任务若尚未绑定字典，可稍后在首次写入非空扩展时绑定。提交了扩展字段却没有字典，返回 `400 INVALID_SCHEMA_REQUIRED`；字典中无该字段，返回 `400 INVALID_UNREGISTERED_FIELD`。已绑定的任务继续使用原版本。
+
+### 建单回执与重试
+
+首次创建返回 HTTP 201。业务幂等键为 `(tenantId, appId, requestId)`。以相同键、相同业务内容重发时返回 HTTP 200 和原始建单回执，即使任务已推进也仍返回建单时的版本。显式传租户与兼容方式省略租户，只要解析为同一租户且其余内容相同，就命中同一请求。相同键对应不同内容返回 `409 CREATE_KEY_CONFLICT`。CHAT 重试仍须有有效的原 Run 凭据。
+
+| 回执字段 | 用途 |
+| --- | --- |
+| `taskId`、`status` | 平台任务 ID 和初始状态 `PENDING`。 |
+| `taskVersion` | 初始 `"1"`。下一次状态批用作 `expectedTaskVersion`。 |
+| `assignmentVersion` | 初始 `"1"`。每次状态或输出回调都传当前指派代数，主责实际交接后使用新值。 |
+| `feedSeq` | 初始 `"1"`。任务事件流的游标，供读取与续订使用。 |
+| `referenceToken` | 仅 CHAT 建单返回，供原 Run 展示任务引用。 |
+
+### A　领域 Agent 最小建单
+
+本例提交 12 个共用必填字段和独立建单的 `tenantId`，省略扩展字段。任务建成后，再按需要创建分组和步骤。
+
+请求　`POST /v1/internal/tasks`
+
+```json
+{
+  "requestId": "create-dec-close-01",
+  "tenantId": "demo",
+  "channel": "AGENT",
+  "locale": "zh",
+  "appId": "finance",
+  "appName": "财经工作台",
+  "title": "十二月月结差异复核",
+  "owner": {"id": "u-lin", "name": "林会计"},
+  "creator": {"type": "PRODUCT", "id": "finance", "name": "财经工作台"},
+  "responsibleAgent": {"id": "close-lead", "name": "月结主责"},
+  "executingAgents": [],
+  "status": "PENDING",
+  "agentExecutionStatus": "IDLE"
+}
+```
+
+回执　`HTTP 201`
+
+```json
+{
+  "taskId": "task_0123456789abcdef0123456789abcdef",
+  "status": "PENDING",
+  "taskVersion": "1",
+  "assignmentVersion": "1",
+  "feedSeq": "1"
+}
+```
+
+## 3　更新进展的请求与回执
+
+### STATE_CHANGE 共用字段
+
+`POST /v1/internal/tasks/{taskId}/sync` 每次只接收一种批次。更新业务状态传 `STATE_CHANGE`；追加执行过程传 `OUTPUT_FRAMES`。
+
+| 字段 | 类型 | 用途与约束 |
+| --- | --- | --- |
+| `kind` | string | 状态批固定 `STATE_CHANGE`。 |
+| `agentId` | string | 实际上报的业务 Agent。本例由主责 `close-lead` 管理计划，指派后的 `recon-agent` 上报该步骤的执行进度。 |
+| `eventId` | string | 此任务中全局唯一的业务事件号。所有 Agent 共用命名空间，同一事实重试时复用原号和原请求体。 |
+| `assignmentVersion` | string | 当前整单指派代数，正整数字符串。 |
+| `expectedTaskVersion` | string | 写入前的整单业务版本。并行执行的不同步骤也共享此版本。 |
+| `changes` | array | 1–128 项，每项仅包含 `type` 和 `data`。按数组顺序在一个事务内应用，任一项失败整批回滚。 |
+
+成功返回 HTTP 200，响应含原 `eventId`、提交后的 `taskVersion`、`assignmentVersion` 和 `feedSeq`。一批状态变化只推进一次整单业务版本和一次任务事件游标。任务级过程输出也可能推进游标，因此并发校验始终使用 `taskVersion`。已接受批次按原内容重发可取回原 ACK；同一事件号改内容则冲突。
+
+### 可更新对象与字段
+
+| 变化类型 | 谁能上报 | `data` 如何填写 |
+| --- | --- | --- |
+| `task.updated` | 主责 | 至少一项。可改 `title`、`description`、`businessCode`、`tags`、`owner`、`participants`、`executingAgents`、`collaboratingAgents`、`recommendedSkills`、`taskContext`、`plannedStart`、`plannedEnd`、`extensions`、`agentExecutionStatus`、`status`、`statusDescription`、`progressSummary`。 |
+| `task.assigned` | 当前主责 | 传新 `responsibleAgent` 命名对象，交接必须位于批尾。实际换人前须关闭开放操作，接任方使用回执中的新指派代数。 |
+| `task.deleted` | 当前主责 | 单独提交，只传 `requestId`，引用责任人已确认且有效的删除动作。任务须已完成或终止。 |
+| `group.upsert`、`group.removed` | 主责 | 新增传 `groupId`、`title`、`sortOrder`；修改传原 ID 和要调整的名称或排序；移除只传 ID，本批结束时组内须无有效步骤。 |
+| `step.upsert` | 主责 | 新建传 `stepId`、`title`、`sortOrder`、`status`，可附 `groupId`、执行者和计划时间。修改已有步骤时沿用原 ID。 |
+| `step.updated` | 主责或该步本代执行方 | 只更新已有步骤，必须传 `stepId`。执行方可上报状态、状态说明、摘要、完成明细及人工待办。编辑计划或修改执行名单由主责负责。 |
+| `step.removed` | 主责 | 只传 `stepId`。可移除无操作历史的 PENDING 步骤，或已 COMPLETED、SKIPPED、TERMINATED 的步骤。 |
+| `step.card_handled` | 该步本代执行名单中的 Agent | 业务产品已完成一张人工卡的办理后，按本轮 `waitEventId` 和 `cardId` 登记逐卡回执。 |
+
+任务或步骤补丁中，省略表示保留原值。成员、Agent 等名单整体替换；清空名单用 `[]`。任务的 `description`、`businessCode`、`statusDescription`、`progressSummary`、`taskContext` 和计划时间支持传 null 清空。`extensions` 整体替换，用 `{}` 清空。步骤的专用卡片数组按下文的轮次和卡片 ID 处理。
+
+| 步骤字段 | 用途与约束 |
+| --- | --- |
+| `stepId`、`groupId` | 指定的组须存在。可在同批先建组再建步骤；用新 `groupId` 移组，传 null 解除分组。 |
+| `title`、`sortOrder` | 标题非空白、最多 100 个字符。排序为 0 至 2147483647 的整数，分组同样适用。 |
+| `status`、`statusDescription`、`description` | 分别为步骤业务状态、状态原因和说明。后两项各最多 8192 个字符，可用 null 清空。 |
+| `summary` | 步骤摘要，最多 65536 个字符。完成时必须已有或同批提交非空白摘要。 |
+| `executingAgents` | 该步当代获准执行的业务 Agent 名单。主责在步骤上显式指派；有效授权发生变化前，须先收口该步骤的开放操作。 |
+| `plannedStart`、`plannedEnd` | 分钟级北京时间。可分开改或传 null 清空；修改后仍须满足起止顺序。 |
+| `executionDetails` | 仅在步骤首次从 RUNNING 转为 COMPLETED 时可传。最多 128 项，按业务发生顺序；每项必有非空白 `title`（最多 100 个字符），可有非空白 `result`（最多 1000 个字符）。可省略或传 `[]`。 |
+| `humanConfirmations` | 只用于 `step.updated`。从 RUNNING 进入 WAITING_HUMAN 时可随状态发卡；已处于有效等待轮时可继续补卡或更新未办卡。 |
+
+**分组进展。** 分组只有标识、名称与排序。前端进度由未移除的组内步骤计算：`progress.completed` 为 COMPLETED 的步数，`progress.total` 为有效步骤总数，SKIPPED 计入分母。空组省略 `progress`。
+
+### 任务与步骤的状态迁移
+
+| 当前状态 | 可迁移到 | 条件 |
+| --- | --- | --- |
+| PENDING | RUNNING、TERMINATED；步骤还可 SKIPPED | 新任务固定 PENDING，新步骤可从 PENDING 或 RUNNING 建立。 |
+| RUNNING | WAITING_HUMAN、PAUSED、FAILED、COMPLETED、TERMINATED | 完成步骤或整单还需满足下述收口条件。 |
+| WAITING_HUMAN、PAUSED | RUNNING、FAILED、TERMINATED | 从等待或暂停恢复时先回 RUNNING，再上报完成。 |
+| FAILED | RUNNING、TERMINATED；步骤还可 SKIPPED | 重试应开新的执行操作。 |
+| COMPLETED、TERMINATED；步骤另有 SKIPPED | 无后续业务状态 | 已完成或终止的整单仍可按条件逻辑删除。 |
+
+一个步骤进入待人工或暂停，其他步骤和整单可继续运行。完成某一步需有非空摘要，且该步无开放操作。整单完成时，所有未移除的步骤均须 COMPLETED 或 SKIPPED，任务内全部执行操作均已结束。主责可以在同批先完成步骤，最后上报整单 COMPLETED。整单终止也必须位于批尾。
+
+### 人工待办与逐卡回执
+
+在 `type="step.updated"` 的变更项中，将非空卡片数组放入 `data.humanConfirmations`。发卡 Agent 必须已在该步当前指派代数的执行名单中，主责如要发卡也需满足这一条件。数组省略表示此次不发卡；整批所有步骤的卡数总计受配置限制，默认最多 128 张。
+
+| 卡片字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `cardId`、`cardType` | 是 | 前者标识同一步的业务卡，后者标识产品办理类型。同一次步骤更新中 `cardId` 不可重复。 |
+| `visibleUserIds` | 是 | 非空接收人 ID 数组，只能包含当前责任人或任务参与人。本例为 `["u-lin"]`。 |
+| `data` | 是 | 产品定义的展示对象，可含 `caseRef`、`prompt` 和 `options`。例如选项元素可用 `{"value":"confirm","label":"确认"}`。具体选项由业务产品解释。字段名以 ASCII 字母开头，后接字母、数字或下划线，最长 64。最多嵌套 12 层，文本值最多 1000 个字符，可使用文字、数字、组合标记、空格及 `_.,()-`。凭据与脚本类字段会被拒绝。 |
+| `title` | 否 | 卡片展示标题，非空白，最多 256 个字符。 |
+
+`data` 中的文本允许中英文文字、组合标记、数字、半角空格，以及半角的下划线、点、逗号、括号和短横线，每个文本值最多 1000 个字符。选项标签可填“确认通过”或“退回补充凭证”。在提示语中使用中文问号、冒号或换行会触发 `400 INVALID_data`。
+
+首次进入等待时，本批 `eventId` 成为本轮 `waitEventId`；卡片继承任务的 `appId`。在同一轮补卡时发新的状态批 `eventId`，可省略 `status` 或仍填 WAITING_HUMAN，卡片继续关联最初的 `waitEventId`。新卡号新增待办，同轮原卡号完整更新其**未办**卡面和受众；已办理的卡不能改写。发卡、步骤状态和可见卡片输出一起提交，同一事件原样重试不会产生第二张卡。
+
+| `step.card_handled.data` 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `stepId`、`waitEventId`、`cardId` | 是 | 使用实际步骤、本轮最初进入等待的事件号和被办理卡号。本轮补卡事件号仅标识该次变更。 |
+| `receiptId` | 是 | 产品实际办理成功后提供的稳定回执号，在同一任务内唯一。 |
+| `handledBy`、`handledAt` | 否 | 经产品核实的办理人 ID、含时区的 ISO 时间。缺少实际信息时省略。 |
+| `resultSummary` | 否 | 允许向此卡受众展示的非空白业务摘要，最多 1000 个字符。 |
+
+一条回执只办结一张卡。若准备结束等待，可在同一状态批先报逐卡回执，再报 `step.updated` 转回 RUNNING。仅恢复步骤状态不会产生任何一张卡的办理回执。选项的 `value` 由业务产品接收并记录。Agent 可在回执的 `resultSummary` 中填写“登记号一致，复核通过”，供历史卡展示。前端首次进入或断线后，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，用 `humanConfirmations.pending` 展示当前可办卡，用 `humanConfirmations.history.items` 展示授权的只读历史。
+
+### OUTPUT_FRAMES 执行过程概览
+
+| 字段 | 填写规则 |
+| --- | --- |
+| `kind`、`agentId`、`assignmentVersion` | `kind="OUTPUT_FRAMES"`。整单输出由当前主责提交；普通步骤输出可由主责或该步当代执行方提交。 |
+| `scope`、`stepId` | `TASK` 表示任务级过程，此时省略 stepId；`STEP` 必须传任务下真实的 stepId。 |
+| `operationId`、`firstFrameNo` | 一次操作使用一个稳定 ID。首批首帧为 `"1"`，各后续批从上次 `lastAcceptedFrameNo + 1` 起。已结束后开展新工作或业务重做要换操作 ID。 |
+| `frames` | 非空数组，每项一个完整原始帧，按产生顺序发送。可传正文、进展、工具结果、卡片或结束标志。默认每批最多 128 帧、5 MiB，每操作累计输入最多 16 MiB，以部署配置为准。 |
+
+HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含 `lastFeedSeq`。心跳占输入帧号但可不产生展示事件。步骤输出使用该步骤自己的序号；输出操作结束后，步骤或整单的完成仍须单独用状态批上报。输出批不传 `eventId`、`expectedTaskVersion` 或 `changes`。
+
+已有输出帧方式可继续独立发人工卡。用 `scope="STEP"`，在 `frames[]` 填 `type="workbench.step_card"`、`purpose="HUMAN"`、`action="UPSERT"`，并提供 `appId`、`waitEventId`、`cardId`、`cardType`、`visibleUserIds`、`data`，可选 `title`。使用状态批随步骤发卡时无需另发同一张输出帧。任务订阅通知步骤状态或刷新，授权受众可从 `task:{taskId}:step:{stepId}` 收到 `STEP_OUTPUT` 类型的 `runtime.card`，在事件信封的 `details.event.payload.data.options` 读取选项，未获该卡授权的成员仅收到刷新提示。
+
+## 4　月结复核联调示例
+
+从示例 A 建成的任务开始。将实际返回的 `taskId` 代入 `POST /v1/internal/tasks/{taskId}/sync`，以下请求全部发送到此接口，按 B 至 M 顺序执行（含 J2）。任务归属 `demo`，主责为 `close-lead`，执行对账步骤的 Agent 为 `recon-agent`。
+
+初始 `taskVersion`、`assignmentVersion` 和 `feedSeq` 均为 `"1"`。本例全程无其他写入或主责交接。步骤卡片分别占用步骤输出序号，状态请求的回执仍使用整单的 `feedSeq`。
+
+### B　更新任务元数据
+
+月结主责补充复核范围、标签和任务截止时间。此时任务处于 `PENDING`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-task-meta",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "1",
+  "changes": [
+    {
+      "type": "task.updated",
+      "data": {
+        "description": "核对总账与收款流水",
+        "tags": ["月结", "收款"],
+        "plannedEnd": "2026-12-31T18:00",
+        "progressSummary": "已收到待核对账表"
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-task-meta",
+  "taskVersion": "2",
+  "assignmentVersion": "1",
+  "feedSeq": "2"
+}
+```
+
+### C　启动任务并上报业务状态
+
+月结主责将整单推进至 `RUNNING`，并上报 Agent 当前执行状态 `BUSY`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-task-start",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "2",
+  "changes": [
+    {
+      "type": "task.updated",
+      "data": {
+        "status": "RUNNING",
+        "agentExecutionStatus": "BUSY",
+        "statusDescription": "正在核对收款流水"
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-task-start",
+  "taskVersion": "3",
+  "assignmentVersion": "1",
+  "feedSeq": "3"
+}
+```
+
+### D　新增分组
+
+创建分组 `g-recon`，后续改名、排序和归组均沿用该 ID。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-group-create",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "3",
+  "changes": [
+    {
+      "type": "group.upsert",
+      "data": {"groupId": "g-recon", "title": "账差复核", "sortOrder": 1}
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-group-create",
+  "taskVersion": "4",
+  "assignmentVersion": "1",
+  "feedSeq": "4"
+}
+```
+
+### E　修改分组元数据
+
+继续使用 `group.upsert` 修改已有分组的名称与排序。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-group-edit",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "4",
+  "changes": [
+    {
+      "type": "group.upsert",
+      "data": {"groupId": "g-recon", "title": "收款差异复核", "sortOrder": 2}
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-group-edit",
+  "taskVersion": "5",
+  "assignmentVersion": "1",
+  "feedSeq": "5"
+}
+```
+
+### F　提交分组状态，验证字段校验
+
+本例用于验证错误处理。分组只接受标识、标题和排序。服务拒绝含 `status` 的修改，下一笔 G 仍使用任务版本 `"5"`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-group-status",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "5",
+  "changes": [
+    {"type": "group.upsert", "data": {"groupId": "g-recon", "status": "RUNNING"}}
+  ]
+}
+```
+
+回执 `HTTP 400`
+
+```json
+{
+  "code": "INVALID_status"
+}
+```
+
+### G　在分组下新增步骤并指派执行方
+
+月结主责创建步骤 `s-check`，归入 `g-recon`，并将 `recon-agent` 登记为该步骤的执行方。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-step-create",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "5",
+  "changes": [
+    {
+      "type": "step.upsert",
+      "data": {
+        "stepId": "s-check",
+        "groupId": "g-recon",
+        "title": "匹配收款流水",
+        "sortOrder": 1,
+        "status": "PENDING",
+        "executingAgents": [{"id": "recon-agent", "name": "对账助手"}]
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-create",
+  "taskVersion": "6",
+  "assignmentVersion": "1",
+  "feedSeq": "6"
+}
+```
+
+### H　更新步骤元数据
+
+月结主责通过原步骤 ID 调整标题、说明和截止时间。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-step-meta",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "6",
+  "changes": [
+    {
+      "type": "step.upsert",
+      "data": {
+        "stepId": "s-check",
+        "title": "匹配银行收款流水",
+        "description": "按交易流水号匹配",
+        "plannedEnd": "2026-12-31T16:30"
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-meta",
+  "taskVersion": "7",
+  "assignmentVersion": "1",
+  "feedSeq": "7"
+}
+```
+
+### I　执行方上报步骤开始
+
+对账助手将已指派的步骤从 `PENDING` 更新为 `RUNNING`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "recon-agent",
+  "eventId": "evt-step-start",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "7",
+  "changes": [
+    {
+      "type": "step.updated",
+      "data": {
+        "stepId": "s-check",
+        "status": "RUNNING",
+        "statusDescription": "已开始自动匹配"
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-start",
+  "taskVersion": "8",
+  "assignmentVersion": "1",
+  "feedSeq": "8"
+}
+```
+
+### J　步骤进入待人工处理，同时发送确认卡
+
+对账助手发现一笔在途款，请任务责任人林会计核实登记号。一个请求同时将步骤置为 `WAITING_HUMAN` 并发出一张带两个选项的卡。步骤详情中，`u-lin` 能在 `humanConfirmations.pending` 的这张卡下读取 `data.options`。整单仍处于 `RUNNING`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "recon-agent",
+  "eventId": "evt-step-wait",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "8",
+  "changes": [
+    {
+      "type": "step.updated",
+      "data": {
+        "stepId": "s-check",
+        "status": "WAITING_HUMAN",
+        "statusDescription": "请确认在途款登记号",
+        "humanConfirmations": [
+          {
+            "cardId": "transit-review-J17",
+            "cardType": "transitReview",
+            "title": "核实在途款登记号",
+            "visibleUserIds": ["u-lin"],
+            "data": {
+              "caseRef": "J17",
+              "prompt": "请核实在途款登记号",
+              "options": [
+                {"value": "matched", "label": "登记号一致"},
+                {"value": "needs_review", "label": "需要复核"}
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-wait",
+  "taskVersion": "9",
+  "assignmentVersion": "1",
+  "feedSeq": "9"
+}
+```
+
+### J2　同轮更新待办卡的选项
+
+同一轮等待中，产品将第二个选项细化为“退回补充凭证”。保留原 `cardId`，用新的 `eventId` 和完整卡片内容更新。这次请求省略步骤状态。步骤详情仍只有一张待办，后续办理引用首次进入等待的 `evt-step-wait`。原样重发这次请求返回同一回执。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "recon-agent",
+  "eventId": "evt-step-review-options",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "9",
+  "changes": [
+    {
+      "type": "step.updated",
+      "data": {
+        "stepId": "s-check",
+        "humanConfirmations": [
+          {
+            "cardId": "transit-review-J17",
+            "cardType": "transitReview",
+            "title": "核实在途款登记号",
+            "visibleUserIds": ["u-lin"],
+            "data": {
+              "caseRef": "J17",
+              "prompt": "请核实在途款登记号",
+              "options": [
+                {"value": "matched", "label": "登记号一致"},
+                {"value": "need_voucher", "label": "退回补充凭证"}
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-review-options",
+  "taskVersion": "10",
+  "assignmentVersion": "1",
+  "feedSeq": "10"
+}
+```
+
+### K　登记卡片已办理并恢复步骤
+
+林会计在业务产品中核实登记号。产品确认办理成功后，对账助手先登记该卡的业务回执，再在同一批恢复步骤。此例只有一张待办。刷新步骤详情后，该卡从待办移入 `humanConfirmations.history.items`，状态为 `HANDLED`，`canHandle` 为 `false`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "recon-agent",
+  "eventId": "evt-step-resume",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "10",
+  "changes": [
+    {
+      "type": "step.card_handled",
+      "data": {
+        "stepId": "s-check",
+        "waitEventId": "evt-step-wait",
+        "cardId": "transit-review-J17",
+        "receiptId": "receipt-J17-confirmed",
+        "handledBy": "u-lin",
+        "handledAt": "2026-12-31T07:30:00Z",
+        "resultSummary": "在途款登记号 J17 已核实"
+      }
+    },
+    {
+      "type": "step.updated",
+      "data": {
+        "stepId": "s-check",
+        "status": "RUNNING",
+        "statusDescription": "已取得登记号 J17，继续核对"
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-resume",
+  "taskVersion": "11",
+  "assignmentVersion": "1",
+  "feedSeq": "11"
+}
+```
+
+### L　完成步骤并提交执行摘要和执行明细
+
+对账助手将步骤从 `RUNNING` 更新为 `COMPLETED`，同时提交非空 `summary` 和按业务动作顺序排列的 `executionDetails`。前端在步骤详情中分别读取执行摘要和明细，此时任务仍为 `RUNNING`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "recon-agent",
+  "eventId": "evt-step-done",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "11",
+  "changes": [
+    {
+      "type": "step.updated",
+      "data": {
+        "stepId": "s-check",
+        "status": "COMPLETED",
+        "summary": "银行流水已匹配，登记号 J17，差额已核实。",
+        "executionDetails": [
+          {"title": "匹配收款流水", "result": "银行流水与总账记录已匹配"},
+          {"title": "核对登记信息", "result": "在途款登记号 J17 已核实"}
+        ]
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-step-done",
+  "taskVersion": "12",
+  "assignmentVersion": "1",
+  "feedSeq": "12"
+}
+```
+
+### M　主责上报整单完成
+
+此时唯一有效步骤已完成，所有输出操作均已结束。月结主责显式将整单状态更新为 `COMPLETED`。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-task-done",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "12",
+  "changes": [
+    {
+      "type": "task.updated",
+      "data": {
+        "status": "COMPLETED",
+        "agentExecutionStatus": "IDLE",
+        "progressSummary": "1 项复核已完成，登记号 J17。"
+      }
+    }
+  ]
+}
+```
+
+回执 `HTTP 200`
+
+```json
+{
+  "eventId": "evt-task-done",
+  "taskVersion": "13",
+  "assignmentVersion": "1",
+  "feedSeq": "13"
+}
+```
+
+M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-check` 的 `lastOutputSeq` 为 `"2"`，对应 J 的首次发卡和 J2 的卡片更新。
+
+## 5　其他常用场景
+
+以下四个示例相互独立。每次同步均使用该测试任务实际返回的 `taskId`，每个示例均写明自己的起始版本和水位。
+
+### 5.1　从已有对话创建任务
+
+准备一条尚未绑定任务的原聊天会话。用户 `u-lin` 在该会话启动 Run，领域 Agent 已从原 Run 获得用于 `finance` 和 `close-lead` 的有效 `taskCreationContext`。请求中的 `owner.id` 和 `creator.id` 都填写该用户，`creator.type` 为 `USER`。本例从签名凭据取得租户，省略 `tenantId`。
+
+**请求**　`POST /v1/internal/tasks`
+
+```json
+{
+  "requestId": "create-dec-chat-01",
+  "channel": "CHAT",
+  "locale": "zh",
+  "appId": "finance",
+  "appName": "财经工作台",
+  "title": "十二月月结差异复核",
+  "owner": {"id": "u-lin", "name": "林会计"},
+  "creator": {"type": "USER", "id": "u-lin", "name": "林会计"},
+  "responsibleAgent": {"id": "close-lead", "name": "月结主责"},
+  "executingAgents": [],
+  "status": "PENDING",
+  "agentExecutionStatus": "IDLE",
+  "taskCreationContext": "<原 Run 下发的建单凭据>"
+}
+```
+
+**首次回执**　`HTTP 201`
+
+```json
+{
+  "taskId": "task_0123456789abcdef0123456789abcdee",
+  "status": "PENDING",
+  "taskVersion": "1",
+  "assignmentVersion": "1",
+  "feedSeq": "1",
+  "referenceToken": "<本次回执返回的原 Run 展示凭据>"
+}
+```
+
+建单和来源会话绑定在同一事务提交。Agent 可在原聊天响应流返回下列任务引用帧。联调时用实际回执替换 `taskId` 和展示凭据。
+
+```json
+{
+  "type": "task.reference",
+  "taskId": "task_0123456789abcdef0123456789abcdee",
+  "referenceToken": "<本次回执返回的原 Run 展示凭据>"
+}
+```
+
+### 5.2　步骤移组并移除原空组
+
+起点为任务 `RUNNING`，`taskVersion="6"`、`assignmentVersion="1"`、`feedSeq="6"`。主责是 `close-lead`，原分组 `g-recon` 仅有一个有效步骤 `s-check`，目标分组 `g-review` 尚未创建。主责在同一批中先建组，再移动原步骤，最后移除空组。
+
+**请求**　`POST /v1/internal/tasks/{taskId}/sync`
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-step-move",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "6",
+  "changes": [
+    {"type": "group.upsert", "data": {"groupId": "g-review", "title": "补充核查", "sortOrder": 3}},
+    {"type": "step.upsert", "data": {"stepId": "s-check", "groupId": "g-review", "sortOrder": 1}},
+    {"type": "group.removed", "data": {"groupId": "g-recon"}}
+  ]
+}
+```
+
+**回执**　`HTTP 200`
+
+```json
+{"eventId":"evt-step-move","taskVersion":"7","assignmentVersion":"1","feedSeq":"7"}
+```
+
+移组后仍以 `s-check` 查询原步骤及其执行历史。本次三项变更合计推进一个任务版本和一个任务流水号。如果原分组仍有其他有效步骤，整批返回 `409 GROUP_NOT_EMPTY`。
+
+### 5.3　用 OUTPUT_FRAMES 上报正文和尾帧
+
+起点为任务和步骤 `s-check` 均处于 `RUNNING`，`taskVersion="10"`、`assignmentVersion="1"`、`feedSeq="10"`。步骤此前没有可展示输出，`lastOutputSeq="0"`，`recon-agent` 是该步当前执行者，`op-match-01` 是新的操作号。
+
+**请求**　`POST /v1/internal/tasks/{taskId}/sync`
+
+```json
+{
+  "kind": "OUTPUT_FRAMES",
+  "agentId": "recon-agent",
+  "assignmentVersion": "1",
+  "scope": "STEP",
+  "stepId": "s-check",
+  "operationId": "op-match-01",
+  "firstFrameNo": "1",
+  "frames": [
+    {"content": "已核对登记号 J17。"},
+    {"endFlag": true}
+  ]
+}
+```
+
+**回执**　`HTTP 200`
+
+```json
+{"lastAcceptedFrameNo":"2","lastOutputSeq":"2"}
+```
+
+两帧分别产生正文和操作结束事件。步骤输出水位变为 `"2"`，任务版本和任务流水位仍为 `"10"`。尾帧关闭 `op-match-01`，步骤仍为 `RUNNING`。要登记步骤业务完成，由有权的 Agent 另发状态批，将该步改为 `COMPLETED` 并确保有非空白摘要、本步无开放操作。
+
+对于尚未结束、需要分批上报的操作，各批沿用同一 `operationId`、作用域、步骤、执行方及指派版本。下一批的 `firstFrameNo` 是上一批 `lastAcceptedFrameNo` 加一。心跳也占输入帧号，展示水位只计可展示事件。任务级输出使用 `scope="TASK"` 并省略 `stepId`，成功回执另含 `lastFeedSeq`。
+
+### 5.4　整单提前完成时读取阻塞项
+
+起点为另一份测试任务，任务 ID 为 `task_0123456789abcdef0123456789abcdef`。整单和唯一有效步骤 `s-check` 均为 `RUNNING`，`taskVersion="10"`、`assignmentVersion="1"`、`feedSeq="10"`，当前没有开放操作。主责直接申请整单完成。
+
+**请求**　`POST /v1/internal/tasks/{taskId}/sync`
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "agentId": "close-lead",
+  "eventId": "evt-task-early",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "10",
+  "changes": [{"type": "task.updated", "data": {"status": "COMPLETED"}}]
+}
+```
+
+**回执**　`HTTP 409`
+
+```json
+{
+  "code": "TASK_NOT_SETTLED",
+  "taskId": "task_0123456789abcdef0123456789abcdef",
+  "taskVersion": "10",
+  "blockedStepIds": ["s-check"],
+  "blockedOperationIds": []
+}
+```
+
+本次拒绝后仍为版本 `"10"`、任务流水位 `"10"`。按 `blockedStepIds` 核实步骤，按 `blockedOperationIds` 核实开放操作。待所有有效步骤均已完成或跳过、所有操作均已封口，再以最新任务版本申请整单完成。
+
+## 6　错误回执与重试
+
+### 6.1　人工卡与办理回执的字段
+
+| 位置 | 字段与填写规则 |
+| --- | --- |
+| `step.updated.data.humanConfirmations` | 可省略。传入时是非空数组，同一次步骤更新的卡片 ID 各不相同。同一个状态批里所有步骤的内联卡总数受服务端帧数上限约束，默认 128。 |
+| 每张卡的标识与标题 | `cardId`、`cardType` 必填，均为 1 至 128 位，可用英文字母、数字、下划线、连字符和点。`title` 可省略，传入时须非空白，最多 256 个 Unicode 码点。 |
+| 每张卡的受众与内容 | `visibleUserIds` 必填，至少一人，每项均须是当前任务责任人或参与人的用户 ID。`data` 必填，传业务展示对象。产品可在 `data.options` 中用 `value` 和 `label` 表示选项。 |
+| 等待轮 | 服务端在步骤从 `RUNNING` 进入 `WAITING_HUMAN` 时使用该状态批的 `eventId` 作为 `waitEventId`。当前轮补发或更新卡片时沿用原等待轮。卡片项仅传上列五个字段。 |
+| `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。省略 `handledAt` 时办理时间留空。 |
+
+上报方须是该步骤本代明确指派的执行者。登记回执后，该卡从待办转入已办历史，同轮其他卡可继续办理。产品仅收到点击、步骤恢复或等待结束时，不能据此登记已办。
+
+### 6.2　按 HTTP 状态与 code 定位
+
+| HTTP | code | 原因与处理 |
+| --- | --- | --- |
+| 400 | `INVALID_humanConfirmations`、`INVALID_cardId`、`INVALID_cardType`、`INVALID_title` | 检查数组非空、每卡 ID 及类型有效、标题长度正确。同一次步骤更新出现重复 `cardId` 返回 `INVALID_cardId`。`step.upsert` 携带内联卡返回 `INVALID_humanConfirmations`。 |
+| 400 | `INVALID_visibleUserIds`、`INVALID_OBJECT_REQUIRED`、`INVALID_data` | 检查受众数组非空、每张卡及其 `data` 均为对象。展示数据中的键、文本或嵌套深度未通过校验时返回 `INVALID_data`。 |
+| 400 | `INVALID_waitEventId`、`INVALID_receiptId`、`INVALID_handledAt`、`INVALID_handledBy`、`INVALID_resultSummary` | 检查办理回执的必填标识、时间和可选值。卡片项中多传服务端推导的 `waitEventId` 也返回 `INVALID_waitEventId`。 |
+| 400 | `INVALID_TENANT_ID`、`INVALID_SCHEMA_REQUIRED`、`INVALID_UNREGISTERED_FIELD` | 独立建单缺少可解析的租户归属或所传租户无效时，填写企业 SDK 实际使用的 `tenantId`。提交非空扩展前核对该租户、应用的字典及字段登记。 |
+| 400 | `INVALID_status`、`INVALID_INITIAL_STATUS`、`INVALID_PLAN_TIME`、`INVALID_PLAN_INTERVAL` | 分组不接受 `status`。任务初态为 `PENDING`，步骤初态可为 `PENDING` 或 `RUNNING`。计划时间采用北京时间分钟格式，结束不得早于开始。 |
+| 400 | `INVALID_MIXED_BATCH` | 同一请求混入 `changes` 和 `frames`。业务变化用状态批，执行正文和尾帧用输出批。 |
+| 403 | `TASK_ACCESS_DENIED` | 核对 CHAT 凭据与原 Run、应用、用户、主责的绑定，或核对上报权限。主责发人工卡也须受指派执行该步。卡片受众含任务外用户同样被拒绝。 |
+| 404 | `TASK_RESOURCE_NOT_FOUND` | 核实任务、当前步骤及目标分组是否存在，检查组和步骤的创建顺序。 |
+| 409 | `CREATE_KEY_CONFLICT`、`EVENT_CONFLICT`、`BATCH_CONFLICT` | 已接受的建单键、状态事件号或输出批起始帧号被用于不同内容。找回并重发原请求以取回原回执。 |
+| 409 | `SESSION_ALREADY_LINKED`、`APP_TENANT_AMBIGUOUS` | CHAT 来源会话已绑定任务时，核实已有任务。独立建单省略租户而应用登记涉及多个租户时，在请求体填写正确的 `tenantId`。 |
+| 409 | `STALE_TASK_VERSION`、`STALE_ASSIGNMENT` | 刷新任务版本并核实当前指派。仅在仍有授权且变更仍适用时，使用最新版本提交新的业务请求。 |
+| 409 | `HUMAN_CONFIRMATIONS_NOT_IN_WAIT`、`HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT` | 前者表示步骤未进入有效等待轮。后者表示同一批内的操作无法保持明确轮次或授权，例如发卡后又退出等待、改变该步有效执行授权。分开提交各轮和授权变更。 |
+| 409 | `HUMAN_CARD_ALREADY_HANDLED`、`CARD_RECEIPT_CONFLICT`、`CARD_RECEIPT_UNAVAILABLE` | 已办卡不能再改卡面。新事件重复确认同一卡或复用本任务回执号会冲突。卡片未形成有效等待、已撤回或来源授权失效时，核实步骤、原等待轮与卡片 ID。 |
+| 409 | `INVALID_TRANSITION`、`STEP_NOT_SETTLED`、`TASK_NOT_SETTLED` | 核实当前状态允许迁移。完成步骤前补齐摘要并结束开放操作。整单完成被拒时使用两组阻塞 ID 核实。 |
+| 409 | `GROUP_NOT_EMPTY`、`PLAN_ITEM_REMOVED` | 移走组内有效步骤后再移除分组。已移除的计划项 ID 不可复用。 |
+| 409 | `FRAME_GAP`、`OPERATION_MISMATCH`、`OPERATION_CLOSED` | 缺帧时按回执的 `expectedFrameNo` 补齐原批。核实操作所属步骤、上报人及指派版本，已封口的操作不可追加新帧。 |
+| 413 | `TOO_MANY_FRAMES`、`BATCH_TOO_LARGE`、`OPERATION_TOO_LARGE` | 分别检查帧数、单批字节和整项操作累计字节。拆分尚未接受的批次时保留正确顺序，累计字节仍按整项操作计算。 |
+
+### 6.3　回执丢失时按原幂等键重试
+
+| 请求 | 应保留的标识 | 原请求重放结果 |
+| --- | --- | --- |
+| 建单 | 同一租户、`appId`、`requestId` 及原建单内容。CHAT 仍需原 Run 的有效建单凭据。 | 首次 `201`，成功重试 `200`，返回原任务 ID、建单版本和水位。CHAT 在通过校验后签发展示凭据。 |
+| 状态批，包括发卡、更新卡和逐卡回执 | 同一任务、同一 `eventId` 及原完整请求，保留原 `expectedTaskVersion`、`assignmentVersion` 和变更顺序。 | 返回原 `200` 回执。任务版本、任务流水、步骤卡片输出均只推进一次。仅想确认原办理回执是否已登记时，重放原事件即可。 |
+| 输出批 | 同一任务及原 `operationId`、`firstFrameNo`、作用域、执行方、指派版本和完整帧数组。 | 返回原批回执，正文和尾帧只写入一次。未收到回执时保留原批边界，收到回执后再计算下一批首帧号。 |
+
+收到明确的校验失败或事务冲突时，该批整体回滚。按返回的 `code` 修正前置条件或报文。如果原键已经成功提交，改写同一键的内容会冲突。
