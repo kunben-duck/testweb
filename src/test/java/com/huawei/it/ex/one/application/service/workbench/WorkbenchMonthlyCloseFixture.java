@@ -62,13 +62,17 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
     static class Transactions { }
 
     WorkbenchMonthlyCloseFixture(DataSource privateDatabase) throws Exception {
+        this(privateDatabase, "demo");
+    }
+
+    WorkbenchMonthlyCloseFixture(DataSource privateDatabase, String tenant) throws Exception {
         jdbc = new JdbcTemplate(privateDatabase);
         var mapper = new ObjectMapper().findAndRegisterModules();
         var example = mapper.readTree(Path.of("docs/architecture/workbench/monthly-close-example.json").toFile());
         example.required("transactions").forEach(tx -> transactions.put(tx.required("id").textValue(), (ObjectNode)tx));
         var tx = request("00");
         jdbc.update("insert into fin_ex_wb_task_schema_t values (?,?,?,?,?,now(),now())",
-                tx.required("tenantId").asText(), tx.required("appId").asText(), tx.required("schemaVersion").asText(),
+                tenant, tx.required("appId").asText(), tx.required("schemaVersion").asText(),
                 tx.required("definition").toString(), tx.required("semanticDocRef").asText());
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(privateDatabase);
@@ -93,6 +97,7 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
         bean("objectMapper", mapper);
         var props = new WorkbenchProperties();
         props.setEnabled(true);
+        props.setDefaultTenantId(tenant);
         props.setSigningKey("monthly-close-fixture-only".repeat(2));
         bean("workbenchProperties", props);
         bean("domainAgentProperties", new DomainAgentProperties());
@@ -129,9 +134,7 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
         bean("sessionRepository", repository);
     }
 
-    WorkbenchTaskAccess.Caller caller(String tenant) {
-        return app.getBean(WorkbenchTaskAccess.class).authenticate(List.of(tenant));
-    }
+
     ObjectNode request(String id) { return (ObjectNode)transactions.get(id).required("request").deepCopy(); }
     ObjectNode expected(String id) { return (ObjectNode)transactions.get(id).required("response").deepCopy(); }
 

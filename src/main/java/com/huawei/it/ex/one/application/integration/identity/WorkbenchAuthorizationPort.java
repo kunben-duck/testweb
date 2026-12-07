@@ -8,7 +8,7 @@ import com.huawei.it.ex.one.domain.auth.UserContext;
 
 import java.util.Optional;
 
-/** Authorizes issuing a CHAT creation credential; machine ingress is tenant-scoped by the gateway. */
+/** Authorizes issuing a creation credential for a CHAT task linked to its source run. */
 public interface WorkbenchAuthorizationPort {
     record CreationScope(UserContext user, String session, String run, String agent, String skill) { }
 

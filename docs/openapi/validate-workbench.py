@@ -35,20 +35,8 @@ def validate_identity(spec, route, op):
         if tenant or "AuthContextProvider" not in op["x-enterprise-authentication"]:
             raise ValueError(f"{route}: user identity must come from the chat provider")
         return
-    if len(headers) != 1 or len(tenant) != 1 or not tenant[0]["required"]:
-        raise ValueError(f"{route}: expected a single required gateway tenant header")
-    schema = tenant[0]["schema"]
-    validator = OAS30WriteValidator(schema)
-    if schema.get("pattern") != "^[A-Za-z0-9_.-]{1,128}$":
-        raise ValueError(f"{route}: tenant header must use the business ID format")
-    for good in [tenant[0]["example"], "T_a.0-z", "a"*128]:
-        validator.validate(good)
-    for bad in ["", " ", "tenant,tenant", "租户", "a/b", "a"*129, ["demo", "demo"]]:
-        if validator.is_valid(bad):
-            raise ValueError(f"{route}: invalid tenant header accepted by schema")
-    media = local_schema(spec, op["responses"]["400"])["content"]["application/json"]
-    if media["examples"]["invalidTenantHeader"]["value"] != {"code": "INVALID_TENANT_HEADER"}:
-        raise ValueError(f"{route}: missing invalid tenant error")
+    if headers or op.get("security"):
+        raise ValueError(f"{route}: machine writes must accept JSON without request identity headers")
     if route == SYNC:
         missing = local_schema(spec, op["responses"]["404"])["content"]["application/json"]
         error = missing["examples"]["invisibleTask"]["value"]

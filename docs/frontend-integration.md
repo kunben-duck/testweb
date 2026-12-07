@@ -5,7 +5,7 @@
 流式事件的事实源、批量落库、Redis 跨实例扇出、WebSocket 队列及跨浏览器恢复原理，参见
 [Chat 流式输出、断点续传与跨浏览器恢复设计](architecture/chat-streaming-and-resume.md)。
 
-智能工作台的[前端手册](architecture/workbench/workbench-frontend-integration.md)与[前端 Swagger](openapi/workbench-frontend-v1.json)描述任务目标契约。工作台用户请求（含订阅）复用对话的 `AuthContextProvider` Bean；无需工作台专用身份接口。不要在浏览器发送 `X-Tenant-Id`：只有网关向机器建单和同步接口注入此头，它不能选择用户的租户。控制走已关联会话的 Runs，受理不等于状态迁移。任务 topic 用 feedSeq、展开的步骤用本步 outputSeq，WS/SSE 同范围恢复；Run 保留自己的游标。卡片只从授权步骤帧和 Parts 读取。
+智能工作台的[前端手册](architecture/workbench/workbench-frontend-integration.md)与[前端 Swagger](openapi/workbench-frontend-v1.json)描述任务目标契约。工作台用户请求（含订阅）复用对话的 `AuthContextProvider` Bean；无需工作台专用身份接口。浏览器身份由登录上下文提供。机器建单和同步的租户由服务端配置，调用方无需传租户头。控制走已关联会话的 Runs，受理不等于状态迁移。任务 topic 用 feedSeq、展开的步骤用本步 outputSeq，WS/SSE 同范围恢复；Run 保留自己的游标。卡片只从授权步骤帧和 Parts 读取。
 
 聊天公开接口的 OpenAPI 3.0.3 定义见
 [FinanceEX ChatService OpenAPI](openapi/financeex-chatservice-v1.yaml)。Swagger 文档中的命名 examples

@@ -50,14 +50,14 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
     }
 
     @Transactional
-    public ObjectNode append(WorkbenchTaskAccess.Caller caller, String taskId, ObjectNode body) {
+    public ObjectNode append(String tenant, String taskId, ObjectNode body) {
         Key k = key(taskId, body);
         boolean taskScope = k.stepId() == null;
-        var task = writes.lockTask(caller.tenant(), taskId, taskScope);
+        var task = writes.lockTask(tenant, taskId, taskScope);
         if (task == null) throw WorkbenchTaskJson.missing();
         var step = taskScope ? null : writes.lockStep(taskId, k.stepId());
         if (!taskScope && step == null) throw WorkbenchTaskJson.missing();
-        var scope = new WorkbenchStepCards.Scope(caller.tenant(), taskId, k.stepId(), task, step);
+        var scope = new WorkbenchStepCards.Scope(tenant, taskId, k.stepId(), task, step);
         var cards = new WorkbenchStepCards(reads, json, scope);
         var op = writes.lockOperation(k);
         String hash = json.hash(body);
@@ -80,7 +80,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         if (!op.ownedBy(k.scope(), k.stepId(), k.agentId(), k.assignment())) throw WorkbenchTaskJson.conflict("OPERATION_MISMATCH");
         if (!op.accepts(task.status(), step == null ? null : step.status())) throw WorkbenchTaskJson.conflict("OPERATION_CLOSED");
         if (k.firstFrame() != op.expectedFrame()) throw new WorkbenchTaskFault(409, "FRAME_GAP", op.expectedFrame());
-        return appendNew(new Pending(k, scope, cards, op, hash), frames(body), caller.tenant());
+        return appendNew(new Pending(k, scope, cards, op, hash), frames(body), tenant);
     }
 
     private Key key(String id, ObjectNode body) {

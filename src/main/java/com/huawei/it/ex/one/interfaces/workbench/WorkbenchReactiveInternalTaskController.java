@@ -4,7 +4,6 @@
 
 package com.huawei.it.ex.one.interfaces.workbench;
 
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskAccess;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskCreation;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskIngress;
@@ -31,29 +30,24 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnProperty(prefix = "financeex.workbench", name = "enabled", havingValue = "true")
 public class WorkbenchReactiveInternalTaskController extends WorkbenchTaskHttpErrors {
     private final WorkbenchInternalTaskController.Input input;
-    private final WorkbenchTaskAccess access;
     private final WorkbenchTaskCreation creation;
     private final WorkbenchTaskIngress ingress;
-    public WorkbenchReactiveInternalTaskController(WorkbenchInternalTaskController.Input input, WorkbenchTaskAccess access, WorkbenchTaskCreation creation,
-                                          WorkbenchTaskIngress ingress) {
+    public WorkbenchReactiveInternalTaskController(WorkbenchInternalTaskController.Input input, WorkbenchTaskCreation creation,
+            WorkbenchTaskIngress ingress) {
         this.input = input;
-        this.access = access;
         this.creation = creation;
         this.ingress = ingress;
     }
     @PostMapping(consumes = "application/json")
     public Mono<ResponseEntity<ObjectNode>> create(ServerHttpRequest request) {
-        return caller(request).flatMap(caller -> body(request).map(body -> {
-            var result = creation.create(caller, body);
+        return body(request).map(body -> {
+            var result = creation.create(body);
             return ResponseEntity.status(result.created() ? 201 : 200).body(result.response());
-        }));
+        });
     }
     @PostMapping(path = "/{taskId}/sync", consumes = "application/json")
     public Mono<ObjectNode> sync(@PathVariable String taskId, ServerHttpRequest request) {
-        return caller(request).flatMap(caller -> body(request).map(body -> ingress.sync(caller, taskId, body)));
-    }
-    private Mono<WorkbenchTaskAccess.Caller> caller(ServerHttpRequest request) {
-        return Mono.fromSupplier(() -> access.authenticate(request.getHeaders().get(WorkbenchTaskAccess.TENANT_HEADER)));
+        return body(request).map(body -> ingress.sync(taskId, body));
     }
     private Mono<ObjectNode> body(ServerHttpRequest request) {
         if (request.getHeaders().getContentLength() > input.limit()) return Mono.error(new WorkbenchTaskFault(413, "BATCH_TOO_LARGE"));

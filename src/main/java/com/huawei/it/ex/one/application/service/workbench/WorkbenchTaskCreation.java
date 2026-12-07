@@ -43,13 +43,14 @@ public class WorkbenchTaskCreation {
     }
 
     @Transactional
-    public Result create(WorkbenchTaskAccess.Caller caller, ObjectNode body) {
+    public Result create(ObjectNode body) {
+        String tenant = access.machineTenant();
         WorkbenchTaskJson.only(body, FIELDS);
-        var task = build(caller.tenant(), body);
+        var task = build(tenant, body);
         if (body.has("participants")) {
             WorkbenchSnapshotFields.names(body, "participants");
         }
-        var context = verifiedContext(caller, body, task);
+        var context = verifiedContext(tenant, body, task);
         String hash = fingerprint(body, context);
         var prior = store.creationReceipt(task);
         if (prior != null) {
@@ -120,7 +121,7 @@ public class WorkbenchTaskCreation {
         return row;
     }
 
-    private ObjectNode verifiedContext(WorkbenchTaskAccess.Caller caller, ObjectNode body, Map<String, Object> task) {
+    private ObjectNode verifiedContext(String tenant, ObjectNode body, Map<String, Object> task) {
         if ("PRODUCT".equals(task.get("creator_type"))) {
             if (!task.get("app_id").equals(task.get("creator_id"))) throw WorkbenchTaskJson.denied();
         } else if (!"USER".equals(task.get("creator_type"))) {
@@ -135,7 +136,7 @@ public class WorkbenchTaskCreation {
         if (!"USER".equals(task.get("creator_type")) || !task.get("owner_id").equals(task.get("creator_id"))) {
             throw WorkbenchTaskJson.denied();
         }
-        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), caller, (String) task.get("app_id"),
+        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), tenant, (String) task.get("app_id"),
                 (String) task.get("responsible_agent_id"), (String) task.get("owner_id"));
     }
 

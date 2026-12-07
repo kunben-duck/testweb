@@ -14,21 +14,25 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class WorkbenchTaskIngress {
+    private final WorkbenchTaskAccess access;
     private final WorkbenchTaskStateChanges changes;
     private final WorkbenchTaskOutputs outputs;
     private final MeterRegistry metrics;
-    public WorkbenchTaskIngress(WorkbenchTaskStateChanges changes, WorkbenchTaskOutputs outputs, ObjectProvider<MeterRegistry> registries) {
+    public WorkbenchTaskIngress(WorkbenchTaskAccess access, WorkbenchTaskStateChanges changes,
+            WorkbenchTaskOutputs outputs, ObjectProvider<MeterRegistry> registries) {
+        this.access = access;
         this.changes = changes;
         this.outputs = outputs;
         this.metrics = registries.getIfAvailable();
     }
-    public ObjectNode sync(WorkbenchTaskAccess.Caller caller, String taskId, ObjectNode body) {
+    public ObjectNode sync(String taskId, ObjectNode body) {
+        String tenant = access.machineTenant();
         if (body.has("changes") && body.has("frames")) throw WorkbenchTaskJson.bad("MIXED_BATCH");
         String kind = WorkbenchTaskJson.text(body, "kind", 32);
         if (!"STATE_CHANGE".equals(kind) && !"OUTPUT_FRAMES".equals(kind)) throw WorkbenchTaskJson.bad("kind");
         Timer.Sample sample = metrics == null ? null : Timer.start(metrics);
         try {
-            return "STATE_CHANGE".equals(kind) ? changes.sync(caller, taskId, body) : outputs.append(caller, taskId, body);
+            return "STATE_CHANGE".equals(kind) ? changes.sync(tenant, taskId, body) : outputs.append(tenant, taskId, body);
         } catch (WorkbenchTaskFault ex) {
             if (metrics != null) metrics.counter("workbench.sync.rejections", "status", Integer.toString(ex.status())).increment();
             throw ex;

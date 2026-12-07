@@ -6,8 +6,6 @@ package com.huawei.it.ex.one.interfaces.workbench;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -16,12 +14,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchAgentSkills;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskAccess;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskCreation;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskIngress;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -30,7 +25,7 @@ import jakarta.servlet.ServletInputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.DelegatingServletInputStream;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -38,7 +33,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.io.ByteArrayInputStream;
-import java.util.List;
 
 class WorkbenchHttpTest {
     private final WorkbenchTaskCreation creation = mock(WorkbenchTaskCreation.class);
@@ -49,11 +43,9 @@ class WorkbenchHttpTest {
     @BeforeEach
     void setup() {
         var properties = new WorkbenchProperties();
-        properties.setEnabled(true);
         properties.setMaxBatchBytes(32);
-        var access = new WorkbenchTaskAccess(properties, new WorkbenchTaskJson(mapper), new WorkbenchAgentSkills(properties));
         mvc = MockMvcBuilders.standaloneSetup(new WorkbenchInternalTaskController(
-                new WorkbenchInternalTaskController.Input(mapper, properties), creation, ingress, access)).build();
+                new WorkbenchInternalTaskController.Input(mapper, properties), creation, ingress)).build();
     }
 
     @Test
@@ -72,39 +64,29 @@ class WorkbenchHttpTest {
     }
 
     @ParameterizedTest
-    @MethodSource("com.huawei.it.ex.one.interfaces.workbench.WorkbenchTenantHeaderCases#invalidHeaders")
-    void invalidTenantRejectedBeforeParsingOnBothRoutes(List<String> values) throws Exception {
-        for (var path : List.of("/v1/internal/tasks", "/v1/internal/tasks/T/sync")) {
-            var request = post(path).contentType(MediaType.APPLICATION_JSON).content("x".repeat(33))
-                    .header("X-Task-Client", "product").header("Authorization", "Bearer ignored");
-            values.forEach(value -> request.header(WorkbenchTenantHeaderCases.HEADER, value));
-            mvc.perform(request).andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code").value("INVALID_TENANT_HEADER"));
+    @ValueSource(booleans = {false, true})
+    void dispatchesBothRoutesIndependentlyOfTenantHeaders(boolean sendHeaders) throws Exception {
+        var payload = mapper.createObjectNode().put("key", "value");
+        var response = mapper.createObjectNode().put("taskId", "T");
+        when(creation.create(payload)).thenReturn(new WorkbenchTaskCreation.Result(true, response),
+                new WorkbenchTaskCreation.Result(false, response));
+        when(ingress.sync("T", payload)).thenReturn(response);
+        var create = post("/v1/internal/tasks").contentType(MediaType.APPLICATION_JSON).content(payload.toString());
+        var sync = post("/v1/internal/tasks/T/sync").contentType(MediaType.APPLICATION_JSON).content(payload.toString());
+        if (sendHeaders) {
+            create.header("X-Tenant-Id", "other", "ignored");
+            sync.header("X-Tenant-Id", "other", "ignored");
         }
-        verifyNoInteractions(creation, ingress);
+        mvc.perform(create).andExpect(status().isCreated()).andExpect(jsonPath("$.taskId").value("T"));
+        mvc.perform(create).andExpect(status().isOk()).andExpect(jsonPath("$.taskId").value("T"));
+        mvc.perform(sync).andExpect(status().isOk()).andExpect(jsonPath("$.taskId").value("T"));
     }
 
     @Test
-    void forwardsTenantFromHeaderOnBothRoutesWithoutCallerAdapter() throws Exception {
-        when(creation.create(any(), any())).thenAnswer(i -> new WorkbenchTaskCreation.Result(true,
-                mapper.createObjectNode().put("tenant", i.<WorkbenchTaskAccess.Caller>getArgument(0).tenant())));
-        when(ingress.sync(any(), eq("T"), any())).thenAnswer(i ->
-                mapper.createObjectNode().put("tenant", i.<WorkbenchTaskAccess.Caller>getArgument(0).tenant()));
-        mvc.perform(post("/v1/internal/tasks").contentType(MediaType.APPLICATION_JSON)
-                .header(WorkbenchTenantHeaderCases.HEADER, "A-1.z_9").content("{}"))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.tenant").value("A-1.z_9"));
+    void enforcesBodyLimitsAndRejectsDuplicateKeysBeforeDispatch() throws Exception {
         mvc.perform(post("/v1/internal/tasks/T/sync").contentType(MediaType.APPLICATION_JSON)
-                .header(WorkbenchTenantHeaderCases.HEADER, "B").content("{}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.tenant").value("B"));
-    }
-
-    @Test
-    void validTenantDoesNotBypassBodyLimitsOrDuplicateKeyCheck() throws Exception {
-        mvc.perform(post("/v1/internal/tasks/T/sync").contentType(MediaType.APPLICATION_JSON)
-                .header(WorkbenchTenantHeaderCases.HEADER, "tenant")
                 .content(" ".repeat(33))).andExpect(status().isPayloadTooLarge());
         mvc.perform(post("/v1/internal/tasks").contentType(MediaType.APPLICATION_JSON)
-                .header(WorkbenchTenantHeaderCases.HEADER, "tenant")
                 .content("{\"x\":0,\"x\":1}")).andExpect(status().isBadRequest());
         verifyNoInteractions(creation, ingress);
     }

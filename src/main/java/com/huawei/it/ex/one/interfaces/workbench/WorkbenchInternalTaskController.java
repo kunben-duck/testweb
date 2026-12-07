@@ -5,7 +5,6 @@
 package com.huawei.it.ex.one.interfaces.workbench;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskAccess;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskCreation;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskIngress;
@@ -26,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
-import java.util.Collections;
 
 @RestController
 @RequestMapping("/v1/internal/tasks")
@@ -36,28 +34,19 @@ public class WorkbenchInternalTaskController extends WorkbenchTaskHttpErrors {
     private final Input input;
     private final WorkbenchTaskCreation creation;
     private final WorkbenchTaskIngress ingress;
-    private final WorkbenchTaskAccess access;
-    public WorkbenchInternalTaskController(Input input, WorkbenchTaskCreation creation, WorkbenchTaskIngress ingress, WorkbenchTaskAccess access) {
+    public WorkbenchInternalTaskController(Input input, WorkbenchTaskCreation creation, WorkbenchTaskIngress ingress) {
         this.input = input;
         this.creation = creation;
         this.ingress = ingress;
-        this.access = access;
     }
     @PostMapping(consumes = "application/json")
     public ResponseEntity<ObjectNode> create(HttpServletRequest request) throws IOException {
-        var caller = caller(request);
-        var result = creation.create(caller, input.read(request));
+        var result = creation.create(input.read(request));
         return ResponseEntity.status(result.created() ? 201 : 200).body(result.response());
     }
     @PostMapping(path = "/{taskId}/sync", consumes = "application/json")
     public ObjectNode sync(@PathVariable String taskId, HttpServletRequest request) throws IOException {
-        var caller = caller(request);
-        return ingress.sync(caller, taskId, input.read(request));
-    }
-
-    private WorkbenchTaskAccess.Caller caller(HttpServletRequest request) {
-        var headers = request.getHeaders(WorkbenchTaskAccess.TENANT_HEADER);
-        return access.authenticate(headers == null ? null : Collections.list(headers));
+        return ingress.sync(taskId, input.read(request));
     }
 
     @org.springframework.stereotype.Component

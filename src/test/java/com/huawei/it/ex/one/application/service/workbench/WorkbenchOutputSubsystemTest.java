@@ -58,7 +58,7 @@ class WorkbenchOutputSubsystemTest {
     private final Task task = new Task("app", "A", "RUNNING", 1, 7, 5, "owner", 5);
     private final Step step = new Step("WAITING_HUMAN", 7, "[{\"id\":\"A\"}]", 1, null);
     private final UserContext viewer = new UserContext("tenant", "viewer", "viewer");
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("tenant");
+    private static final String TENANT = "tenant";
 
     @BeforeEach
     void setUp() {
@@ -85,7 +85,7 @@ class WorkbenchOutputSubsystemTest {
         when(write.lockStep("T", "S")).thenReturn(new Step("RUNNING", 7, step.executors(), 1, null));
         var op = new WorkbenchTaskOperation("STEP", "S", "A", 1, "RUNNING", 0, 0, "{}");
         when(write.lockOperation(any())).thenReturn(null, op);
-        assertThat(outputs.append(caller, "T", body).toString()).isEqualTo("{\"lastAcceptedFrameNo\":\"1\",\"lastOutputSeq\":\"7\"}");
+        assertThat(outputs.append(TENANT, "T", body).toString()).isEqualTo("{\"lastAcceptedFrameNo\":\"1\",\"lastOutputSeq\":\"7\"}");
         var order = inOrder(write);
         order.verify(write).lockTask("tenant", "T", false);
         order.verify(write).lockStep("T", "S");
@@ -107,7 +107,7 @@ class WorkbenchOutputSubsystemTest {
         var body = input();
         body.putArray("frames").addObject().put("content", "done").put("endFlag", true);
         when(write.lockOperation(any())).thenReturn(new WorkbenchTaskOperation("TASK", null, "A", 1, "RUNNING", 0, 0, "{}"));
-        assertThat(outputs.append(caller, "T", body)).isEqualTo(j.read("""
+        assertThat(outputs.append(TENANT, "T", body)).isEqualTo(j.read("""
             {"lastAcceptedFrameNo":"1","lastOutputSeq":"7","lastFeedSeq":"9"}
             """));
         var batch = ArgumentCaptor.forClass(WorkbenchOutputWriter.Batch.class);
@@ -126,11 +126,11 @@ class WorkbenchOutputSubsystemTest {
         when(write.lockOperation(any())).thenReturn(new WorkbenchTaskOperation("TASK", null, "A", 1, "INTERRUPTED", 3, 30, "{}"));
         String ack = "{\"lastAcceptedFrameNo\":\"1\",\"lastOutputSeq\":\"0\",\"lastFeedSeq\":\"1\"}";
         when(write.receipt(any())).thenReturn(new WorkbenchOutputWriter.Receipt(j.hash(body), ack));
-        assertThat(outputs.append(caller, "T", body)).isEqualTo(j.read(ack));
+        assertThat(outputs.append(TENANT, "T", body)).isEqualTo(j.read(ack));
         body.withArray("frames").addObject().put("content", "different");
-        assertThatThrownBy(() -> outputs.append(caller, "T", body)).hasMessage("BATCH_CONFLICT");
-        assertThatThrownBy(() -> outputs.append(caller, "T", body.put("agentId", "B"))).hasMessage("STALE_ASSIGNMENT");
-        assertThatThrownBy(() -> outputs.append(caller, "T", body.put("assignmentVersion", "2"))).hasMessage("OPERATION_MISMATCH");
+        assertThatThrownBy(() -> outputs.append(TENANT, "T", body)).hasMessage("BATCH_CONFLICT");
+        assertThatThrownBy(() -> outputs.append(TENANT, "T", body.put("agentId", "B"))).hasMessage("STALE_ASSIGNMENT");
+        assertThatThrownBy(() -> outputs.append(TENANT, "T", body.put("assignmentVersion", "2"))).hasMessage("OPERATION_MISMATCH");
         verify(write, never()).insertBatch(any());
     }
 
@@ -148,7 +148,7 @@ class WorkbenchOutputSubsystemTest {
         when(write.lockOperation(any())).thenReturn(null, op);
         assertForeignBatchRejected(body, taskScope);
 
-        var ack = outputs.append(caller, "T", body);
+        var ack = outputs.append(TENANT, "T", body);
         var saved = ArgumentCaptor.forClass(WorkbenchOutputWriter.Batch.class);
         verify(write).insertBatch(saved.capture());
         verify(signals).changed("T", taskScope ? null : "s:S");
@@ -159,7 +159,7 @@ class WorkbenchOutputSubsystemTest {
         clearInvocations(write, read, signals);
 
         assertForeignBatchRejected(body, taskScope);
-        assertThat(outputs.append(caller, "T", body)).isEqualTo(ack);
+        assertThat(outputs.append(TENANT, "T", body)).isEqualTo(ack);
         verify(write).lockTask("tenant", "T", taskScope);
         if (!taskScope) verify(write).lockStep("T", "S");
         verify(write).lockOperation(any());
@@ -169,7 +169,7 @@ class WorkbenchOutputSubsystemTest {
     }
 
     private void assertForeignBatchRejected(ObjectNode body, boolean taskScope) {
-        var foreign = new WorkbenchTaskAccess.Caller("other");
+        var foreign = "other";
         assertThatThrownBy(() -> outputs.append(foreign, "T", body)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
                 e -> {
                     assertThat(e.status()).isEqualTo(404);
@@ -182,9 +182,9 @@ class WorkbenchOutputSubsystemTest {
 
     @Test
     void unassignedAgentCannotStartTaskOutputAndOldGenerationCannotReserveAnOperation() {
-        assertThatThrownBy(() -> outputs.append(caller, "T", input().put("agentId", "B")))
+        assertThatThrownBy(() -> outputs.append(TENANT, "T", input().put("agentId", "B")))
                 .hasMessage("TASK_ACCESS_DENIED");
-        assertThatThrownBy(() -> outputs.append(caller, "T", input().put("assignmentVersion", "2")))
+        assertThatThrownBy(() -> outputs.append(TENANT, "T", input().put("assignmentVersion", "2")))
                 .hasMessage("STALE_ASSIGNMENT");
         verify(write, never()).reserve(any());
         verify(write, never()).insertBatch(any());

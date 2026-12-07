@@ -56,7 +56,7 @@ class WorkbenchWriteTransactionTest {
     private static final String TERMINATE = """
             {"type":"task.updated","data":{"status":"TERMINATED"}}""";
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("demo");
+    private static final String TENANT = "demo";
     private WorkbenchMonthlyClosePostgresFixture pg;
     private SqlSessionFactory sessions;
     private JdbcTemplate jdbc;
@@ -102,8 +102,8 @@ class WorkbenchWriteTransactionTest {
             body.putObject("creator").put("type", "USER").put("id", "owner").put("name", "Owner");
         }
         try (var winner = sessions.openSession(false)) {
-            var first = services(winner).creation.create(caller, body);
-            var retry = contend(winner, s -> services(s).creation.create(caller, body.deepCopy()));
+            var first = services(winner).creation.create(body);
+            var retry = contend(winner, s -> services(s).creation.create(body.deepCopy()));
             assertThat(first.created()).isTrue();
             assertThat(retry.created()).isFalse();
             assertThat(retry.response()).isEqualTo(first.response());
@@ -120,11 +120,11 @@ class WorkbenchWriteTransactionTest {
         var a = batch("first", 1, START);
         var b = batch("second", 1, START);
         try (var winner = sessions.openSession(false)) {
-            var ack = services(winner).state.sync(caller, id, a);
+            var ack = services(winner).state.sync(TENANT, id, a);
             var code = contend(winner, s -> {
-                assertThatThrownBy(() -> services(s).state.sync(caller, id, b)).hasMessage("STALE_TASK_VERSION");
+                assertThatThrownBy(() -> services(s).state.sync(TENANT, id, b)).hasMessage("STALE_TASK_VERSION");
                 s.rollback(true);
-                return services(s).state.sync(caller, id, a);
+                return services(s).state.sync(TENANT, id, a);
             });
             assertThat(code).isEqualTo(ack);
         }
@@ -222,7 +222,7 @@ class WorkbenchWriteTransactionTest {
         openOperation(id);
         try (var winner = sessions.openSession(false)) {
             var ack = tail(winner, id);
-            contend(winner, s -> services(s).state.sync(caller, id, batch("stop", 2, TERMINATE)));
+            contend(winner, s -> services(s).state.sync(TENANT, id, batch("stop", 2, TERMINATE)));
             assertThat(ack.path("lastAcceptedFrameNo").asText()).isEqualTo("2");
         }
         assertLedger(id, 3);
@@ -235,7 +235,7 @@ class WorkbenchWriteTransactionTest {
         String id = runningStep();
         openOperation(id);
         try (var winner = sessions.openSession(false)) {
-            services(winner).state.sync(caller, id, batch("stop", 2, TERMINATE));
+            services(winner).state.sync(TENANT, id, batch("stop", 2, TERMINATE));
             contend(winner, s -> {
                 assertThatThrownBy(() -> tail(s, id)).hasMessage("OPERATION_CLOSED");
                 s.rollback(true);
@@ -269,8 +269,8 @@ class WorkbenchWriteTransactionTest {
         first.putObject("taskContext").put("amount", 1);
         var retry = first.deepCopy();
         retry.withObject("/taskContext").put("amount", 1.0);
-        var initial = tx(s -> services(s).creation.create(caller, first));
-        var replay = tx(s -> services(s).creation.create(caller, retry));
+        var initial = tx(s -> services(s).creation.create(first));
+        var replay = tx(s -> services(s).creation.create(retry));
         assertThat(replay.created()).isFalse();
         assertThat(replay.response()).isEqualTo(initial.response());
     }
@@ -306,7 +306,7 @@ class WorkbenchWriteTransactionTest {
         };
         var outputs = new WorkbenchTaskOutputs(mapper, mapper, display, json, new WorkbenchProperties(),
                 mock(WorkbenchTaskSignals.class));
-        return outputs.append(caller, id, body);
+        return outputs.append(TENANT, id, body);
     }
 
     // The winner has written but not committed. Observe the exact server-side wait edge before releasing it.
@@ -467,11 +467,11 @@ class WorkbenchWriteTransactionTest {
     }
 
     private String createId() {
-        return tx(s -> services(s).creation.create(caller, createBody(uuid())).response().path("taskId").textValue());
+        return tx(s -> services(s).creation.create(createBody(uuid())).response().path("taskId").textValue());
     }
 
     private void sync(String id, ObjectNode b) {
-        tx(s -> services(s).state.sync(caller, id, b));
+        tx(s -> services(s).state.sync(TENANT, id, b));
     }
 
     private <T> T tx(Function<SqlSession, T> body) {
@@ -487,6 +487,7 @@ class WorkbenchWriteTransactionTest {
         var ledger = new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json);
         var extensions = new WorkbenchTaskExtensions(store, json);
         var access = mock(WorkbenchTaskAccess.class);
+        when(access.machineTenant()).thenReturn(TENANT);
         // The race starts after successful identity verification; do not simulate authentication over the network.
         when(access.verify(anyString(), any(), anyString(), anyString(), anyString())).thenAnswer(i -> json.object()
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")

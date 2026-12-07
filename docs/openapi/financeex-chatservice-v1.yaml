@@ -14,7 +14,7 @@ info:
     `ApiErrorResponse.code=ACCESS_DENIED`，调用方必须同时检查响应体结构。
 
     工作台用户入口复用对话的 AuthContextProvider Bean，不信任浏览器租户头；任务归属和成员权限仍按解析出的租户、用户校验。默认 1111 仅供本地调试。
-    仅工作台机器建单和同步要求网关注入单个 X-Tenant-Id；不属于此公开路径表，完整契约见
+    工作台机器建单和同步使用服务端配置租户。两个内部接口的完整契约见
     [工作台 OpenAPI](workbench-tasks-v1.json)。
 
     `Cookie` 仅在标注的入口作为请求头内存透传给可信下游。不得把 Cookie、Token 或其他凭据

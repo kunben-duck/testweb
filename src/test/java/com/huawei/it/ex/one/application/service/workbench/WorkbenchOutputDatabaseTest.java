@@ -41,7 +41,7 @@ class WorkbenchOutputDatabaseTest {
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(mapper);
     private final UserContext owner = new UserContext("t", "owner", "owner");
     private final UserContext member = new UserContext("t", "member", "member");
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("t");
+    private static final String TENANT = "t";
 
     @Test
     void independentTransactionsLockOnlyTheirOwnStepAndKeepDurableRightsAfterExpiry() throws Exception {
@@ -57,7 +57,7 @@ class WorkbenchOutputDatabaseTest {
                     .put("url", "https://app.example/bill?id=1").putArray("visibleUserIds").add("member");
             ObjectNode ack;
             try (var s = factory.openSession(false)) {
-                ack = service(s).append(caller, "T", first);
+                ack = service(s).append(TENANT, "T", first);
                 s.commit();
             }
             try (var s = factory.openSession(false)) {
@@ -73,7 +73,7 @@ class WorkbenchOutputDatabaseTest {
                 for (int i = 0; i < 7; i++) remove.withArray("frames").addObject().put("content", "x");
                 remove.withArray("frames").addObject().put("type", "workbench.step_card").put("cardId", "invoice")
                         .put("purpose", "SAAS").put("action", "REMOVE");
-                outputs.append(caller, "T", remove);
+                outputs.append(TENANT, "T", remove);
                 s.commit();
             }
             try (var s = factory.openSession(false)) {
@@ -82,7 +82,7 @@ class WorkbenchOutputDatabaseTest {
             }
             try (var s = factory.openSession(false)) {
                 var outputs = service(s);
-                assertThat(outputs.append(caller, "T", first)).isEqualTo(ack);
+                assertThat(outputs.append(TENANT, "T", first)).isEqualTo(ack);
                 var query = queries(s, outputs);
                 var page = query.process(member, "T", "S", null, 1);
                 assertThat(page.toString()).doesNotContain("bill?id=1", "invoice");
@@ -116,7 +116,7 @@ class WorkbenchOutputDatabaseTest {
                     .put("action", "REMOVE");
             frames.add(human("round2", "Second"));
             try (var session = factory.openSession(false)) {
-                service(session).append(caller, "T", first);
+                service(session).append(TENANT, "T", first);
                 session.commit();
             }
             String records = "select * from fin_ex_wb_task_human_card_t order by first_output_seq";

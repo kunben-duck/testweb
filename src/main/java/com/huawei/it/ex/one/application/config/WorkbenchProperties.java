@@ -9,11 +9,14 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Component
 @ConfigurationProperties("financeex.workbench")
 public class WorkbenchProperties {
+    private static final Pattern TENANT_ID = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
     private boolean enabled;
+    private String defaultTenantId = "1111";
     private String signingKey;
     private Map<String, Map<String, String>> agentSkillMappings = Map.of();
     private int maxBatchBytes = 5 * 1024 * 1024;
@@ -25,6 +28,14 @@ public class WorkbenchProperties {
         maxOperationBytes = bytes;
     }
     private Duration replayRetention = Duration.ofHours(24);
+
+    public String getDefaultTenantId() { return defaultTenantId; }
+    public void setDefaultTenantId(String tenantId) {
+        if (tenantId == null || !TENANT_ID.matcher(tenantId).matches()) {
+            throw new IllegalArgumentException("Invalid financeex.workbench.default-tenant-id");
+        }
+        this.defaultTenantId = tenantId;
+    }
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }

@@ -23,7 +23,6 @@ import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskAccess;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskCreation;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskOutputs;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskStateChanges;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -102,9 +101,7 @@ class WorkbenchWiringTest {
             assertWrite(ctx.getBean(WorkbenchTaskOutputs.class), "append");
             assertWrite(ctx.getBean(WorkbenchTaskChatBinding.class), "admit");
             var access = ctx.getBean(WorkbenchTaskAccess.class);
-            assertThat(access.authenticate(List.of("tenant")).tenant()).isEqualTo("tenant");
-            assertThatThrownBy(() -> access.authenticate(List.of())).isInstanceOf(WorkbenchTaskFault.class)
-                    .hasMessage("INVALID_TENANT_HEADER");
+            assertThat(access.machineTenant()).isEqualTo("1111");
             assertThatThrownBy(() -> ctx.getBean(WorkbenchIdentityTrust.class).requireUser()).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
             verifyNoInteractions(ctx.getBean(WorkbenchMapper.class), ctx.getBean(WorkbenchOutputMapper.class));
         });
@@ -124,12 +121,12 @@ class WorkbenchWiringTest {
     }
 
     @Test
-    void reactiveEntryFollowsFeatureFlagAndUsesTenantHeaderWithoutEnterpriseAdapter() {
-        reactive.withPropertyValues("financeex.workbench.enabled=true").run(ctx -> {
+    void reactiveEntryFollowsFeatureFlagAndUsesDeploymentTenant() {
+        reactive.withPropertyValues("financeex.workbench.enabled=true", "financeex.workbench.default-tenant-id=reactive").run(ctx -> {
             assertThat(ctx).hasNotFailed().hasSingleBean(WorkbenchReactiveInternalTaskController.class)
                     .doesNotHaveBean(WorkbenchInternalTaskController.class);
             assertThat(ctx).doesNotHaveBean(WorkbenchAuthorizationPort.class);
-            assertThat(ctx.getBean(WorkbenchTaskAccess.class).authenticate(List.of("reactive")).tenant()).isEqualTo("reactive");
+            assertThat(ctx.getBean(WorkbenchTaskAccess.class).machineTenant()).isEqualTo("reactive");
         });
         reactive.run(ctx -> assertThat(ctx).hasNotFailed().doesNotHaveBean(WorkbenchTaskController.class)
                 .doesNotHaveBean(WorkbenchReactiveInternalTaskController.class).doesNotHaveBean("workbenchTaskTopicSubscriptions"));

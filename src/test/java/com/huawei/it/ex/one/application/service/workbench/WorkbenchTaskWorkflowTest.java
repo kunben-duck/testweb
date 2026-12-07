@@ -30,12 +30,13 @@ import java.util.Map;
 
 class WorkbenchTaskWorkflowTest {
     private final WorkbenchTaskRepository store = mock(WorkbenchTaskRepository.class);
-    private final WorkbenchTaskAccess.Caller caller = new WorkbenchTaskAccess.Caller("demo");
+    private static final String TENANT = "demo";
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final WorkbenchTaskSignals signals = mock(WorkbenchTaskSignals.class);
     private final WorkbenchTaskLedger ledger = new WorkbenchTaskLedger(store, signals, json);
     private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store,json);
-    private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store,mock(WorkbenchTaskAccess.class),extensions,ledger,json);
+    private final WorkbenchTaskAccess access = mock(WorkbenchTaskAccess.class);
+    private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store,access,extensions,ledger,json);
     private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store,ledger,extensions,new WorkbenchPlanChanges(store,json),json);
     private Map<String,Object> snapshot;
     private final Map<String,Map<String,Object>> events = new HashMap<>();
@@ -43,6 +44,7 @@ class WorkbenchTaskWorkflowTest {
 
     @BeforeEach
     void storage() {
+        when(access.machineTenant()).thenReturn(TENANT);
         when(store.creationReceipt(any())).thenReturn(null);
         when(store.schema(any())).thenReturn(Map.of("schema_version","1","definition_json","{}"));
         when(store.insertTask(any())).thenAnswer(i -> {snapshot = new HashMap<>(i.<Map<String,Object>>getArgument(0)); return 1;});
@@ -94,17 +96,17 @@ class WorkbenchTaskWorkflowTest {
     @Test
     void creationRetryUsesVersionOneRatherThanLatestState() {
         ObjectNode body = createBody();
-        var initial = create.create(caller,body);
+        var initial = create.create(body);
         assertThat(snapshot.get("plan_start_at")).isEqualTo(Instant.parse("2026-11-30T01:03:00Z"));
         assertThat(snapshot).doesNotContainKeys("create_hash","caller_id","create_ack_json");
         assertThat(initial.created()).isTrue();
         var started = batch("start","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
-        sync.sync(caller,initial.response().path("taskId").textValue(),started);
+        sync.sync(TENANT,initial.response().path("taskId").textValue(),started);
         when(store.creationReceipt(any())).thenReturn(events.get("create:biz-1"));
-        var retry = create.create(caller,body);
+        var retry = create.create(body);
         assertThat(retry.created()).isFalse();
         assertThat(retry.response()).isEqualTo(initial.response());
-        assertThatThrownBy(() -> create.create(caller,body.put("title","不同任务"))).hasMessage("CREATE_KEY_CONFLICT");
+        assertThatThrownBy(() -> create.create(body.put("title","不同任务"))).hasMessage("CREATE_KEY_CONFLICT");
         verify(store).insertTask(any());
     }
 
@@ -112,17 +114,17 @@ class WorkbenchTaskWorkflowTest {
     void foreignTenantCannotReadTheStateAckOrChangeTheTaskBeforeOrAfterItsFirstApplication() {
         var body = createBody();
         body.putArray("participants").addObject().put("id", "reviewer").put("name", "Reviewer");
-        var id = create.create(caller, body).response().required("taskId").textValue();
+        var id = create.create(body).response().required("taskId").textValue();
         var event = batch("start", "1", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
         clearInvocations(store, signals);
         assertForeignStateRejected(id, event);
 
-        var ack = sync.sync(caller, id, event);
+        var ack = sync.sync(TENANT, id, event);
         assertThat(ack.required("taskVersion").textValue()).isEqualTo("2");
         verify(signals).changed(id, null);
         clearInvocations(store, signals);
         assertForeignStateRejected(id, event);
-        assertThat(sync.sync(caller, id, event)).isEqualTo(ack);
+        assertThat(sync.sync(TENANT, id, event)).isEqualTo(ack);
         verify(store).lockTask(Map.of("task_id", id, "tenant_id", "demo"));
         verify(store).findEvent(Map.of("task_id", id, "source_event_id", "start"));
         verifyNoMoreInteractions(store);
@@ -130,7 +132,7 @@ class WorkbenchTaskWorkflowTest {
     }
 
     private void assertForeignStateRejected(String id, ObjectNode event) {
-        var other = new WorkbenchTaskAccess.Caller("other");
+        var other = "other";
         assertThatThrownBy(() -> sync.sync(other, id, event)).isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> {
             assertThat(e.status()).isEqualTo(404);
             assertThat(e.publicResponse()).isEqualTo(Map.of("code", "TASK_RESOURCE_NOT_FOUND"));
@@ -142,21 +144,21 @@ class WorkbenchTaskWorkflowTest {
 
     @Test
     void waitingIsExplicitAndStepRevisionIsOncePerBatch() {
-        var id = create.create(caller,createBody()).response().path("taskId").textValue();
+        var id = create.create(createBody()).response().path("taskId").textValue();
         var plan = batch("start","1","""
                 [{"type":"task.updated","data":{"status":"RUNNING"}},
                  {"type":"step.upsert","data":{"stepId":"s1","title":"核差","sortOrder":1,"status":"RUNNING"}},
                  {"type":"step.updated","data":{"stepId":"s1","description":"核差说明"}}]
                 """);
-        sync.sync(caller,id,plan);
+        sync.sync(TENANT,id,plan);
         assertThat(steps.get("s1").get("step_version")).isEqualTo(1L);
         var waiting = batch("wait-1","2","""
                 [{"type":"step.updated","data":{"stepId":"s1","status":"WAITING_HUMAN"}}]
                 """);
-        var ack = sync.sync(caller,id,waiting);
+        var ack = sync.sync(TENANT,id,waiting);
         var publicChanges = json.parse((String)events.get("wait-1").get("changes_json"));
         assertThat(publicChanges.path(0).at("/data/waitEventId").textValue()).isEqualTo("wait-1");
-        assertThat(sync.sync(caller,id,waiting)).isEqualTo(ack);
+        assertThat(sync.sync(TENANT,id,waiting)).isEqualTo(ack);
         assertThat(steps.get("s1").get("step_version")).isEqualTo(2L);
         assertThat(snapshot.get("status")).isEqualTo("RUNNING");
         assertThat(ack.path("taskVersion").textValue()).isEqualTo("3");
@@ -164,8 +166,8 @@ class WorkbenchTaskWorkflowTest {
 
     @Test
     void currentStepExecutorCanReportProgressButCannotEditThePlanOrReassignTheStep() {
-        var id = create.create(caller, createBody()).response().path("taskId").textValue();
-        sync.sync(caller, id, batch("plan", "1", """
+        var id = create.create(createBody()).response().path("taskId").textValue();
+        sync.sync(TENANT, id, batch("plan", "1", """
                 [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
                   "executingAgents":[{"id":"worker","name":"Worker"}]}}]
                 """));
@@ -177,55 +179,55 @@ class WorkbenchTaskWorkflowTest {
                 [{"type":"step.updated","data":{"stepId":"s1","executingAgents":[]}}]
                 """)) {
             var request = batch("report", "2", denied).put("agentId", "worker");
-            assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, request));
+            assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(TENANT, id, request));
         }
         var report = batch("report", "2", """
                 [{"type":"step.updated","data":{"stepId":"s1","summary":"draft"}}]
                 """).put("agentId", "worker");
-        sync.sync(caller, id, report);
+        sync.sync(TENANT, id, report);
         assertThat(steps.get("s1")).containsEntry("summary", "draft").containsEntry("step_version", 2L);
     }
 
     @Test
     void handoffNeedsNoCallerListButNewWritesRequireTheCurrentAgentAndBothVersions() {
-        var id = create.create(caller, createBody()).response().required("taskId").textValue();
+        var id = create.create(createBody()).response().required("taskId").textValue();
         var handoff = batch("move", "1", """
                 [{"type":"task.assigned","data":{"responsibleAgent":{"id":"next","name":"Next"}}}]
                 """);
-        var assigned = sync.sync(caller, id, handoff);
+        var assigned = sync.sync(TENANT, id, handoff);
         assertThat(assigned.required("assignmentVersion").textValue()).isEqualTo("2");
         assertThat(snapshot).containsEntry("responsible_agent_id", "next");
         clearInvocations(store, signals);
         var update = batch("start", "2", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
-        assertFault(409, "STALE_ASSIGNMENT", () -> sync.sync(caller, id, update.deepCopy().put("agentId", "next")));
+        assertFault(409, "STALE_ASSIGNMENT", () -> sync.sync(TENANT, id, update.deepCopy().put("agentId", "next")));
         update.put("assignmentVersion", "2");
-        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, update));
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(TENANT, id, update));
         update.put("agentId", "next");
-        assertFault(409, "STALE_TASK_VERSION", () -> sync.sync(caller, id, update.deepCopy().put("expectedTaskVersion", "1")));
+        assertFault(409, "STALE_TASK_VERSION", () -> sync.sync(TENANT, id, update.deepCopy().put("expectedTaskVersion", "1")));
         verify(store, never()).updateTask(any());
         verify(store, never()).insertEvent(any());
         verify(store, never()).audit(any());
         verifyNoInteractions(signals);
 
-        assertThat(sync.sync(caller, id, update).required("taskVersion").textValue()).isEqualTo("3");
+        assertThat(sync.sync(TENANT, id, update).required("taskVersion").textValue()).isEqualTo("3");
         assertThat(snapshot).containsEntry("status", "RUNNING");
     }
 
     @Test
     void aTaskTransitionToEitherTerminalStateMustCloseItsBatch() {
-        var id = create.create(caller, createBody()).response().path("taskId").textValue();
-        sync.sync(caller, id, batch("start", "1", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]"));
+        var id = create.create(createBody()).response().path("taskId").textValue();
+        sync.sync(TENANT, id, batch("start", "1", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]"));
         for (String terminal : List.of("COMPLETED", "TERMINATED")) {
             var request = batch("end", "2", """
                     [{"type":"task.updated","data":{"status":"%s"}},
                      {"type":"group.upsert","data":{"groupId":"late","title":"Late","sortOrder":1}}]
                     """.formatted(terminal));
-            assertFault(400, "INVALID_TERMINAL_MUST_BE_LAST", () -> sync.sync(caller, id, request));
+            assertFault(400, "INVALID_TERMINAL_MUST_BE_LAST", () -> sync.sync(TENANT, id, request));
             assertThat(events).doesNotContainKey("end");
             assertThat(snapshot).containsEntry("status", "RUNNING").containsEntry("task_version", 2L);
         }
         verify(store, never()).saveGroup(any());
-        sync.sync(caller, id, batch("end", "2", """
+        sync.sync(TENANT, id, batch("end", "2", """
                 [{"type":"group.upsert","data":{"groupId":"g","title":"Review","sortOrder":1}},
                  {"type":"task.updated","data":{"status":"COMPLETED"}}]
                 """));
@@ -233,23 +235,23 @@ class WorkbenchTaskWorkflowTest {
         assertThat(published.at("/0/type").textValue()).isEqualTo("group.upsert");
         assertThat(published.at("/1/type").textValue()).isEqualTo("task.updated");
         var late = batch("late", "3", "[{\"type\":\"group.removed\",\"data\":{\"groupId\":\"g\"}}]");
-        assertFault(409, "TERMINAL", () -> sync.sync(caller, id, late));
+        assertFault(409, "TERMINAL", () -> sync.sync(TENANT, id, late));
     }
 
     @Test
     void malformedKindAndHandoffOrDeleteInTheWrongPositionRemainBadRequests() {
-        var id = create.create(caller, createBody()).response().path("taskId").textValue();
+        var id = create.create(createBody()).response().path("taskId").textValue();
         var unknown = batch("unknown", "1", "[{\"type\":\"group.other.removed\",\"data\":{}}]");
-        assertFault(400, "INVALID_changeType", () -> sync.sync(caller, id, unknown));
+        assertFault(400, "INVALID_changeType", () -> sync.sync(TENANT, id, unknown));
         var handoff = batch("move", "1", """
                 [{"type":"task.assigned","data":{"responsibleAgent":{"id":"next","name":"Next"}}},
                  {"type":"task.updated","data":{"status":"RUNNING"}}]
                 """);
-        assertFault(400, "INVALID_HANDOFF_MUST_BE_LAST", () -> sync.sync(caller, id, handoff));
+        assertFault(400, "INVALID_HANDOFF_MUST_BE_LAST", () -> sync.sync(TENANT, id, handoff));
         var delete = batch("delete", "1", """
                 [{"type":"task.deleted","data":{"requestId":"request"}},{"type":"task.updated","data":{"title":"New"}}]
                 """);
-        assertFault(400, "INVALID_DELETE_MUST_BE_ALONE", () -> sync.sync(caller, id, delete));
+        assertFault(400, "INVALID_DELETE_MUST_BE_ALONE", () -> sync.sync(TENANT, id, delete));
         assertThat(events).containsOnlyKeys("create:biz-1");
     }
 
@@ -262,8 +264,8 @@ class WorkbenchTaskWorkflowTest {
 
     @Test
     void delegatedExecutorMayReportOrderedBusinessActionsOnlyAtCompletion() {
-        var id = create.create(caller, createBody()).response().required("taskId").textValue();
-        sync.sync(caller, id, batch("plan", "1", """
+        var id = create.create(createBody()).response().required("taskId").textValue();
+        sync.sync(TENANT, id, batch("plan", "1", """
                 [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
                  "executingAgents":[{"id":"helper","name":"Helper"}]}}]"""));
         var done = batch("done", "2", """
@@ -271,31 +273,31 @@ class WorkbenchTaskWorkflowTest {
                  "executionDetails":[{"title":"Check"},{"title":"Post","result":"J17"}]}}]""").put("agentId", "helper");
         var early = done.deepCopy();
         ((ObjectNode) early.at("/changes/0/data")).remove("status");
-        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(caller, id, early));
-        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, done.deepCopy().put("agentId", "other")));
+        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(TENANT, id, early));
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(TENANT, id, done.deepCopy().put("agentId", "other")));
         var noSummary = done.deepCopy();
         ((ObjectNode) noSummary.at("/changes/0/data")).remove("summary");
-        assertFault(409, "STEP_NOT_SETTLED", () -> sync.sync(caller, id, noSummary));
-        sync.sync(caller, id, done);
+        assertFault(409, "STEP_NOT_SETTLED", () -> sync.sync(TENANT, id, noSummary));
+        sync.sync(TENANT, id, done);
         assertThat(json.parse((String) steps.get("s1").get("execution_details_json")))
                 .isEqualTo(done.at("/changes/0/data/executionDetails"));
         assertThat((String) events.get("done").get("changes_json")).contains("refresh").doesNotContain("executionDetails", "J17");
         var late = done.deepCopy().put("eventId", "late").put("expectedTaskVersion", "3");
         ((ObjectNode) late.at("/changes/0/data")).putArray("executionDetails");
-        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(caller, id, late));
+        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(TENANT, id, late));
     }
 
     @Test
     void resultLinkIsOptionalAndCanOnlyBeReportedByAnAuthorizedAgentAtCompletion() {
-        String id = create.create(caller, createBody()).response().required("taskId").textValue();
+        String id = create.create(createBody()).response().required("taskId").textValue();
         var plan = batch("plan", "1", """
                 [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
                 "executingAgents":[{"id":"helper","name":"Helper"}]}}]""");
         String url = "https://finance.example/reports?caseId=J17";
         var createWithLink = plan.deepCopy();
         ((ObjectNode) createWithLink.at("/changes/0/data")).put("resultUrl", url);
-        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(caller, id, createWithLink));
-        sync.sync(caller, id, plan);
+        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(TENANT, id, createWithLink));
+        sync.sync(TENANT, id, plan);
         var done = batch("done", "2", """
                 [{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"Balanced"}}]""")
                 .put("agentId", "helper");
@@ -303,27 +305,27 @@ class WorkbenchTaskWorkflowTest {
         for (String invalid : List.of("http://finance.example/result", "https://user@finance.example/result",
                 "https://finance.example/report?access_token=hidden", "/reports/123", " ", url + "a".repeat(2048))) {
             payload.put("resultUrl", invalid);
-            assertFault(400, "INVALID_resultUrl", () -> sync.sync(caller, id, done));
+            assertFault(400, "INVALID_resultUrl", () -> sync.sync(TENANT, id, done));
         }
         payload.putNull("resultUrl");
-        assertFault(400, "INVALID_resultUrl", () -> sync.sync(caller, id, done));
+        assertFault(400, "INVALID_resultUrl", () -> sync.sync(TENANT, id, done));
         payload.put("resultUrl", 123);
-        assertFault(400, "INVALID_resultUrl", () -> sync.sync(caller, id, done));
+        assertFault(400, "INVALID_resultUrl", () -> sync.sync(TENANT, id, done));
         payload.put("resultUrl", url);
-        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, done.deepCopy().put("agentId", "other")));
-        sync.sync(caller, id, done);
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(TENANT, id, done.deepCopy().put("agentId", "other")));
+        sync.sync(TENANT, id, done);
         assertThat(steps.get("s1")).containsEntry("result_url", url);
         assertThat((String) events.get("done").get("changes_json")).contains("refresh").doesNotContain("resultUrl", url);
         var late = done.deepCopy().put("eventId", "late").put("expectedTaskVersion", "3");
-        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(caller, id, late));
+        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(TENANT, id, late));
         ((ObjectNode) late.at("/changes/0/data")).putNull("resultUrl");
-        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(caller, id, late));
+        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(TENANT, id, late));
     }
 
     @Test
     void invalidBusinessActionsNeverCompleteTheStepOrConsumeTheEventId() {
-        var id = create.create(caller, createBody()).response().required("taskId").textValue();
-        sync.sync(caller, id, batch("plan", "1", """
+        var id = create.create(createBody()).response().required("taskId").textValue();
+        sync.sync(TENANT, id, batch("plan", "1", """
                 [{"type":"step.upsert","data":{"stepId":"s1","title":"Check","sortOrder":1,"status":"RUNNING"}}]"""));
         var done = batch("done", "2", """
                 [{"type":"step.upsert","data":{"stepId":"s1","status":"COMPLETED","summary":"Balanced"}}]""");
@@ -333,28 +335,28 @@ class WorkbenchTaskWorkflowTest {
                 "[{\"title\":\"" + "a".repeat(101) + "\"}]", "[{\"title\":\"A\",\"result\":\"" + "a".repeat(1001) + "\"}]",
                 "[" + "{\"title\":\"A\"},".repeat(128) + "{\"title\":\"Z\"}]")) {
             data.set("executionDetails", json.parse(invalid));
-            assertThatThrownBy(() -> sync.sync(caller, id, done)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+            assertThatThrownBy(() -> sync.sync(TENANT, id, done)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
                     e -> assertThat(e.status()).isEqualTo(400));
             assertThat(steps.get("s1")).containsEntry("status", "RUNNING");
             assertThat(events).doesNotContainKey("done");
         }
         data.putArray("executionDetails");
-        sync.sync(caller, id, done);
+        sync.sync(TENANT, id, done);
         assertThat(steps.get("s1")).containsEntry("status", "COMPLETED").doesNotContainKey("execution_details_json");
         data.withArray("executionDetails").addObject().put("title", "Late");
-        assertFault(409, "EVENT_CONFLICT", () -> sync.sync(caller, id, done));
-        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(caller, id,
+        assertFault(409, "EVENT_CONFLICT", () -> sync.sync(TENANT, id, done));
+        assertFault(409, "EXECUTION_DETAILS_NOT_AT_COMPLETION", () -> sync.sync(TENANT, id,
                 done.deepCopy().put("eventId", "late").put("expectedTaskVersion", "3")));
     }
 
     @Test
     void incompletePlanCannotFinishEvenWhenAgentReportsCompletion() {
-        var id = create.create(caller,createBody()).response().path("taskId").textValue();
-        sync.sync(caller,id,batch("start","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]"));
+        var id = create.create(createBody()).response().path("taskId").textValue();
+        sync.sync(TENANT,id,batch("start","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]"));
         when(store.blockedSteps(any())).thenReturn(List.of("s1"));
         when(store.openOperations(any())).thenReturn(List.of("o2"));
         var completion = batch("done","2","[{\"type\":\"task.updated\",\"data\":{\"status\":\"COMPLETED\"}}]");
-        assertThatThrownBy(() -> sync.sync(caller,id,completion)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+        assertThatThrownBy(() -> sync.sync(TENANT,id,completion)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
                 e -> assertThat(e.publicResponse()).containsEntry("blockedStepIds",List.of("s1")).containsEntry("blockedOperationIds",List.of("o2")));
         assertThat(events).doesNotContainKey("done");
         assertThat(snapshot.get("task_version")).isEqualTo(2L);
@@ -362,26 +364,26 @@ class WorkbenchTaskWorkflowTest {
 
     @Test
     void deletingRequiresAnUnexpiredConfirmationFromThisAssignmentAndVersion() {
-        var id = create.create(caller,createBody()).response().path("taskId").textValue();
-        sync.sync(caller,id,batch("stop","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"TERMINATED\"}}]"));
+        var id = create.create(createBody()).response().path("taskId").textValue();
+        sync.sync(TENANT,id,batch("stop","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"TERMINATED\"}}]"));
         var deletion = batch("delete","2","[{\"type\":\"task.deleted\",\"data\":{\"requestId\":\"confirmed-1\"}}]");
         var proof = json.object().put("confirmed",true).put("expectedTaskVersion","2").put("assignmentVersion","1");
         when(store.deleteIntent(any())).thenAnswer(i -> Map.of("detail_json",proof.toString()));
-        assertThatThrownBy(() -> sync.sync(caller,id,deletion)).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> sync.sync(TENANT,id,deletion)).hasMessage("TASK_ACCESS_DENIED");
         proof.put("confirmationExpiresAt",Instant.now().minusSeconds(1).toString());
-        assertThatThrownBy(() -> sync.sync(caller,id,deletion)).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> sync.sync(TENANT,id,deletion)).hasMessage("TASK_ACCESS_DENIED");
         assertThat(events).doesNotContainKey("delete");
         proof.put("confirmationExpiresAt",Instant.now().plusSeconds(30).toString());
-        assertThat(sync.sync(caller,id,deletion).path("taskVersion").asText()).isEqualTo("3");
+        assertThat(sync.sync(TENANT,id,deletion).path("taskVersion").asText()).isEqualTo("3");
         assertThat(snapshot.get("deleted_at")).isNotNull();
     }
 
     @Test
     void malformedDatesOrForgedServerFieldsCannotCreateAnyRows() {
         for (String invalid : List.of("2026-11-30", "2026-02-31T09:03","2026-11-30T09:03:00Z")) {
-            assertThatThrownBy(() -> create.create(caller,createBody().put("plannedStart",invalid))).hasMessage("INVALID_PLAN_TIME");
+            assertThatThrownBy(() -> create.create(createBody().put("plannedStart",invalid))).hasMessage("INVALID_PLAN_TIME");
         }
-        assertThatThrownBy(() -> create.create(caller,createBody().put("tenantId","other"))).hasMessage("INVALID_tenantId");
+        assertThatThrownBy(() -> create.create(createBody().put("tenantId","other"))).hasMessage("INVALID_tenantId");
         verify(store,never()).insertTask(any());
     }
 }

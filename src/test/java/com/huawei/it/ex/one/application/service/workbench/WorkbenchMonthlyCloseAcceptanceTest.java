@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.interfaces.workbench.WorkbenchReactiveInternalTaskController;
 import com.huawei.it.ex.one.interfaces.workbench.WorkbenchTaskController;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -24,6 +25,9 @@ import reactor.test.StepVerifier;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -39,18 +43,43 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     private WorkbenchTaskQueries query;
     private WorkbenchTaskLive live;
     private WorkbenchTaskIngress ingress;
-    private WorkbenchTaskAccess.Caller caller;
     private String task;
     private final SoftAssertions contracts = new SoftAssertions();
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @ComponentScan(basePackageClasses = WorkbenchReactiveInternalTaskController.class)
+    static class WorkbenchHttpApi { }
+
+    @Test
+    void agentCreatesAndUpdatesWithoutTenantHeaderAndMemberCanReadTheTask() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            new ReactiveWebApplicationContextRunner().withParent(fixture.app)
+                    .withPropertyValues("financeex.workbench.enabled=true").withUserConfiguration(WorkbenchHttpApi.class)
+                    .run(ctx -> {
+                        var http = WebTestClient.bindToController(ctx.getBean(WorkbenchReactiveInternalTaskController.class),
+                                ctx.getBean(WorkbenchTaskController.class)).build();
+                        String createPath = "/v1/internal/tasks";
+                        var command = fixture.request("01");
+                        var response = http.post().uri(createPath).contentType(MediaType.APPLICATION_JSON).bodyValue(command)
+                                .exchange().expectStatus().isCreated().expectBody(JsonNode.class).returnResult().getResponseBody();
+                        String id = response.required("taskId").textValue();
+                        http.post().uri(createPath).header("X-Tenant-Id", "another-tenant").contentType(MediaType.APPLICATION_JSON)
+                                .bodyValue(command).exchange().expectStatus().isOk().expectBody().jsonPath("$.taskId").isEqualTo(id);
+                        http.post().uri(createPath + "/" + id + "/sync").contentType(MediaType.APPLICATION_JSON)
+                                .bodyValue(fixture.request("03")).exchange().expectStatus().isOk();
+                        http.get().uri("/v1/chat/tasks/" + id).exchange().expectStatus().isOk().expectBody()
+                                .jsonPath("$.status").isEqualTo("RUNNING").jsonPath("$.steps[0].stepId").isEqualTo("s1");
+                    });
+        }
+    }
 
     @Test
     void stepDetailSeparatesHandledAndPendingCardsAcrossWaitingRounds() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             f = fixture;
             ingress = f.app.getBean(WorkbenchTaskIngress.class);
-            caller = f.caller("demo");
-            task = f.app.getBean(WorkbenchTaskCreation.class).create(caller, f.request("01")).response().path("taskId").asText();
-            ingress.sync(caller, task, f.request("03"));
+            task = f.app.getBean(WorkbenchTaskCreation.class).create(f.request("01")).response().path("taskId").asText();
+            ingress.sync(task, f.request("03"));
             var member = new AtomicReference<>(ZHOU);
             var http = WebTestClient.bindToController(new WorkbenchTaskController(
                     f.app.getBean(WorkbenchTaskQueries.class), f.app.getBean(WorkbenchTaskSessions.class),
@@ -58,7 +87,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
 
             submitCards("wait-1", "invoice", "voucher");
             assertThat(confirmations(http).at("/pending")).isEmpty();
-            ingress.sync(caller, task, f.request("07"));
+            ingress.sync(task, f.request("07"));
             assertThat(confirmations(http).at("/pending").findValuesAsText("cardId"))
                     .containsExactlyInAnyOrder("invoice", "voucher");
 
@@ -67,8 +96,8 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                     .put("stepId", "s1").put("cardId", "invoice").put("waitEventId", "wait-1")
                     .put("receiptId", "receipt-17").put("handledAt", "2026-11-30T01:05:00Z")
                     .put("resultSummary", "Receipt J17");
-            var ack = ingress.sync(caller, task, handled);
-            assertThat(ingress.sync(caller, task, handled)).isEqualTo(ack);
+            var ack = ingress.sync(task, handled);
+            assertThat(ingress.sync(task, handled)).isEqualTo(ack);
             var current = confirmations(http);
             assertThat(current.path("pending").findValuesAsText("cardId")).containsExactly("voucher");
             assertThat(current.at("/history/items/0/cardId").asText()).isEqualTo("invoice");
@@ -79,9 +108,9 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             assertThat(confirmations(http).toString()).doesNotContain("invoice", "voucher", "Receipt J17");
 
             member.set(ZHOU);
-            ingress.sync(caller, task, f.request("10").put("expectedTaskVersion", "4"));
+            ingress.sync(task, f.request("10").put("expectedTaskVersion", "4"));
             submitCards("wait-2", "invoice");
-            ingress.sync(caller, task, f.request("07").put("eventId", "wait-2").put("expectedTaskVersion", "5"));
+            ingress.sync(task, f.request("07").put("eventId", "wait-2").put("expectedTaskVersion", "5"));
             var second = confirmations(http);
             assertThat(second.at("/pending/0/cardId").asText()).isEqualTo("invoice");
             assertThat(second.at("/pending/0/waitEventId").asText()).isEqualTo("wait-2");
@@ -94,7 +123,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     private void verifyHistoryAfterHandoff(WebTestClient http) {
         var handoff = f.request("12").put("expectedTaskVersion", "6");
         ((com.fasterxml.jackson.databind.node.ArrayNode) handoff.get("changes")).remove(0);
-        ingress.sync(caller, task, handoff);
+        ingress.sync(task, handoff);
         var view = confirmations(http);
         assertThat(view.path("pending")).isEmpty();
         assertThat(view.at("/history/items").findValuesAsText("status"))
@@ -105,14 +134,14 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                 .put("expectedTaskVersion", "7").put("assignmentVersion", "2");
         var data = (ObjectNode) resume.at("/changes/0/data");
         data.putArray("executingAgents").addObject().put("id", NEXT).put("name", "New executor");
-        ingress.sync(caller, task, resume);
+        ingress.sync(task, resume);
         var narrow = f.request("05").put("operationId", "limited-audience").put("agentId", NEXT)
                 .put("assignmentVersion", "2").put("firstFrameNo", "1");
         var newCard = (ObjectNode) narrow.at("/frames/2").deepCopy();
         newCard.put("cardId", "invoice").put("waitEventId", "future-round");
         newCard.putArray("visibleUserIds").add(LIN.ownerUserId());
         narrow.putArray("frames").add(newCard).addObject().put("endFlag", true);
-        ingress.sync(caller, task, narrow);
+        ingress.sync(task, narrow);
         assertThat(confirmations(http).toString()).contains("voucher").doesNotContain("invoice", "Receipt J17");
     }
 
@@ -127,7 +156,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             card.putObject("data").put("caseRef", "case-17");
         }
         frames.addObject().put("endFlag", true);
-        ingress.sync(caller, task, batch);
+        ingress.sync(task, batch);
     }
 
     private JsonNode confirmations(WebTestClient http) {
@@ -141,16 +170,15 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             f = fixture;
             ingress = f.app.getBean(WorkbenchTaskIngress.class);
-            caller = f.caller("demo");
-            task = f.app.getBean(WorkbenchTaskCreation.class).create(caller, f.request("01")).response().required("taskId").asText();
-            ingress.sync(caller, task, f.request("03"));
+            task = f.app.getBean(WorkbenchTaskCreation.class).create(f.request("01")).response().required("taskId").asText();
+            ingress.sync(task, f.request("03"));
             submitCards("wait-1", "invoice");
-            for (String tx : List.of("07", "10", "11")) ingress.sync(caller, task, f.request(tx));
+            for (String tx : List.of("07", "10", "11")) ingress.sync(task, f.request(tx));
             var link = "https://finance.example.invalid/vouchers/J17";
             var finish = f.request("12");
             ((ObjectNode) finish.at("/changes/0/data")).put("resultUrl", link);
-            var ack = ingress.sync(caller, task, finish);
-            assertThat(ingress.sync(caller, task, finish)).isEqualTo(ack);
+            var ack = ingress.sync(task, finish);
+            assertThat(ingress.sync(task, finish)).isEqualTo(ack);
             var member = new AtomicReference<>(ZHOU);
             var http = WebTestClient.bindToController(new WorkbenchTaskController(
                     f.app.getBean(WorkbenchTaskQueries.class), f.app.getBean(WorkbenchTaskSessions.class),
@@ -161,11 +189,11 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                     .jsonPath("$.executionDetails[0].title").isNotEmpty().jsonPath("$.operations[0].operationId").isNotEmpty()
                     .jsonPath("$.humanConfirmations.history.items[0].cardId").isEqualTo("invoice");
 
-            ingress.sync(caller, task, f.request("13"));
+            ingress.sync(task, f.request("13"));
             var noLink = f.request("14");
             ((ObjectNode) noLink.at("/changes/0/data")).remove("resultUrl");
-            ingress.sync(caller, task, noLink);
-            ingress.sync(caller, task, f.request("15"));
+            ingress.sync(task, noLink);
+            ingress.sync(task, f.request("15"));
             member.set(LIN);
             http.get().uri(steps + "s1/process").exchange().expectStatus().isOk().expectBody().jsonPath("$.resultUrl").isEqualTo(link);
             http.get().uri(steps + "s2/process").exchange().expectStatus().isOk().expectBody()
@@ -183,7 +211,6 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             query = f.app.getBean(WorkbenchTaskQueries.class);
             live = f.app.getBean(WorkbenchTaskLive.class);
             ingress = f.app.getBean(WorkbenchTaskIngress.class);
-            caller = f.caller("demo");
             startAndPlan();
             checkMemberVisibilityThroughHttp();
             waitForReview();
@@ -195,7 +222,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     private void startAndPlan() {
-        var first = create.create(caller, f.request("01"));
+        var first = create.create(f.request("01"));
         task = first.response().required("taskId").textValue();
         assertThat(first.created()).isTrue();
         assertThat(task).matches("task_[0-9a-f]{32}");
@@ -286,7 +313,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThat(query.events(ZHOU, task, "s1", 3, 1).at("/items/0/details/event/refresh").booleanValue()).isTrue();
         ack("11"); head(4, 6, 2, 7);
         var premature = f.request("12").put("agentId", NEXT);
-        assertThatThrownBy(() -> ingress.sync(caller, task, premature)).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> ingress.sync(task, premature)).hasMessage("TASK_ACCESS_DENIED");
         head(4, 6, 2, 7);
         assertThat(step(query.detail(LIN, task, null), "s1").required("status").textValue()).isEqualTo("RUNNING");
         ack("12"); head(5, 7, 2, 7);
@@ -305,11 +332,11 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         assertThatThrownBy(() -> query.process(new UserContext("demo", "other", "Other"), task, "s1", null, 1))
                 .hasMessage("TASK_RESOURCE_NOT_FOUND");
         var stale = f.request("13").put("agentId", LEAD).put("assignmentVersion", "1");
-        assertThatThrownBy(() -> ingress.sync(caller, task, stale)).hasMessage("STALE_ASSIGNMENT");
+        assertThatThrownBy(() -> ingress.sync(task, stale)).hasMessage("STALE_ASSIGNMENT");
         var oldLead = f.request("13").put("agentId", LEAD);
-        assertThatThrownBy(() -> ingress.sync(caller, task, oldLead)).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> ingress.sync(task, oldLead)).hasMessage("TASK_ACCESS_DENIED");
         var early = f.request("15").put("eventId", "too-early").put("expectedTaskVersion", "5");
-        assertThatThrownBy(() -> ingress.sync(caller, task, early)).hasMessage("TASK_NOT_SETTLED");
+        assertThatThrownBy(() -> ingress.sync(task, early)).hasMessage("TASK_NOT_SETTLED");
         head(5, 7, 2, 7);
         ack("13"); head(6, 8, 2, 7);
         ack("14"); head(7, 9, 2, 7);
@@ -326,7 +353,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         group.putObject("data").put("groupId", "rollback-probe").put("title", "Review").put("sortOrder", 99);
         changes.insert(0, group);
         changes.addObject().put("type", "group.removed").putObject("data").put("groupId", "rollback-probe");
-        assertThatThrownBy(() -> ingress.sync(caller, task, request)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+        assertThatThrownBy(() -> ingress.sync(task, request)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
                 fault -> {
                     assertThat(fault.status()).isEqualTo(400);
                     assertThat(fault.getMessage()).isEqualTo("INVALID_TERMINAL_MUST_BE_LAST");
@@ -346,7 +373,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         var s1 = query.events(ZHOU, task, "s1", 0, 10);
         assertThat(s1.path("items")).hasSize(7);
         assertThat(s1.toString()).doesNotContain("transit-17", "case-17", "visibleUserIds");
-        var replay = create.create(caller, f.request("01"));
+        var replay = create.create(f.request("01"));
         assertThat(replay.created()).isFalse();
         assertThat(replay.response()).isEqualTo(f.expected("01").put("taskId", task));
         ack("15");
@@ -398,7 +425,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     private void ack(String tx) {
-        assertThat(ingress.sync(caller, task, f.request(tx))).as("documented ACK for transaction %s", tx)
+        assertThat(ingress.sync(task, f.request(tx))).as("documented ACK for transaction %s", tx)
                 .isEqualTo(f.expected(tx));
     }
     private void head(int version, int feed, int taskOutput, int s1) {

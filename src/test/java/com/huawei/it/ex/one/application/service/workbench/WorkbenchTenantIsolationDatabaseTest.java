@@ -19,47 +19,48 @@ import java.util.concurrent.atomic.AtomicInteger;
 class WorkbenchTenantIsolationDatabaseTest {
     @Test
     void identicalRequestsInTwoTenantsCannotReadOrChangeEachOthersTask() throws Exception {
-        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
-            var dictionary = f.request("00");
-            f.jdbc.update("INSERT INTO fin_ex_wb_task_schema_t VALUES (?,?,?,?,?,now(),now())",
-                    "other", dictionary.path("appId").textValue(), dictionary.path("schemaVersion").textValue(),
-                    dictionary.required("definition").toString(), dictionary.path("semanticDocRef").textValue());
-            var access = f.app.getBean(WorkbenchTaskAccess.class);
-            var a = access.authenticate(List.of("demo"));
-            var b = access.authenticate(List.of("other"));
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture();
+                var f = new WorkbenchMonthlyCloseFixture(pg.dataSource, "demo");
+                var other = new WorkbenchMonthlyCloseFixture(pg.dataSource, "other")) {
             var create = f.app.getBean(WorkbenchTaskCreation.class);
+            var foreignCreate = other.app.getBean(WorkbenchTaskCreation.class);
             var ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            var foreignIngress = other.app.getBean(WorkbenchTaskIngress.class);
             var wakes = new AtomicInteger();
             f.app.addApplicationListener(event -> {
                 if (event instanceof PayloadApplicationEvent<?> payload
                         && payload.getPayload() instanceof WorkbenchTaskSignals.Wake) wakes.incrementAndGet();
             });
-            var first = create.create(a, f.request("01"));
-            var second = create.create(b, f.request("01"));
+            other.app.addApplicationListener(event -> {
+                if (event instanceof PayloadApplicationEvent<?> payload
+                        && payload.getPayload() instanceof WorkbenchTaskSignals.Wake) wakes.incrementAndGet();
+            });
+            var first = create.create(f.request("01"));
+            var second = foreignCreate.create(f.request("01"));
             assertThat(first.created()).isTrue();
             assertThat(second.created()).isTrue();
             String task = first.response().required("taskId").textValue();
             assertThat(second.response().required("taskId").textValue()).isNotEqualTo(task);
-            assertThat(create.create(a, f.request("01")).response()).isEqualTo(first.response());
-            assertThat(create.create(b, f.request("01")).response()).isEqualTo(second.response());
+            assertThat(create.create(f.request("01")).response()).isEqualTo(first.response());
+            assertThat(foreignCreate.create(f.request("01")).response()).isEqualTo(second.response());
 
             for (String batch : List.of("02", "03", "04")) {
-                assertCrossTenantRejected(f, ingress, b, task, batch, wakes);
+                assertCrossTenantRejected(f, foreignIngress, task, batch, wakes);
                 int before = wakes.get();
-                var accepted = ingress.sync(a, task, f.request(batch));
+                var accepted = ingress.sync(task, f.request(batch));
                 assertThat(accepted).isEqualTo(f.expected(batch));
                 assertThat(wakes.get()).isGreaterThan(before);
-                assertCrossTenantRejected(f, ingress, b, task, batch, wakes);
-                assertThat(ingress.sync(a, task, f.request(batch))).isEqualTo(accepted);
+                assertCrossTenantRejected(f, foreignIngress, task, batch, wakes);
+                assertThat(ingress.sync(task, f.request(batch))).isEqualTo(accepted);
             }
         }
     }
 
     private static void assertCrossTenantRejected(WorkbenchMonthlyCloseFixture f, WorkbenchTaskIngress ingress,
-            WorkbenchTaskAccess.Caller other, String task, String batch, AtomicInteger wakes) {
+            String task, String batch, AtomicInteger wakes) {
         int signals = wakes.get();
         var before = snapshot(f, task);
-        assertThatThrownBy(() -> ingress.sync(other, task, f.request(batch)))
+        assertThatThrownBy(() -> ingress.sync(task, f.request(batch)))
                 .isInstanceOfSatisfying(WorkbenchTaskFault.class, fault -> {
                     assertThat(fault.status()).isEqualTo(404);
                     assertThat(fault.publicResponse()).isEqualTo(Map.of("code", "TASK_RESOURCE_NOT_FOUND"));

@@ -15,14 +15,13 @@
 
 | 位置 | 参数 | 必填 | 要求 |
 |---|---|---|---|
-| 传输 | 企业网关 HTTPS 地址 | 是 | 使用部署方提供的地址和机机接入方式，不能绕过网关直连。开通两个路径；工作台默认关闭，接入租户和应用需已登记扩展字典，即使未使用扩展字段。 |
+| 传输 | 服务 HTTPS 地址 | 是 | 使用部署方提供的地址，开通两个路径；工作台默认关闭，接入租户和应用需已登记扩展字典，即使未使用扩展字段。 |
 | HTTP 头 | `Content-Type: application/json` | 是 | 请求体为一个 JSON 对象；不是表单，也不传 `data: …` 格式的 SSE 文本。 |
-| HTTP 头 | `X-Tenant-Id` | 到达 ChatService 时必填 | 由可信网关剥离外部同名头并注入，示例为 `demo`。必须恰好一个合法 ID；重复、逗号多值、空白或非法值均拒绝。不能在 body 指定 tenantId。 |
 | 路径 | `taskId` | 只在同步时必填 | 原样使用建单 ACK 的 ID；不能用 requestId、Run ID 或 sessionId 替代。 |
 
-服务不要求 `X-Task-Client`、工作台专属 Token 或用户 Cookie。**网关负责接口准入，本期不按调用服务验证它可代表哪些应用、用户或 Agent。** 仍按租户隔离读写；`agentId` 是请求中的业务身份，服务会核对它是否是当前主责或该步执行者，但这不等于验证了网关后的调用服务身份。同租户调用方须处在这一信任边界内。CHAT 另有原对话凭据校验。
+建单和同步使用部署租户 `financeex.workbench.default-tenant-id`（默认 `1111`，环境变量 `FINANCEEX_WORKBENCH_DEFAULT_TENANT_ID`）。调用方直接发送 JSON。服务忽略请求中的 `X-Tenant-Id`，JSON 中的 `tenantId` 属于未知字段。本手册的月结示例将服务租户设为 `demo`。同步仍核对业务 Agent 指派和版本，CHAT 建单仍验证原 Run 的签名凭据。
 
-所有示例均为完整 HTTP body；网关、租户、路径和 HTTP 方法按本节取值，不在每个 JSON 内重复。`id` 表示 1–128 个 ASCII 字母、数字、下划线、点或连字符。`身份对象` 为 `{"id":"…","name":"…"}`：两项必填，name 非空白、最多 256 个 Unicode 码点。身份数组最多 128 项，数组内 ID 不得重复。版本、帧号和水位都是**十进制字符串**，不是 JSON 数字；正序号从 `"1"` 起，水位可为 `"0"`。sortOrder 才是 JSON 整数。枚举大小写敏感。
+所有示例均为完整 HTTP body；路径和 HTTP 方法按每个示例指定。`id` 表示 1–128 个 ASCII 字母、数字、下划线、点或连字符。`身份对象` 为 `{"id":"…","name":"…"}`：两项必填，name 非空白、最多 256 个 Unicode 码点。身份数组最多 128 项，数组内 ID 不得重复。版本、帧号和水位都是**十进制字符串**，不是 JSON 数字；正序号从 `"1"` 起，水位可为 `"0"`。sortOrder 才是 JSON 整数。枚举大小写敏感。
 
 <a id="create"></a>
 ## 2. 创建任务：POST /v1/internal/tasks
@@ -103,7 +102,7 @@ HTTP 201：
 <a id="ex-EXTERNAL"></a>
 ### 2.3.2 EXTERNAL：产品内人工建单
 
-业务用户在 SaaS 点击创建，由产品通过网关代为建单；此请求不会绑定个人聊天会话。
+业务用户在 SaaS 点击创建，由产品调用建单接口；此请求不会绑定个人聊天会话。
 
 请求：
 
@@ -1290,11 +1289,10 @@ HTTP 200：
 
 | HTTP / code | 典型原因 | 调用方处理 |
 |---|---|---|
-| 400 INVALID_TENANT_HEADER | 缺失、重复或非法网关租户头 | 联系网关修正，不用请求体补租户。 |
 | 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 应用没有登记字典 / 扩展键未登记 | 先完成应用接入或移除未登记扩展；换 requestId 无法修复。 |
 | 400 INVALID_MIXED_BATCH、INVALID_INITIAL_STATUS、INVALID_PLAN_INTERVAL | 混合两种回调、新建就报完成、计划时间倒置 | 改正请求。交接必须在最后、删除必须单独成批。 |
 | 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
-| 404 TASK_RESOURCE_NOT_FOUND | 任务不在当前租户或不存在；新变化引用不存在的计划对象也可能返回此码 | 检查网关租户、路径及对象 ID。即使用别的租户完全相同的原请求重放，也不会得到原 ACK。 |
+| 404 TASK_RESOURCE_NOT_FOUND | 任务不在当前租户或不存在；新变化引用不存在的计划对象也可能返回此码 | 检查服务租户配置、路径及对象 ID。只有配置租户内的任务可重取原 ACK。 |
 | 409 CREATE_KEY_CONFLICT / EVENT_CONFLICT / BATCH_CONFLICT | 同一个建单/状态事件/已接受输入批次键，但内容不同 | 不覆盖原记录。网络重试须原样；确实是新业务事实才使用新事件号或下一个输入位置。 |
 | 409 STALE_TASK_VERSION / STALE_ASSIGNMENT | 另一批已修改任务 / 主责已交接 | 由接入方协调最新已接受状态、指派及授权，重新判断原意图是否仍有效，不盲改版本。两个机机接口不包含 GET 查询。 |
 | 409 GROUP_NOT_EMPTY / STEP_IN_USE / PLAN_ITEM_REMOVED | 删除组时仍有步骤、该步骤不可移除、复用已删除 ID | 先移走步骤或按规则收口；真实的新计划项用新 ID。 |
@@ -1335,7 +1333,7 @@ HTTP 409；`blockedStepIds` 和 `blockedOperationIds` 分别列出阻碍整单�
 {"code":"TASK_NOT_SETTLED","taskId":"task_0123456789abcdef0123456789abcdef","taskVersion":"2","blockedStepIds":["s1","s2"],"blockedOperationIds":[]}
 ```
 
-**跨租户实例**：对同一个任务和已接受事件重发主线中的任一合法同步请求，但网关识别为另一租户，HTTP 404，只有错误码，**没有事件号、版本或输出水位**：
+**跨租户实例。** 服务配置为另一个租户时，即使原样重发该任务此前接受的同步请求，也会返回 HTTP 404：
 
 ```json
 {"code":"TASK_RESOURCE_NOT_FOUND"}

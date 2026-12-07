@@ -366,9 +366,6 @@
       "title": "A 建单：已给计划起止时间，尚无步骤或会话",
       "caller": "Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "201",
       "request": {
         "requestId": "close-1130",
@@ -571,9 +568,6 @@
       "title": "无步骤：A 先说明规划，不隐式启动整单",
       "caller": "Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "OUTPUT_FRAMES",
@@ -838,9 +832,6 @@
       "title": "A 建立一个分组、同时启动核差与备款",
       "caller": "Agent 月结主责（close-lead）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -1248,9 +1239,6 @@
       "title": "核差首批：心跳加可展示过程，仅推一个步骤事件",
       "caller": "Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "OUTPUT_FRAMES",
@@ -1457,9 +1445,6 @@
       "title": "核差续批：正文、SaaS 与人工卡同属 s1 输出",
       "caller": "Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "OUTPUT_FRAMES",
@@ -1866,9 +1851,6 @@
       "title": "核差尾批：操作完成，步骤仍 RUNNING",
       "caller": "Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "OUTPUT_FRAMES",
@@ -2094,9 +2076,6 @@
       "title": "A 要求周复核处理：只改变 s1；s2 和整单继续运行",
       "caller": "Agent 月结主责（close-lead）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -2452,9 +2431,6 @@
       "title": "A 同步恢复 RUNNING，本轮人工入口随之失效",
       "caller": "Agent 月结主责（close-lead）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -2743,9 +2719,6 @@
       "title": "s1 第二次操作：同一步、新 operationId；步骤输出序号不归零",
       "caller": "Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "OUTPUT_FRAMES",
@@ -2970,9 +2943,6 @@
       "title": "A 显式结束 s1，交接整单给 B",
       "caller": "Agent 月结主责（close-lead）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -3312,9 +3282,6 @@
       "title": "B 显式接手 s2，更新执行方而非回写历史操作",
       "caller": "Agent 对账助手（recon-agent）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -3625,9 +3592,6 @@
       "title": "B 报告 s2 完成；全部步骤已完成但整单仍 RUNNING",
       "caller": "Agent 对账助手（recon-agent）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -3917,9 +3881,6 @@
       "title": "B 单独上报整单完成",
       "caller": "Agent 对账助手（recon-agent）→ ChatService",
       "endpoint": "POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "200",
       "request": {
         "kind": "STATE_CHANGE",
@@ -4143,9 +4104,6 @@
       "title": "独立分支：原对话创建另一份任务，并原子绑定来源会话",
       "caller": "原 Run 的 Agent A → ChatService",
       "endpoint": "POST /v1/internal/tasks",
-      "headers": {
-        "X-Tenant-Id": "demo"
-      },
       "result": "201",
       "request": {
         "requestId": "chat-close-1",

@@ -19,26 +19,12 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.List;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 @Component
 public class WorkbenchTaskAccess {
-    public static final String TENANT_HEADER = "X-Tenant-Id";
-    private static final Pattern TENANT_ID = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
-
-    /** Tenant asserted by the trusted gateway; does not authenticate a particular app or agent. */
-    public record Caller(String tenant) {
-        public Caller {
-            if (tenant == null || !TENANT_ID.matcher(tenant).matches()) {
-                throw WorkbenchTaskJson.bad("TENANT_HEADER");
-            }
-        }
-    }
-
     private final WorkbenchProperties properties;
     private final WorkbenchTaskJson json;
     private final WorkbenchAgentSkills skills;
@@ -60,15 +46,14 @@ public class WorkbenchTaskAccess {
         this.authorization = authorization.orElse(DENY);
     }
 
-    public Caller authenticate(List<String> tenantHeaders) {
+    public String machineTenant() {
         if (!enabled()) throw WorkbenchTaskJson.missing();
-        if (tenantHeaders == null || tenantHeaders.size() != 1) throw WorkbenchTaskJson.bad("TENANT_HEADER");
-        return new Caller(tenantHeaders.getFirst());
+        return properties.getDefaultTenantId();
     }
 
     public String issue(DomainAgentRequest request) {
         if (!canSign() || request == null || request.user() == null) return null;
-        if (!present(request.user().tenantId()) || !present(request.user().ownerUserId())
+        if (!properties.getDefaultTenantId().equals(request.user().tenantId()) || !present(request.user().ownerUserId())
                 || !present(request.sessionId()) || !present(request.runId())) return null;
         String agent = skills.agent(request.user().tenantId(), request.domainAgentId());
         if (agent == null) return null;
@@ -84,7 +69,7 @@ public class WorkbenchTaskAccess {
         String token = payload + "." + sign("create:" + payload);
         return token.length() <= 4096 ? token : null;
     }
-    public ObjectNode verify(String token, Caller caller, String app, String agent, String user) {
+    ObjectNode verify(String token, String tenant, String app, String agent, String user) {
         if (!canSign() || token == null || token.length() > 4096) throw WorkbenchTaskJson.denied();
         String[] pieces = token.split("\\.", -1);
         if (pieces.length != 2 || !equal(sign("create:" + pieces[0]), pieces[1])) throw WorkbenchTaskJson.denied();
@@ -92,9 +77,9 @@ public class WorkbenchTaskAccess {
         if (!app.equals(c.path("app").textValue())) throw WorkbenchTaskJson.denied();
         if (c.path("expires").asLong() <= Instant.now().getEpochSecond() || !present(c.path("run").textValue())
                 || !present(c.path("session").textValue())) throw WorkbenchTaskJson.denied();
-        if (!caller.tenant().equals(c.path("tenant").textValue()) || !user.equals(c.path("user").textValue())
+        if (!tenant.equals(c.path("tenant").textValue()) || !user.equals(c.path("user").textValue())
                 || !agent.equals(c.path("agent").textValue())) throw WorkbenchTaskJson.denied();
-        String skill = skills.skill(caller.tenant(), agent);
+        String skill = skills.skill(tenant, agent);
         if (skill == null || !skill.equals(c.path("skillId").textValue())) throw WorkbenchTaskJson.denied();
         return c;
     }
