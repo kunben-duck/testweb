@@ -188,8 +188,13 @@ class WorkbenchAuthorizationBoundaryTest {
         when(store.insertTask(any())).thenReturn(1);
 
         assertThatThrownBy(() -> create.create(body.deepCopy().put("appId", "different"))).hasMessage("TASK_ACCESS_DENIED");
+        assertThatThrownBy(() -> create.create(body.deepCopy().put("tenantId", "other")))
+                .isInstanceOfSatisfying(WorkbenchTaskFault.class, fault -> {
+                    assertThat(fault.status()).isEqualTo(403);
+                    assertThat(fault.getMessage()).isEqualTo("TASK_ACCESS_DENIED");
+                });
         verifyNoInteractions(store, signals);
-        var accepted = create.create(body);
+        var accepted = create.create(body.deepCopy().put("tenantId", user.tenantId()));
         assertThat(accepted.created()).isTrue();
         String id = accepted.response().required("taskId").textValue();
         assertThat(access.validReference(id, "run", "session", accepted.response().required("referenceToken").asText())).isTrue();

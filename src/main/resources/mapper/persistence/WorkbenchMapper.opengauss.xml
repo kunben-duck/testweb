@@ -140,6 +140,12 @@
         ORDER BY creation_date DESC,schema_version DESC LIMIT 1
     </select>
 
+    <!-- 在已锁定且尚无字典的任务上固定版本。入参：task_id、tenant_id、app_id、schema_version、last_update_date。 -->
+    <update id="pinTaskSchema">
+        UPDATE fin_ex_wb_task_t SET schema_version=#{schema_version}, last_update_date=#{last_update_date}
+        WHERE task_id=#{task_id} AND tenant_id=#{tenant_id} AND app_id=#{app_id} AND schema_version IS NULL
+    </update>
+
     <!-- 原子替换本任务扩展投影。入参：task_id。 -->
     <delete id="clearValues">
         DELETE FROM fin_ex_wb_task_ext_value_t WHERE task_id=#{task_id}

@@ -15,17 +15,17 @@
 
 | 位置 | 参数 | 必填 | 要求 |
 |---|---|---|---|
-| 传输 | 服务 HTTPS 地址 | 是 | 使用部署方提供的地址，开通两个路径；工作台默认关闭，接入租户和应用需已登记扩展字典，即使未使用扩展字段。 |
+| 传输 | 服务 HTTPS 地址 | 是 | 使用部署方提供的地址，开通两个路径；工作台默认关闭。普通建单无需预先登记应用或字典；使用扩展字段前，在相应租户和应用下登记字段定义。 |
 | HTTP 头 | `Content-Type: application/json` | 是 | 请求体为一个 JSON 对象；不是表单，也不传 `data: …` 格式的 SSE 文本。 |
 | 路径 | `taskId` | 只在同步时必填 | 原样使用建单 ACK 的 ID；不能用 requestId、Run ID 或 sessionId 替代。 |
 
-调用方通过企业网关提交 JSON，无需传 `X-Tenant-Id`，请求体也不接收 `tenantId`。网关负责调用方鉴权。如需限制每个服务可以代表哪些应用建单，在网关配置调用方与允许的 `appId`。应用字典只用于确定归属及解析字段。
+调用方通过企业网关提交 JSON。独立建单将企业 SDK 使用的租户值放在请求体顶层的 `tenantId`，无需传 `X-Tenant-Id`。网关负责调用方鉴权。如需限制每个服务可以代表哪些应用建单，在网关配置调用方与允许的 `appId`。
 
 | 请求 | 服务端如何确定租户 |
 |---|---|
-| `CHAT` 建单 | Agent 原样回传原 Run 的 `taskCreationContext`。服务端验证签名、有效期及用户、应用、Agent 绑定后，使用凭据内的 SDK 用户租户。 |
-| `AGENT`、`EXTERNAL`、`SCHEDULED` 建单 | 通过请求中已有的 `appId` 读取应用字典的唯一登记归属。同一应用可以发布多个字典版本。本手册的示例应用 finance 登记在 demo。 |
-| 状态或输出回调 | 通过建单回执中的 `taskId` 找到原任务，使用其保存的租户。新批次继续校验 Agent 指派和版本。 |
+| `CHAT` 建单 | Agent 原样回传原 Run 的 `taskCreationContext`。服务端验证签名、有效期及用户、应用、Agent 绑定后，使用凭据内的 SDK 用户租户。请求体可以省略 tenantId；若传入，必须与签名值完全一致。 |
+| `AGENT`、`EXTERNAL`、`SCHEDULED` 建单 | 使用调用方提交的 `tenantId`。旧请求省略时，按 `appId` 查已有登记，合并同一租户的多个字典版本。缺少归属或归属有歧义时，需要补传 tenantId。 |
+| 状态或输出回调 | 仅用建单回执中的 `taskId` 定位任务，沿用已保存的租户。回调请求体禁止携带 tenantId。新批次继续校验 Agent 指派和版本。 |
 
 所有示例均为完整 HTTP body；路径和 HTTP 方法按每个示例指定。`id` 表示 1–128 个 ASCII 字母、数字、下划线、点或连字符。`身份对象` 为 `{"id":"…","name":"…"}`：两项必填，name 非空白、最多 256 个 Unicode 码点。身份数组最多 128 项，数组内 ID 不得重复。版本、帧号和水位都是**十进制字符串**，不是 JSON 数字；正序号从 `"1"` 起，水位可为 `"0"`。sortOrder 才是 JSON 整数。枚举大小写敏感。
 
@@ -36,6 +36,7 @@
 
 | 字段 | JSON 类型 | 建单必填 | 用途与限制 |
 |---|---|---|---|
+| tenantId | string | 独立建单传入，CHAT 可省略 | 企业 SDK 使用的原始 Unicode 字符串，非空且不能全为空白，最多 128 个 Unicode 码点，不得包含 NUL（U+0000）或未配对的代理码元。已有唯一登记的独立建单方可省略。 |
 | requestId | id | 是 | 调用方生成的稳定业务请求号；幂等键为（租户、appId、requestId）。网络重发用原号，同一定时作业的下一次业务触发用新号。 |
 | channel | string | 是 | `EXTERNAL` 外部应用或人工在应用内发起；`AGENT` Agent 自主发起；`SCHEDULED` 定时触发；`CHAT` 在已有聊天 Run 中发起。 |
 | locale | string | 是 | `zh` 中文；`en` 英文。 |
@@ -56,7 +57,7 @@
 | tags | string 数组 | 否 | 最多 128 项，元素非空白；重复标签保留首次顺序。 |
 | plannedStart / plannedEnd | string 或 null | 否 | 北京时间，严格 `YYYY-MM-DDTHH:mm`，不带秒或时区后缀；都有值时开始不能晚于结束。步骤同规则。 |
 | taskContext | object 或 null | 否 | 任务业务上下文；不是 CHAT 凭据，勿填 Cookie、登录令牌等秘密。 |
-| extensions | object | 否 | 对应应用已登记字段，≤64 个键。字典类型 `TEXT`（字符串≤300）、`NUMBER`（JSON 数字）、`BOOLEAN`（布尔）、`TIME`（可解析为 Instant 的时间，例如 `2026-11-30T01:00:00Z`）；可传字段值 null，此值不建查询索引。 |
+| extensions | object | 否 | 可省略或传 {}，此时无需字典。有字段时须在该租户的应用字典中登记，≤64 个键。普通任务若尚无绑定版本，后续首次写入非空扩展时绑定当时最新的已发布版本。字典类型 `TEXT`（字符串≤300）、`NUMBER`（JSON 数字）、`BOOLEAN`（布尔）、`TIME`（可解析为 Instant 的时间，例如 `2026-11-30T01:00:00Z`）；可传字段值 null，此值不建查询索引。 |
 
 ### 2.2 成功响应
 
@@ -68,7 +69,7 @@
 
 ### 2.3 四种建单请求
 
-四例独立。AGENT 例是下文主线；假设应用已登记 `currency` 为 TEXT。样例任务 ID 仅用于说明，实际取响应。CHAT 示例尖括号中的值必须用原 Run 的真实短期凭据替换，不记录到普通日志。
+四例独立。AGENT 例是下文主线；假设应用已登记 `currency` 为 TEXT。示例中的 demo 应替换为企业 SDK 的实际租户值。样例任务 ID 仅用于说明，实际取响应。CHAT 示例尖括号中的值必须用原 Run 的真实短期凭据替换，不记录到普通日志。
 
 <a id="ex-tx01"></a>
 ### 2.3.1 AGENT：领域 Agent 自主建单
@@ -80,6 +81,7 @@
 ```json
 {
   "requestId": "close-1130",
+  "tenantId": "demo",
   "channel": "AGENT",
   "locale": "zh",
   "appId": "finance",
@@ -108,13 +110,14 @@ HTTP 201：
 <a id="ex-EXTERNAL"></a>
 ### 2.3.2 EXTERNAL：产品内人工建单
 
-业务用户在 SaaS 点击创建，由产品调用建单接口；此请求不会绑定个人聊天会话。
+业务用户在 SaaS 点击创建，由产品调用 `POST /v1/internal/tasks`。这个完整示例显式传 `tenantId`，省略 `extensions`，无需预先执行应用登记 SQL 即可建单。`AGENT` 自主建单和 `SCHEDULED` 定时建单也适用同一规则。
 
 请求：
 
 ```json
 {
   "requestId": "manual-close-01",
+  "tenantId": "demo",
   "channel": "EXTERNAL",
   "locale": "zh",
   "appId": "finance",
@@ -128,7 +131,6 @@ HTTP 201：
   "participants": [{"id":"u-zhou","name":"周复核"}],
   "collaboratingAgents": [{"id":"recon-agent","name":"对账助手"}],
   "agentExecutionStatus": "IDLE",
-  "extensions": {"currency":"CNY"},
   "plannedStart": "2026-11-30T00:00",
   "plannedEnd": "2026-11-30T23:59"
 }
@@ -150,6 +152,7 @@ HTTP 201：
 ```json
 {
   "requestId": "job-close-20261130",
+  "tenantId": "demo",
   "channel": "SCHEDULED",
   "locale": "zh",
   "appId": "finance",
@@ -1295,11 +1298,12 @@ HTTP 200：
 
 | HTTP / code | 典型原因 | 调用方处理 |
 |---|---|---|
-| 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 应用没有登记字典 / 扩展键未登记 | 先完成应用接入或移除未登记扩展；换 requestId 无法修复。 |
+| 400 INVALID_TENANT_ID | 独立建单未传 tenantId 且无兼容登记，或所传值不合法 | 提交 SDK 实际使用的非空白租户字符串。 |
+| 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 提交了非空 extensions，但缺少应用字段字典或字段未登记 | 发布相应字段定义，或移除这些扩展字段。 |
 | 400 INVALID_MIXED_BATCH、INVALID_INITIAL_STATUS、INVALID_PLAN_INTERVAL | 混合两种回调、新建就报完成、计划时间倒置 | 改正请求。交接必须在最后、删除必须单独成批。 |
-| 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
+| 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符（含请求 tenantId 与凭据不一致）或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
 | 404 TASK_RESOURCE_NOT_FOUND | 路径中的任务或新变化引用的计划对象不存在 | 核对建单回执中的 taskId 和计划对象 ID。 |
-| 409 APP_TENANT_AMBIGUOUS | 独立建单的 appId 在应用字典中登记了多个不同的租户 | 请接入管理员核对应用归属，再用原 requestId 重试。多个字典版本登记在同一租户时可正常建单。 |
+| 409 APP_TENANT_AMBIGUOUS | 旧的独立建单请求省略了 tenantId，appId 现有登记包含多个不同租户 | 补传实际 tenantId，用原 requestId 重试。 |
 | 409 CREATE_KEY_CONFLICT / EVENT_CONFLICT / BATCH_CONFLICT | 同一个建单/状态事件/已接受输入批次键，但内容不同 | 不覆盖原记录。网络重试须原样；确实是新业务事实才使用新事件号或下一个输入位置。 |
 | 409 STALE_TASK_VERSION / STALE_ASSIGNMENT | 另一批已修改任务 / 主责已交接 | 由接入方协调最新已接受状态、指派及授权，重新判断原意图是否仍有效，不盲改版本。两个机机接口不包含 GET 查询。 |
 | 409 GROUP_NOT_EMPTY / STEP_IN_USE / PLAN_ITEM_REMOVED | 删除组时仍有步骤、该步骤不可移除、复用已删除 ID | 先移走步骤或按规则收口；真实的新计划项用新 ID。 |
@@ -1312,7 +1316,7 @@ HTTP 200：
 
 **三个容易混淆的重试：**
 
-1. **建单 ACK 丢失**：同租户、同 appId 原样重发原 requestId。首次 201，重发 200，taskId 相同；即使任务已经推进也不会以当前任务版本替换原始回执。CHAT 重发仍需合法凭据。
+1. **建单 ACK 丢失**：同租户、同 appId 原样重发原 requestId。首次 201，重发 200，taskId 相同；即使任务已经推进也不会以当前任务版本替换原始回执。显式与省略 tenantId 的请求解析到同一租户时，只要其他内容一致，就可取回同一回执。CHAT 重发仍需合法凭据。
 2. **状态 ACK 丢失**：原样重发同 taskId、eventId 和原正文（包括旧 expectedTaskVersion），命中返回原回执，不新增长版本。不要修改期望版本后仍使用旧事件号；同号不同内容会冲突。
 3. **输出 ACK 丢失**：保留原 operationId、scope、stepId（如有）、agentId、assignmentVersion、firstFrameNo 和完整 frames 原样重发。幂等按**批**，不把已接收帧改成不同批界或补发整个操作全文。展示回放有保留期，回放内容过期不等于该批可以再次追加。
 

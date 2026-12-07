@@ -38,6 +38,27 @@ class WorkbenchMigrationDatabaseTest {
         }
     }
 
+    @Test
+    void optionalSchemaUpgradePreservesExistingIndexedTasksAndAllowsUnregisteredAppsOnReapply() throws Exception {
+        String upgrade = WorkbenchMonthlyClosePostgresFixture.resource("db/workbench/incremental-20261207-workbench-optional-schema.sql");
+        try (var db = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(db.dataSource)) {
+            var create = f.app.getBean(WorkbenchTaskCreation.class);
+            f.jdbc.execute("ALTER TABLE fin_ex_wb_task_t ALTER COLUMN schema_version SET NOT NULL");
+            String existingTask = create.create(f.request("01")).response().required("taskId").asText();
+            f.jdbc.execute(upgrade);
+            var newRequest = f.request("01").put("tenantId", "east").put("appId", "unregistered");
+            newRequest.withObject("/creator").put("id", "unregistered");
+            newRequest.remove("extensions");
+            String newTask = create.create(newRequest).response().required("taskId").asText();
+            f.jdbc.execute(upgrade);
+            assertThat(f.jdbc.queryForObject("SELECT schema_version FROM fin_ex_wb_task_t WHERE task_id=?", String.class, newTask)).isNull();
+            assertThat(f.jdbc.queryForMap("""
+                    SELECT t.schema_version, e.text_value FROM fin_ex_wb_task_t t JOIN fin_ex_wb_task_ext_value_t e
+                    ON e.task_id=t.task_id AND e.schema_version=t.schema_version WHERE t.task_id=?
+                    """, existingTask)).containsEntry("schema_version", "1").containsEntry("text_value", "CNY");
+        }
+    }
+
     private static List<String> schema(Statement sql) throws SQLException {
         // Column order may differ after ALTER TABLE. Key/index column order and all column properties must agree.
         String catalog = """

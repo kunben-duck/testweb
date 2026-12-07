@@ -13,7 +13,7 @@
 | 对照完整请求、回执和订阅 | [Markdown 数据流](agent-task-dataflow.md) · [离线 HTML](agent-task-dataflow.html) |
 | 对照普通聊天 | [前端集成](../../frontend-integration.md) · [Agent 转发](../../agent-runtime-forwarding.md) |
 
-主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。企业网关负责调用方鉴权。`CHAT` 建单使用已验证的原 Run 凭据中的用户租户，独立建单使用 `appId` 在应用字典中登记的唯一租户。应用首次登记时须使用与企业 SDK 用户上下文一致的归属，后续字典版本沿用该值。同步按建单回执的 `taskId` 读取原任务归属，再校验新批次的业务指派和版本。已有任务沿用其入库值，升级不会修正历史归属。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
+主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。企业网关负责调用方鉴权。`CHAT` 建单使用已验证的原 Run 凭据中的用户租户，独立建单直接传与企业 SDK 一致的 `tenantId`，普通任务不需要为应用预置字典或租户映射。已有唯一字典登记的旧建单请求仍可省略 tenantId。非空扩展字段需要对应的字段字典。同步按建单回执的 `taskId` 读取原任务归属，再校验新批次的业务指派和版本。已有任务沿用其入库值，升级不会修正历史归属。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 
@@ -28,6 +28,7 @@
 | 2026-12-03 | [步骤执行明细](../../../src/main/resources/db/workbench/incremental-20261203-workbench-step-execution-details.sql) | 仅执行一次，增加步骤完成明细。等全部实例升级后启用 `executionDetails`。 |
 | 2026-12-07 | [人工确认卡与回填](../../../src/main/resources/db/workbench/incremental-20261207-workbench-human-cards.sql) | 从已有卡面恢复历史记录。滚动升级结束后重跑该脚本，补齐切换期间旧实例写入的卡片，再启用逐卡回执和前端列表。缺少回执的旧卡显示“办理结果未确认”。 |
 | 2026-12-07 | [步骤结果链接](../../../src/main/resources/db/workbench/incremental-20261207-workbench-step-result-url.sql) | 添加可空列 `fin_ex_wb_task_step_t.result_url`。脚本可重复执行，历史步骤保持 NULL。全部实例升级后再启用 `resultUrl`。 |
+| 2026-12-07 | [可选扩展字典](../../../src/main/resources/db/workbench/incremental-20261207-workbench-optional-schema.sql) | 升级服务前，允许任务主表 `schema_version` 为空。历史已绑定的版本继续有效。全部实例升级后，普通建单方可直接提交租户，无需为每个应用执行登记 SQL。 |
 
 [11 月 28 日的 15 表脚本](../../../src/main/resources/db/workbench/legacy/incremental-20261128-workbench.sql)归档早期模型。[11 月 30 日的 12 表基线](../../../src/main/resources/db/workbench/incremental-20261130-workbench-domain.sql)用于追溯重构版本及验证后续增量。两份历史基线保留各自提交时的原始 SQL。仍使用 15 表模型的环境需要单独制定数据迁移方案。
 

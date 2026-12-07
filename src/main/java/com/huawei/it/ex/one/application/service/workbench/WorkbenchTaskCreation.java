@@ -26,7 +26,7 @@ public class WorkbenchTaskCreation {
     static final Set<String> FIELDS = Set.of("requestId", "title", "description", "locale", "channel", "owner", "appId",
             "appName", "tags", "participants", "creator", "responsibleAgent", "executingAgents", "collaboratingAgents",
             "recommendedSkills", "agentExecutionStatus", "taskContext", "extensions", "plannedStart", "plannedEnd",
-            "businessCode", "status", "progressSummary", "statusDescription", "taskCreationContext");
+            "businessCode", "status", "progressSummary", "statusDescription", "taskCreationContext", "tenantId");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskAccess access;
     private final WorkbenchTaskExtensions extensions;
@@ -51,8 +51,7 @@ public class WorkbenchTaskCreation {
             WorkbenchSnapshotFields.names(body, "participants");
         }
         var context = verifiedContext(body, task);
-        String tenant = context == null ? tenantForApp((String) task.get("app_id")) : context.get("tenant").textValue();
-        task.put("tenant_id", tenant);
+        task.put("tenant_id", resolveTenant(body, context, (String) task.get("app_id")));
         String hash = fingerprint(body, context);
         var prior = store.creationReceipt(task);
         if (prior != null) {
@@ -71,7 +70,7 @@ public class WorkbenchTaskCreation {
                 throw WorkbenchTaskJson.conflict("SESSION_ALREADY_LINKED");
             }
         }
-        ObjectNode dictionary = extensions.dictionary(task);
+        ObjectNode dictionary = extensions.dictionary(task, body.get("extensions"));
         if (store.insertTask(task) == 0) {
             prior = store.creationReceipt(task);
             if (prior == null) {
@@ -91,9 +90,19 @@ public class WorkbenchTaskCreation {
         return finish(task, hash, context);
     }
 
-    private String tenantForApp(String appId) {
+    private String resolveTenant(ObjectNode body, ObjectNode context, String appId) {
+        String supplied = body.path("tenantId").textValue();
+        if (body.has("tenantId") && !WorkbenchTaskAccess.validTenant(supplied)) {
+            throw WorkbenchTaskJson.bad("TENANT_ID");
+        }
+        if (context != null) {
+            String signed = context.get("tenant").textValue();
+            if (supplied != null && !supplied.equals(signed)) throw WorkbenchTaskJson.denied();
+            return signed;
+        }
+        if (supplied != null) return supplied;
         var tenants = store.tenantIdsForApp(appId);
-        if (tenants.isEmpty()) throw WorkbenchTaskJson.bad("SCHEMA_REQUIRED");
+        if (tenants.isEmpty()) throw WorkbenchTaskJson.bad("TENANT_ID");
         if (tenants.size() > 1) throw WorkbenchTaskJson.conflict("APP_TENANT_AMBIGUOUS");
         return tenants.getFirst();
     }
@@ -150,10 +159,12 @@ public class WorkbenchTaskCreation {
     }
 
     private String fingerprint(ObjectNode body, ObjectNode context) {
-        if (context == null) {
-            return json.hash(body);
-        }
         var value = body.deepCopy();
+        // Tenant already scopes the receipt key. Preserve fingerprints from callers that omitted it.
+        value.remove("tenantId");
+        if (context == null) {
+            return json.hash(value);
+        }
         var claims = value.putObject("taskCreationContext");
         claims.put("tenant", context.path("tenant").asText()).put("userId", context.path("user").asText())
                 .put("sessionId", context.path("session").asText()).put("runId", context.path("run").asText())

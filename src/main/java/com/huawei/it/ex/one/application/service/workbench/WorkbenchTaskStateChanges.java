@@ -162,7 +162,7 @@ public class WorkbenchTaskStateChanges {
             ledger.replaceMembers(b.task(), data.get("participants"));
         }
         if (data.has("extensions")) {
-            extensions.replace(b.task(), extensions.dictionary(b.task()), data.get("extensions"));
+            extensions.update(b.task(), data.get("extensions"));
         }
     }
 

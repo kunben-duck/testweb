@@ -18,7 +18,7 @@
         ],
         "operationId": "createWorkbenchTask",
         "summary": "创建任务",
-        "description": "CHAT 建单及重试验证原 Run 的 taskCreationContext，使用凭据中的用户租户并检查应用、用户和 Agent/Skill 绑定。AGENT、EXTERNAL、SCHEDULED 建单使用 appId 在应用字典中登记的唯一租户。各渠道按租户、appId、requestId 去重。",
+        "description": "CHAT 建单使用原 Run 的 taskCreationContext 中的用户租户，可省略 tenantId，传入时必须与凭据一致。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。",
         "x-enterprise-authentication": "企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。",
         "requestBody": {
           "required": true,
@@ -32,6 +32,7 @@
                   "value": {
                     "requestId": "close-1130",
                     "channel": "AGENT",
+                    "tenantId": "demo",
                     "locale": "zh",
                     "appId": "finance",
                     "appName": "财务工作台",
@@ -181,7 +182,7 @@
             }
           },
           "400": {
-            "description": "字段校验失败或缺少已登记的应用字典（INVALID_SCHEMA_REQUIRED）",
+            "description": "租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败",
             "content": {
               "application/json": {
                 "schema": {
@@ -197,7 +198,7 @@
             "$ref": "#/components/responses/E404"
           },
           "409": {
-            "description": "建单键或会话关联冲突，或独立建单应用登记在多个租户下（APP_TENANT_AMBIGUOUS）",
+            "description": "建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）",
             "content": {
               "application/json": {
                 "schema": {
@@ -216,7 +217,7 @@
         ],
         "operationId": "syncWorkbenchTask",
         "summary": "提交一个业务批或输出批",
-        "description": "按 taskId 锁定任务，使用已保存的租户处理状态或输出批。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。",
+        "description": "按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。",
         "x-enterprise-authentication": "企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。",
         "parameters": [
           {
@@ -1117,6 +1118,16 @@
                 "description": "北京时间 YYYY-MM-DDTHH:mm",
                 "nullable": true
               },
+              "tenantId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000]",
+                "not": {
+                  "pattern": "\\u0000|[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?:^|[^\\ud800-\\udbff])[\\udc00-\\udfff]"
+                },
+                "description": "企业 SDK 的原始 Unicode 字符串，最多 128 个码点，非空白，不含 NUL（U+0000）或未配对的代理码元。独立建单直接传入，旧请求可使用应用的唯一登记归属。CHAT 仅接受与签名凭据一致的值。"
+              },
               "requestId": {
                 "type": "string",
                 "minLength": 1,
@@ -1391,6 +1402,16 @@
                 "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
                 "description": "北京时间 YYYY-MM-DDTHH:mm",
                 "nullable": true
+              },
+              "tenantId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000]",
+                "not": {
+                  "pattern": "\\u0000|[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?:^|[^\\ud800-\\udbff])[\\udc00-\\udfff]"
+                },
+                "description": "企业 SDK 的原始 Unicode 字符串，最多 128 个码点，非空白，不含 NUL（U+0000）或未配对的代理码元。独立建单直接传入，旧请求可使用应用的唯一登记归属。CHAT 仅接受与签名凭据一致的值。"
               },
               "requestId": {
                 "type": "string",

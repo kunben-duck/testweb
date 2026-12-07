@@ -9,6 +9,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.huawei.it.ex.one.domain.auth.UserContext;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -17,7 +19,7 @@ import java.util.List;
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
 class WorkbenchTenantIsolationDatabaseTest {
     @Test
-    void registeredAppDeterminesNonChatTenantAndSchemaVersionWhileQueriesUseUserContext() throws Exception {
+    void legacyRequestsUseUniqueAppRegistrationAndReplayWithAnExplicitTenant() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             var create = f.app.getBean(WorkbenchTaskCreation.class);
             var queries = f.app.getBean(WorkbenchTaskQueries.class);
@@ -28,6 +30,7 @@ class WorkbenchTenantIsolationDatabaseTest {
 
             for (String channel : List.of("AGENT", "EXTERNAL", "SCHEDULED")) {
                 var request = f.request("01").put("appId", "payroll").put("channel", channel);
+                request.remove("tenantId");
                 request.withObject("/creator").put("id", "payroll");
                 if (!"AGENT".equals(channel)) request.put("requestId", "payroll-" + channel);
                 var second = create.create(request);
@@ -36,7 +39,10 @@ class WorkbenchTenantIsolationDatabaseTest {
                 assertThat(task).isNotEqualTo(original);
                 assertThat(f.jdbc.queryForMap("SELECT tenant_id, schema_version FROM fin_ex_wb_task_t WHERE task_id=?", task))
                         .containsEntry("tenant_id", "enterprise-east").containsEntry("schema_version", "2");
-                var replay = create.create(request);
+                var expectedHash = f.app.getBean(WorkbenchTaskJson.class).hash(request);
+                assertThat(f.jdbc.queryForObject("SELECT payload_hash FROM fin_ex_wb_task_event_t WHERE task_id=? AND task_version=1",
+                        String.class, task)).isEqualTo(expectedHash);
+                var replay = create.create(request.deepCopy().put("tenantId", "enterprise-east"));
                 assertThat(replay.created()).isFalse();
                 assertThat(replay.response()).isEqualTo(second.response());
 
@@ -56,13 +62,17 @@ class WorkbenchTenantIsolationDatabaseTest {
             var ingress = f.app.getBean(WorkbenchTaskIngress.class);
             String task = create.create(f.request("01")).response().required("taskId").asText();
             var missing = f.request("01").put("appId", "unregistered");
+            missing.remove("tenantId");
             missing.withObject("/creator").put("id", "unregistered");
             assertThatThrownBy(() -> create.create(missing)).isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> {
                 assertThat(e.status()).isEqualTo(400);
-                assertThat(e.getMessage()).isEqualTo("INVALID_SCHEMA_REQUIRED");
+                assertThat(e.getMessage()).isEqualTo("INVALID_TENANT_ID");
             });
+            var legacy = f.request("01");
+            legacy.remove("tenantId");
+            assertThat(create.create(legacy).created()).isFalse();
             register(f, "enterprise-east", "finance", "1");
-            assertThatThrownBy(() -> create.create(f.request("01"))).isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> {
+            assertThatThrownBy(() -> create.create(legacy)).isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> {
                 assertThat(e.status()).isEqualTo(409);
                 assertThat(e.getMessage()).isEqualTo("APP_TENANT_AMBIGUOUS");
             });
@@ -77,6 +87,85 @@ class WorkbenchTenantIsolationDatabaseTest {
                 assertThat(ingress.sync(task, request)).isEqualTo(accepted);
             }
         }
+    }
+
+    @Test
+    void explicitTenantsCreateUnregisteredTasksForTheSameAppAndProcessCallbacksByTaskId() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            var create = f.app.getBean(WorkbenchTaskCreation.class);
+            var queries = f.app.getBean(WorkbenchTaskQueries.class);
+            var ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            var east = unregisteredRequest(f, "east");
+            var west = east.deepCopy().put("tenantId", "west");
+            west.putObject("extensions");
+            var eastAck = create.create(east);
+            var westAck = create.create(west);
+            String eastId = eastAck.response().required("taskId").asText();
+            String westId = westAck.response().required("taskId").asText();
+            assertThat(eastAck.created()).isTrue();
+            assertThat(westAck.created()).isTrue();
+            assertThat(westId).isNotEqualTo(eastId);
+            assertThat(create.create(east).response()).isEqualTo(eastAck.response());
+            assertThat(create.create(west).response()).isEqualTo(westAck.response());
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_wb_task_t WHERE app_id='unregistered' AND schema_version IS NULL",
+                    Integer.class)).isEqualTo(2);
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_wb_task_schema_t WHERE app_id='unregistered'", Integer.class)).isZero();
+            var eastOwner = new UserContext("east", "u-lin", "Lin");
+            var westOwner = new UserContext("west", "u-lin", "Lin");
+            for (String batch : List.of("02", "03", "04")) {
+                assertThat(ingress.sync(eastId, f.request(batch))).isEqualTo(f.expected(batch));
+            }
+            assertThat(queries.detail(eastOwner, eastId, null).required("status").asText()).isEqualTo("RUNNING");
+            assertThat(queries.detail(westOwner, westId, null).required("status").asText()).isEqualTo("PENDING");
+            assertThatThrownBy(() -> queries.detail(westOwner, eastId, null)).hasMessage("TASK_RESOURCE_NOT_FOUND");
+            assertThatThrownBy(() -> ingress.sync(westId, f.request("02").put("tenantId", "east")))
+                    .isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> assertThat(e.status()).isEqualTo(400));
+        }
+    }
+
+    @Test
+    void nonemptyExtensionsBindTheFirstRegisteredSchemaAtomicallyAndKeepThatVersion() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            var create = f.app.getBean(WorkbenchTaskCreation.class);
+            var ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            var request = unregisteredRequest(f, "east");
+            var withFields = request.deepCopy();
+            withFields.putObject("extensions").put("currency", "USD");
+            assertThatThrownBy(() -> create.create(withFields)).hasMessage("INVALID_SCHEMA_REQUIRED");
+            String task = create.create(request).response().required("taskId").asText();
+            var update = f.request("03");
+            update.put("eventId", "currency-set");
+            var data = update.putArray("changes").addObject().put("type", "task.updated").putObject("data");
+            var values = data.putObject("extensions");
+            assertThat(ingress.sync(task, update).required("taskVersion").asText()).isEqualTo("2");
+
+            update.put("expectedTaskVersion", "2").put("eventId", "first-indexed-value");
+            values.put("currency", "USD");
+            register(f, "west", "unregistered", "9");
+            assertThatThrownBy(() -> ingress.sync(task, update)).hasMessage("INVALID_SCHEMA_REQUIRED");
+            register(f, "east", "unregistered", "1");
+            values.put("unknown", "USD");
+            assertThatThrownBy(() -> ingress.sync(task, update)).hasMessage("INVALID_UNREGISTERED_FIELD");
+            assertThat(f.jdbc.queryForObject("SELECT schema_version FROM fin_ex_wb_task_t WHERE task_id=?", String.class, task)).isNull();
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_wb_task_ext_value_t WHERE task_id=?", Integer.class, task)).isZero();
+            values.remove("unknown");
+            assertThat(ingress.sync(task, update).required("taskVersion").asText()).isEqualTo("3");
+            register(f, "east", "unregistered", "2");
+            update.put("expectedTaskVersion", "3").put("eventId", "replace-currency");
+            values.put("currency", "EUR");
+            var ack = ingress.sync(task, update);
+            assertThat(ingress.sync(task, update)).isEqualTo(ack);
+            assertThat(f.jdbc.queryForObject("SELECT schema_version FROM fin_ex_wb_task_t WHERE task_id=?", String.class, task)).isEqualTo("1");
+            assertThat(f.jdbc.queryForMap("SELECT tenant_id, schema_version, text_value FROM fin_ex_wb_task_ext_value_t WHERE task_id=?", task))
+                    .containsEntry("tenant_id", "east").containsEntry("schema_version", "1").containsEntry("text_value", "EUR");
+        }
+    }
+
+    private static ObjectNode unregisteredRequest(WorkbenchMonthlyCloseFixture f, String tenant) {
+        var request = f.request("01").put("tenantId", tenant).put("appId", "unregistered");
+        request.withObject("/creator").put("id", "unregistered");
+        request.remove("extensions");
+        return request;
     }
 
     private static void register(WorkbenchMonthlyCloseFixture f, String tenant, String app, String version) {

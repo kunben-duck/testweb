@@ -28,13 +28,27 @@ public class WorkbenchTaskExtensions {
         this.json = json;
     }
 
-    ObjectNode dictionary(Map<String, Object> task) {
+    ObjectNode dictionary(Map<String, Object> task, JsonNode values) {
         var schema = repository.schema(task);
         if (schema == null) {
-            throw WorkbenchTaskJson.bad("SCHEMA_REQUIRED");
+            if (values != null && !values.isEmpty()) throw WorkbenchTaskJson.bad("SCHEMA_REQUIRED");
+            return json.object();
         }
         task.put("schema_version", schema.get("schema_version"));
         return json.read((String) schema.get("definition_json"));
+    }
+
+    void update(Map<String, Object> task, JsonNode values) {
+        if (values.isEmpty()) {
+            repository.clearValues(task);
+            return;
+        }
+        boolean needsVersion = task.get("schema_version") == null;
+        ObjectNode fields = dictionary(task, values);
+        if (needsVersion && repository.pinTaskSchema(task) != 1) {
+            throw new IllegalStateException("Could not pin the dictionary for the locked task");
+        }
+        replace(task, fields, values);
     }
 
     void replace(Map<String, Object> task, ObjectNode fields, JsonNode values) {

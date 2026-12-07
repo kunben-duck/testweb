@@ -22,7 +22,13 @@ const edit = { title, description: nullable({ ...str, maxLength:1000 }), statusD
   progressSummary: nullable({ ...str, maxLength:1000 }), status: taskStatus, executingAgents: arr(named), owner: named, participants: arr(named),
   collaboratingAgents: arr(named), recommendedSkills: arr(named), tags: arr(str), extensions: dict, taskContext: nullable(dict),
   businessCode:nullable({ ...str,maxLength:128 }), agentExecutionStatus:{...text,maxLength:128}, ...plan };
-const create = { ...edit, status: enums('PENDING'), requestId: id, locale: enums('zh','en'), appId: id, appName:{...text,maxLength:256}, creator, responsibleAgent: named };
+// Java String.isBlank uses Character.isWhitespace, including U+001C–001F and excluding nonbreaking spaces.
+const tenantId = { ...text, maxLength:128,
+  pattern:String.raw`[^\u0009-\u000d\u001c-\u0020\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]`,
+  // Some JSON parsers accept isolated UTF-16 surrogates. A high/low pair encodes one valid character.
+  not:{pattern:String.raw`\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]`},
+  description:'企业 SDK 的原始 Unicode 字符串，最多 128 个码点，非空白，不含 NUL（U+0000）或未配对的代理码元。独立建单直接传入，旧请求可使用应用的唯一登记归属。CHAT 仅接受与签名凭据一致的值。' };
+const create = { ...edit, tenantId, status: enums('PENDING'), requestId: id, locale: enums('zh','en'), appId: id, appName:{...text,maxLength:256}, creator, responsibleAgent: named };
 const createRequired = 'requestId channel locale appId appName owner responsibleAgent creator title status agentExecutionStatus executingAgents'.split(' ');
 const action = enums('START','PAUSE','RESUME','TERMINATE','DELETE');
 const ctl = { requestId: id, expectedTaskVersion: positive };
@@ -153,11 +159,11 @@ const [completedWithResult, completedWithResultAck] = blocks(sections['step-resu
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
-operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单及重试验证原 Run 的 taskCreationContext，使用凭据中的用户租户并检查应用、用户和 Agent/Skill 绑定。AGENT、EXTERNAL、SCHEDULED 建单使用 appId 在应用字典中登记的唯一租户。各渠道按租户、appId、requestId 去重。',[],
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单使用原 Run 的 taskCreationContext 中的用户租户，可省略 tenantId，传入时必须与凭据一致。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。',[],
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
-    400:response('字段校验失败或缺少已登记的应用字典（INVALID_SCHEMA_REQUIRED）',ref('Error')),
-    409:response('建单键或会话关联冲突，或独立建单应用登记在多个租户下（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
-operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[],
+    400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
+    409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
+operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[],
   body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
     terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,...alternativeAcks}),

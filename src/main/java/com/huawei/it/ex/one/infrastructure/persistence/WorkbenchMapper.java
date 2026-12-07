@@ -88,6 +88,11 @@ public interface WorkbenchMapper extends WorkbenchTaskRepository {
      */
     Map<String, Object> schema(Map<String, Object> args);
 
+    /** 在已锁定且尚无字典的任务上固定版本，供同一事务写入扩展值。
+     * @param args 任务标识、归属、选定字典版本及更新时间
+     */
+    int pinTaskSchema(Map<String, Object> args);
+
     /** 原子替换本任务扩展投影。
      * @param args 本操作的可信关联键及行字段
      */

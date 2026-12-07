@@ -37,7 +37,7 @@
 {"tenantId":"demo","appId":"finance","schemaVersion":"1","definition":{"currency":{"type":"text","label":"币种","filter":true,"search":false,"sort":true}},"semanticDocRef":"catalog:finance/1"}
 ```
 
-服务端处理：验证产品归属、字段类型和索引能力，发布后版本不可原地替换。
+本例要上报 currency，先验证产品归属、字段类型和索引能力，发布后版本不可原地替换。不使用扩展字段的任务可跳过本步。
 
 事务提交后的回执 · 登记结果（非 HTTP）：
 
@@ -83,10 +83,10 @@
 请求：
 
 ```json
-{"requestId":"close-1130","channel":"AGENT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"PRODUCT","id":"finance","name":"财务工作台"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"plannedStart":"2026-11-30T00:00","plannedEnd":"2026-11-30T23:59"}
+{"requestId":"close-1130","channel":"AGENT","tenantId":"demo","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"PRODUCT","id":"finance","name":"财务工作台"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"plannedStart":"2026-11-30T00:00","plannedEnd":"2026-11-30T23:59"}
 ```
 
-服务端处理：按 finance 找到唯一登记归属 demo 并选择其语义字典，记录责任用户和初始主责 Agent。键 `(demo, finance, close-1130)` 首次出现：生成 taskId，同事务插入下方主表行及创建事件；指纹和回执只写事件行。
+服务端处理：按请求中的 demo 和 finance 查找 currency 的字段定义，记录责任用户和初始主责 Agent。键 `(demo, finance, close-1130)` 首次出现：生成 taskId，同事务插入下方主表行及创建事件；指纹和回执只写事件行。
 
 Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数据库行以 UTC 表示同一时刻：`2026-11-29T16:00:00Z` 和 `2026-11-30T15:59:00Z`；详情以北京时间返回这两个输入分钟。
 

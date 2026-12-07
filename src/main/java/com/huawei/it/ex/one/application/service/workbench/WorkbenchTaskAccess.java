@@ -84,8 +84,9 @@ public class WorkbenchTaskAccess {
         return enabled() && present(properties.getSigningKey()) && properties.getSigningKey().length() >= 32;
     }
     private static boolean present(String id) { return id != null && !id.isBlank(); }
-    private static boolean validTenant(String tenant) {
-        return present(tenant) && tenant.codePointCount(0, tenant.length()) <= 128;
+    static boolean validTenant(String tenant) {
+        return present(tenant) && tenant.codePointCount(0, tenant.length()) <= 128
+                && tenant.indexOf('\0') < 0 && StandardCharsets.UTF_8.newEncoder().canEncode(tenant);
     }
     private static long expiry() { return Instant.now().plusSeconds(PROOF_SECONDS).getEpochSecond(); }
     public boolean enabled() { return properties.isEnabled(); }

@@ -101,7 +101,7 @@ class WorkbenchTaskWorkflowTest {
         var started = batch("start","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
         sync.sync(initial.response().path("taskId").textValue(),started);
         when(store.creationReceipt(any())).thenReturn(events.get("create:biz-1"));
-        var retry = create.create(body);
+        var retry = create.create(body.deepCopy().put("tenantId", TENANT));
         assertThat(retry.created()).isFalse();
         assertThat(retry.response()).isEqualTo(initial.response());
         assertThatThrownBy(() -> create.create(body.put("title","不同任务"))).hasMessage("CREATE_KEY_CONFLICT");
@@ -376,11 +376,37 @@ class WorkbenchTaskWorkflowTest {
     }
 
     @Test
+    void explicitTenantCanCreateWithoutADictionaryRegistration() {
+        String tenant = "𠮷".repeat(128);
+        when(store.schema(any())).thenReturn(null);
+        var body = createBody().put("tenantId", tenant);
+        var result = create.create(body);
+        assertThat(result.created()).isTrue();
+        assertThat(snapshot).containsEntry("tenant_id", tenant);
+        assertThat(snapshot.get("schema_version")).isNull();
+        verify(store, never()).tenantIdsForApp(any());
+    }
+
+    @Test
+    void missingUnresolvableTenantAndInvalidTenantValuesCannotCreateAnyRows() {
+        when(store.tenantIdsForApp("finance")).thenReturn(List.of());
+        assertFault(400, "INVALID_TENANT_ID", () -> create.create(createBody()));
+        for (ObjectNode body : List.of(createBody().putNull("tenantId"), createBody().put("tenantId", 7),
+                createBody().put("tenantId", ""), createBody().put("tenantId", "  "),
+                createBody().put("tenantId", "tenant\0id"), createBody().put("tenantId", "\uD800"),
+                createBody().put("tenantId", "𠮷".repeat(129)))) {
+            assertFault(400, "INVALID_TENANT_ID", () -> create.create(body));
+        }
+        verify(store, never()).insertTask(any());
+        verifyNoInteractions(signals);
+    }
+
+    @Test
     void malformedDatesOrForgedServerFieldsCannotCreateAnyRows() {
         for (String invalid : List.of("2026-11-30", "2026-02-31T09:03","2026-11-30T09:03:00Z")) {
             assertThatThrownBy(() -> create.create(createBody().put("plannedStart",invalid))).hasMessage("INVALID_PLAN_TIME");
         }
-        assertThatThrownBy(() -> create.create(createBody().put("tenantId","other"))).hasMessage("INVALID_tenantId");
+        assertFault(400, "INVALID_taskId", () -> create.create(createBody().put("taskId", "supplied-id")));
         verify(store,never()).insertTask(any());
     }
 }

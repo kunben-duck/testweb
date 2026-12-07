@@ -89,13 +89,19 @@ class WorkbenchDocumentationTest {
     }
 
     @Test
-    void machineRequestsUseJsonAndNoRequestTenantSelector() throws Exception {
+    void machineRequestsUseJsonAndOnlyIndependentCreationExamplesSupplyTheirTenant() throws Exception {
         var book = sample();
         for (String branch : List.of("transactions", "chatBranch")) {
             for (var entry : book.required(branch)) {
                 if (entry.required("endpoint").textValue().startsWith("POST /v1/internal/")) {
                     assertThat(entry.has("headers")).isFalse();
-                    assertThat(entry.required("request").has("tenantId")).isFalse();
+                    var request = entry.required("request");
+                    if (entry.required("endpoint").textValue().equals("POST /v1/internal/tasks")
+                            && !"CHAT".equals(request.required("channel").asText())) {
+                        assertThat(request.required("tenantId").asText()).isNotBlank();
+                    } else {
+                        assertThat(request.has("tenantId")).isFalse();
+                    }
                 }
             }
         }

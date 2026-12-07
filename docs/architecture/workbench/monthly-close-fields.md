@@ -22,7 +22,7 @@
 | 物理列 | 类型 | 可空 | 默认 | 含义、来源与写入点 |
 |---|---|---|---|---|
 | `task_id` | NVARCHAR2(64) | 否 | 必供 | 服务端建单生成的全局 ID |
-| `tenant_id` | NVARCHAR2(128) | 否 | 必供 | 取自已验证的 CHAT 凭据或应用登记，建单后固定 |
+| `tenant_id` | NVARCHAR2(128) | 否 | 必供 | 独立建单使用请求中的 tenantId，旧请求可使用应用的唯一登记归属；CHAT 取自已验证的原 Run，建单后固定 |
 | `owner_id` | NVARCHAR2(128) | 否 | 必供 | 唯一责任用户；建单/授权变更 |
 | `owner_name` | NVARCHAR2(256) | 否 | 必供 | 责任人展示名，与 ID 同批更新 |
 | `creator_type` | NVARCHAR2(32) | 否 | 必供 | 原始创建者 USER/PRODUCT，建单固定 |
@@ -48,7 +48,7 @@
 | `skills_json` | TEXT（结构化 JSON） | 否 | [] | 推荐技能集合，不作路由凭证 |
 | `context_json` | TEXT（结构化 JSON） | 是 | NULL | 产品补充上下文，非公开私聊 |
 | `extensions_json` | TEXT（结构化 JSON） | 否 | {} | 原始扩展值，和查询投影同事务 |
-| `schema_version` | NVARCHAR2(128) | 否 | 必供 | 建单时固定的已发布语义字典版本 |
+| `schema_version` | NVARCHAR2(128) | 是 | NULL | 建单时绑定最新字典版本；无字典的普通任务留空，首次写入非空扩展时绑定 |
 | `plan_start_at` | TIMESTAMPTZ | 是 | NULL | 按北京时间解释的任务计划开始时刻 |
 | `plan_end_at` | TIMESTAMPTZ | 是 | NULL | 按北京时间解释的任务计划截止时刻，用于计算剩余时间 |
 | `started_at` | TIMESTAMPTZ | 是 | NULL | 首次进入 RUNNING 的服务端提交采样，不随恢复重置 |
@@ -525,7 +525,7 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 
 ### 5.11 fin_ex_wb_task_schema_t · 语义字典
 
-应用开通或发布语义版本时登记。建单按已确定的租户和请求中的 appId 选择已发布版本并固定。无需再指定类别或默认占位值，发布新版不改变旧任务的字段解析。
+产品使用扩展字段时，按租户与 appId 发布其类型和语义。普通建单可省略 extensions 或传 {}，无需预置字典。建单时有字典即绑定当时的最新版本。无字典的任务首次更新非空 extensions 时，使用该租户和应用此时最新的已发布版本。已绑定的任务沿用原版本。
 
 **键与读取索引**：PK (tenant_id,app_id,schema_version)；无任务 FK；按租户、应用和版本精确查询。
 

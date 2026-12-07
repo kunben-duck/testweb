@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_task_t (
     skills_json TEXT NOT NULL DEFAULT '[]',
     context_json TEXT,
     extensions_json TEXT NOT NULL DEFAULT '{}',
-    schema_version NVARCHAR2(128) NOT NULL,
+    schema_version NVARCHAR2(128),
     plan_start_at TIMESTAMPTZ,
     plan_end_at TIMESTAMPTZ,
     started_at TIMESTAMPTZ,
@@ -333,7 +333,7 @@ COMMENT ON COLUMN fin_ex_wb_task_t.collaborators_json IS '协作 Agent 列表';
 COMMENT ON COLUMN fin_ex_wb_task_t.skills_json IS '推荐技能集合，不作路由凭证';
 COMMENT ON COLUMN fin_ex_wb_task_t.context_json IS '产品补充上下文，非公开私聊';
 COMMENT ON COLUMN fin_ex_wb_task_t.extensions_json IS '原始扩展值，和查询投影同事务';
-COMMENT ON COLUMN fin_ex_wb_task_t.schema_version IS '建单时固定的已发布语义字典版本';
+COMMENT ON COLUMN fin_ex_wb_task_t.schema_version IS '建单时或首次写入扩展字段时固定的已发布字典版本，尚未绑定时为空';
 COMMENT ON COLUMN fin_ex_wb_task_t.plan_start_at IS '按北京时间解释的任务计划开始时刻';
 COMMENT ON COLUMN fin_ex_wb_task_t.plan_end_at IS '按北京时间解释的任务计划截止时刻，用于计算剩余时间';
 COMMENT ON COLUMN fin_ex_wb_task_t.started_at IS '首次进入 RUNNING 的服务端提交采样，不随恢复重置';

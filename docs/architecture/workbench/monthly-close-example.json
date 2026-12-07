@@ -370,6 +370,7 @@
       "request": {
         "requestId": "close-1130",
         "channel": "AGENT",
+        "tenantId": "demo",
         "locale": "zh",
         "appId": "finance",
         "appName": "财务工作台",
