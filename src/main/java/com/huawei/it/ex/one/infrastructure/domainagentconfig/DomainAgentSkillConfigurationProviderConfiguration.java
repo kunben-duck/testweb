@@ -27,6 +27,11 @@ public class DomainAgentSkillConfigurationProviderConfiguration {
         return Schedulers.newBoundedElastic(4, 128, "finex-agent-data-persistence-io");
     }
 
+    @Bean(destroyMethod = "dispose")
+    public Scheduler skillCacheInvalidationScheduler() {
+        return Schedulers.newBoundedElastic(1, 4, "finex-skill-cache-invalidation");
+    }
+
     @Bean
     @ConditionalOnMissingBean(DomainAgentSkillConfigurationProvider.class)
     public DomainAgentSkillConfigurationProvider domainAgentSkillConfigurationProvider(

@@ -889,36 +889,55 @@ paths:
                 code: INTENT_PREFERENCE_UNAVAILABLE
                 message: 意图偏好记录暂不可用，请稍后重试
 
-  /v1/internal/domain-agent/skills/{skillId}/cache/invalidate:
+  /v1/internal/domain-agent/skills/cache/invalidate:
     post:
       tags: [Internal Skill Administration]
       operationId: invalidateDomainAgentSkillConfigurationCache
-      summary: 使当前租户的单个领域技能配置缓存失效
+      summary: 批量清除当前租户的领域技能配置缓存
       description: |
-        管理侧保存后，待新配置可从企业查询接口读到，再异步调用。无请求体，无租户参数。
+        管理侧保存后，待新配置可从企业查询接口读到，再异步调用。不传租户参数。单技能也使用数组，旧的单技能路径不再提供。
         调用权限由企业网关独立控制；部署时仅向 ex-admin 开放此方法和路径，并阻断绕过网关的访问。
         ChatService 通过 ApplicationAuthContextProvider 取得当前租户，不读取或校验调用方服务名。
-        只删除一个 Redis 键，不读取技能配置。下一次缓存未命中时沿用正常回源逻辑；
-        通知失败或并发旧查询重新写入时，仍靠现有 TTL 自然过期。重试须保持同一租户上下文。
+        Servlet 在 JSON 反序列化前限制整包为 256 KiB（262144 字节），包括空白、嵌套值及未知字段；WebFlux 沿用部署的解码上限（默认 256 KiB）。
+        限额内只接受一个完整 JSON 对象，结尾可以有 JSON 空白。拼接多个对象、根值或附加乱码返回 400，整个请求不删除任何键。
+        最多接收 100 个原始数组项，先检查上限，再跳过非字符串、去首尾空白后为空、含冒号或超过 128 个 Unicode 码点的项；不截断。
+        有效 ID 去首尾空白后按首次出现顺序去重，逐个删除 Redis 键，不预热。全部删除确认或键原本不存在才返回 204。
+        每实例 1 个管理删除线程，最多另有 4 批排队。队列已满或首次删除未确认均返回 503；
+        不回滚已删除项，服务端不重试。调用方按原租户和本批原列表退避重试。
+        下一次缓存未命中时正常回源；通知失败或并发旧查询重新写入时，仍由现有 TTL 兜底。
       x-enterprise-gateway-acl: required
-      parameters:
-        - in: path
-          name: skillId
-          required: true
-          description: 单个技能标识，不能全为空白或包含现有缓存键分隔符冒号。不支持批量或模式删除。
-          schema: {type: string, minLength: 1}
-          example: skill-sales-001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skillIds]
+              properties:
+                skillIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: {type: string, maxLength: 128}
+                  description: 调用方应传已去首尾空白的技能 ID，至少一项有效；100 项上限按过滤和去重前的数组长度计算。
+            examples:
+              single:
+                value: {skillIds: [skill-sales-001]}
+              batch:
+                value: {skillIds: [skill-sales-001, skill-ledger-002]}
       responses:
         '204':
-          description: 已删除或键原本不存在，无响应体；不表示已预加载新配置
+          description: 所有有效技能键均已删除或原本不存在，无响应体；不表示已预加载新配置
         '400':
-          description: 技能标识无效
+          description: 请求体或数组无效、超过 100 项或没有有效 ID。均不操作 Redis；空数组或全无效时提示“至少需要一个有效 skillId”。
         '401':
           description: ChatService 未取得有效租户上下文
         '403':
           description: ChatService 拒绝含缓存键分隔符的租户标识；企业网关也可能在请求进入服务前拒绝访问
+        '413':
+          description: 请求体超过字节上限；未执行任何删除，调用方须缩小请求或拆批。
         '503':
-          description: 无法确认删除结果，管理侧可退避重试
+          description: 队列已满（本批未执行）或删除结果未确认（可能部分已删）；管理侧按本批原列表退避重试
 
   /v1/internal/domain-agent/async-tasks/callback:
     post:

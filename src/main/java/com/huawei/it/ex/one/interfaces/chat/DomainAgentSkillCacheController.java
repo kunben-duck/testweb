@@ -11,43 +11,48 @@ import com.huawei.it.ex.one.common.error.SystemErrorLogEntry;
 import com.huawei.it.ex.one.common.logging.AppLogger;
 import com.huawei.it.ex.one.common.logging.AppLoggerFactory;
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.interfaces.chat.dto.InvalidateSkillCacheRequest;
 
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /** Tenant-scoped eviction. Access to this endpoint is authorized by the enterprise gateway. */
 @RestController
 public class DomainAgentSkillCacheController {
     private static final AppLogger log = AppLoggerFactory.getLogger(DomainAgentSkillCacheController.class);
+    private static final int MAX_BATCH_SIZE = 100;
+    private static final int MAX_SKILL_ID_CODE_POINTS = 128;
 
     private final AuthContextProvider auth;
     private final DomainAgentSkillCacheInvalidator cache;
-    private final Scheduler ioScheduler;
+    private final Scheduler invalidationScheduler;
 
     public DomainAgentSkillCacheController(AuthContextProvider auth, DomainAgentSkillCacheInvalidator cache,
-            @Qualifier("agentDataPersistenceIoScheduler") Scheduler ioScheduler) {
+            @Qualifier("skillCacheInvalidationScheduler") Scheduler invalidationScheduler) {
         this.auth = auth;
         this.cache = cache;
-        this.ioScheduler = ioScheduler;
+        this.invalidationScheduler = invalidationScheduler;
     }
 
-    @PostMapping("/v1/internal/domain-agent/skills/{skillId}/cache/invalidate")
+    @PostMapping("/v1/internal/domain-agent/skills/cache/invalidate")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> invalidate(@PathVariable("skillId") String skillId) {
+    public Mono<Void> invalidate(@RequestBody InvalidateSkillCacheRequest request) {
         String tenantId = currentTenant();
-        if (skillId.isBlank() || skillId.contains(":")) {
-            throw new IllegalArgumentException("Invalid skillId for cache invalidation");
-        }
-        return Mono.<Void>fromRunnable(() -> cache.invalidate(tenantId, skillId.trim()))
-                .subscribeOn(ioScheduler)
+        Set<String> skillIds = validSkillIds(request.skillIds());
+        return Mono.<Void>fromRunnable(() -> skillIds.forEach(skillId -> cache.invalidate(tenantId, skillId)))
+                .subscribeOn(invalidationScheduler)
                 .onErrorMap(RuntimeException.class, ex -> {
                     log.warn(SystemErrorLogEntry.builder(SystemErrorCode.REDIS_WRITE_FAILED,
                                     "Skill cache invalidation was not confirmed")
@@ -56,6 +61,29 @@ public class DomainAgentSkillCacheController {
                     return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                             "Skill cache invalidation was not confirmed");
                 });
+    }
+
+    private static Set<String> validSkillIds(List<?> input) {
+        if (input == null) {
+            throw new IllegalArgumentException("skillIds 必须为数组");
+        }
+        if (input.size() > MAX_BATCH_SIZE) {
+            throw new IllegalArgumentException("skillIds 每批最多 " + MAX_BATCH_SIZE + " 项");
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (Object item : input) {
+            if (item instanceof String value) {
+                String id = value.trim();
+                if (!id.isBlank() && !id.contains(":")
+                        && id.codePointCount(0, id.length()) <= MAX_SKILL_ID_CODE_POINTS) {
+                    ids.add(id);
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            throw new IllegalArgumentException("至少需要一个有效 skillId");
+        }
+        return ids;
     }
 
     private String currentTenant() {

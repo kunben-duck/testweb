@@ -81,7 +81,7 @@ Relay 普通协议见 [Relay WebSocket 文档](docs/relay.md)，Domain Expert �
 
 DomainAgent `isSaveSession` 对 assistant 历史投影的控制边界、企业技能配置防腐层和 Redis 缓存规则，参见
 [DomainAgent Assistant 留存控制设计](docs/architecture/domain-agent-assistant-persistence.md)。
-管理侧更新技能后可调用[单技能缓存失效接口](docs/architecture/domain-agent-assistant-persistence.md#管理侧主动失效)，租户取自当前可信上下文。
+管理侧更新技能后统一调用[批量缓存失效接口](docs/architecture/domain-agent-assistant-persistence.md#管理侧主动失效)，租户取自当前可信上下文。单个技能也使用 `skillIds` 数组，每批最多 100 项。
 
 - `POST /v1/chat/runs`：唯一任务提交入口。普通提问创建后台 run；`runMode=CONTINUE_INTERACTION` 时提交澄清/审批/确认响应并启动续接 run；返回 `runId`、`sessionId`、`firstSeq` 和 `streamTopicId`。
 - `POST /v1/chat/sessions`：显式创建会话；可选传 `appId/appName` 作为应用分组标识和名称快照，普通续聊不改写。专用 `POST /v1/chat/sessions/{sessionId}/promote` 可幂等清空两者转主站；不支持任意改成其他应用。也可以在 `/v1/chat/runs` 中不传 `sessionId`，由后端使用相同字段自动创建会话。
