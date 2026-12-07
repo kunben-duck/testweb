@@ -128,7 +128,7 @@ class WorkbenchOutputDatabaseTest {
             jdbc.execute("drop table fin_ex_wb_task_human_card_t");
             jdbc.execute("update fin_ex_wb_task_output_frame_t set events_json=null");
             String upgrade = WorkbenchMonthlyClosePostgresFixture.postgresMapper(
-                    WorkbenchMonthlyClosePostgresFixture.resource("db/incremental-20261207-workbench-human-cards.sql"))
+                    WorkbenchMonthlyClosePostgresFixture.resource("db/workbench/incremental-20261207-workbench-human-cards.sql"))
                     .replace("NVARCHAR2(", "VARCHAR(");
             jdbc.execute(upgrade);
             var rebuilt = jdbc.queryForList(records);

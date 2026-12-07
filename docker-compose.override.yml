@@ -1,0 +1,4 @@
+services:
+  postgres:
+    volumes:
+      - ./src/main/resources/db/workbench/init-workbench.sql:/init-workbench.sql:ro

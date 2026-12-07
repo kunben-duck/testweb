@@ -43,7 +43,7 @@ final class WorkbenchMonthlyClosePostgresFixture implements AutoCloseable {
             }
             jdbc.execute("create table fin_ex_chat_session_t (id varchar(64) primary key, tenant_id varchar(128), "
                     + "user_id varchar(128), status varchar(32))");
-            String ddl = resource("db/incremental-20261128-workbench.sql");
+            String ddl = resource("db/workbench/init-workbench.sql");
             jdbc.execute(ddl.replace("NVARCHAR2(", "VARCHAR("));
         } catch (Exception | AssertionError failure) {
             close();

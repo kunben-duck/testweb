@@ -35,7 +35,9 @@ spring:
   sql:
     init:
       mode: never
-      schema-locations: classpath:db/init-20260718.sql
+      schema-locations:
+        - classpath:db/init-20260718.sql
+        - classpath:db/workbench/init-workbench.sql
 management:
   health:
     db:

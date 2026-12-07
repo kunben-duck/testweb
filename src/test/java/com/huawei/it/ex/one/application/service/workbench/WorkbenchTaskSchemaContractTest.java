@@ -41,7 +41,8 @@ import java.sql.Types;
 class WorkbenchTaskSchemaContractTest {
     private static final Path DB = Path.of("src/main/resources/db");
     private static final Path INIT = DB.resolve("init-20260718.sql");
-    private static final Path INSTALL = DB.resolve("incremental-20261128-workbench.sql");
+    private static final Path WORKBENCH_DB = DB.resolve("workbench");
+    private static final Path INSTALL = WORKBENCH_DB.resolve("init-workbench.sql");
     private static final Path DESIGN = Path.of("docs/architecture/workbench/workbench-task-redesign.md");
     private static final String WB = "fin_ex_wb_task";
     private static final Pattern TABLE = Pattern.compile("(?ims)^CREATE TABLE IF NOT EXISTS (\\w+)\\s*\\((.*?)\\n\\);");
@@ -78,7 +79,7 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     @Test
-    void bothInstallPathsDefineOnlyTheDocumentedWorkbenchObjectsAndPutCommentsLast() throws Exception {
+    void onlyTheWorkbenchInstallerDefinesWorkbenchObjectsAndBothInstallersPutCommentsLast() throws Exception {
         String init = Files.readString(INIT);
         String install = Files.readString(INSTALL);
         List<String> standalone = statements(install);
@@ -92,7 +93,7 @@ class WorkbenchTaskSchemaContractTest {
         assertThat(identifiers).doesNotHaveDuplicates().allSatisfy(id ->
                 assertThat(id).matches("[a-z][a-z0-9_]*").hasSizeLessThanOrEqualTo(30));
         var fresh = statements(init);
-        assertThat(fresh.stream().filter(s -> WB_NAME.matcher(s).find()).toList()).isEqualTo(objects);
+        assertThat(fresh).noneMatch(s -> WB_NAME.matcher(s).find());
         assertThat(fresh.stream().dropWhile(s -> !s.startsWith("COMMENT ON "))).allMatch(s -> s.startsWith("COMMENT ON "));
         assertThat(objects.stream().dropWhile(s -> !s.startsWith("COMMENT ON "))).allMatch(s -> s.startsWith("COMMENT ON "));
     }
@@ -102,7 +103,7 @@ class WorkbenchTaskSchemaContractTest {
         String column = "fin_ex_wb_task_step_t.execution_details_json";
         String comment = statements(Files.readString(INSTALL)).stream()
                 .filter(sql -> sql.startsWith("COMMENT ON COLUMN " + column + " IS ")).findFirst().orElseThrow();
-        assertThat(statements(Files.readString(DB.resolve("incremental-20261203-workbench-step-execution-details.sql"))))
+        assertThat(statements(Files.readString(WORKBENCH_DB.resolve("incremental-20261203-workbench-step-execution-details.sql"))))
                 .containsExactly("BEGIN", "ALTER TABLE fin_ex_wb_task_step_t ADD COLUMN execution_details_json TEXT",
                         comment, "COMMIT");
     }
@@ -112,7 +113,7 @@ class WorkbenchTaskSchemaContractTest {
         String column = "fin_ex_wb_task_step_t.result_url";
         String comment = statements(Files.readString(INSTALL)).stream()
                 .filter(sql -> sql.startsWith("COMMENT ON COLUMN " + column + " IS ")).findFirst().orElseThrow();
-        assertThat(statements(Files.readString(DB.resolve("incremental-20261207-workbench-step-result-url.sql"))))
+        assertThat(statements(Files.readString(WORKBENCH_DB.resolve("incremental-20261207-workbench-step-result-url.sql"))))
                 .containsExactly("BEGIN", "ALTER TABLE fin_ex_wb_task_step_t ADD COLUMN IF NOT EXISTS result_url TEXT",
                         comment, "COMMIT");
     }
@@ -120,7 +121,7 @@ class WorkbenchTaskSchemaContractTest {
     @Test
     @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
     void resultUrlUpgradePreservesExistingStepsAndCanBeReapplied() throws Exception {
-        String upgrade = Files.readString(DB.resolve("incremental-20261207-workbench-step-result-url.sql"));
+        String upgrade = Files.readString(WORKBENCH_DB.resolve("incremental-20261207-workbench-step-result-url.sql"));
         try (var db = new WorkbenchMonthlyClosePostgresFixture();
                 var connection = db.dataSource.getConnection(); var sql = connection.createStatement()) {
             sql.execute("CREATE TEMPORARY TABLE fin_ex_wb_task_step_t (step_id VARCHAR(128) PRIMARY KEY)");
@@ -252,7 +253,11 @@ class WorkbenchTaskSchemaContractTest {
                 }
                 setup.execute("CREATE SCHEMA " + schema);
                 setup.execute("SET LOCAL search_path TO " + schema);
-                for (String ddl : statements(Files.readString(INIT))) {
+                var install = new ArrayList<>(statements(Files.readString(INIT)));
+                var workbench = statements(Files.readString(INSTALL));
+                // The test owns the transaction, so omit the standalone installer's BEGIN and COMMIT.
+                install.addAll(workbench.subList(1, workbench.size() - 1));
+                for (String ddl : install) {
                     assertThat(List.of("CREATE TABLE IF NOT EXISTS ", "CREATE SEQUENCE IF NOT EXISTS ",
                             "CREATE INDEX IF NOT EXISTS ", "CREATE UNIQUE INDEX IF NOT EXISTS ", "COMMENT ON "))
                             .as("Installation DDL only: %s", ddl).anyMatch(ddl::startsWith);

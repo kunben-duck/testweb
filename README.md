@@ -817,15 +817,15 @@ HTTP 错误/提示响应统一为 `{timestamp,path,status,error,code,message}`�
 
 ## 启动
 
-本地没有数据库/Redis 时，可以先启动 Docker 依赖。`docker-compose.yml` 使用 PostgreSQL 兼容容器做本地联调；生产环境必须显式配置数据库、Redis、WebSocket Origin、存储方式和启用集成的 endpoint，DDL 统一维护在 `src/main/resources/db/init-20260718.sql`：
+本地没有数据库/Redis 时，可以先启动 Docker 依赖。`docker-compose.yml` 使用 PostgreSQL 兼容容器做本地联调；生产环境必须显式配置数据库、Redis、WebSocket Origin、存储方式和启用集成的 endpoint。
 
-主配置保持 `spring.sql.init.mode=never`，首次部署必须先完整执行 `init-20260718.sql`。应用启动时会校验同一会话 active run 唯一索引；建库脚本遗漏或索引定义不正确时直接拒绝启动，避免生产环境在 Redis 异常或跨实例并发下产生重复 active run。
+主配置保持 `spring.sql.init.mode=never`。首次部署先执行 [ChatService 初始化脚本](src/main/resources/db/init-20260718.sql)，使用工作台时再在同一 schema 执行[工作台全量初始化脚本](src/main/resources/db/workbench/init-workbench.sql)。已有工作台的环境按部署版本执行[工作台增量脚本](docs/architecture/workbench/README.md)。应用启动时会校验同一会话 active run 唯一索引；建库脚本遗漏或索引定义不正确时直接拒绝启动，避免生产环境在 Redis 异常或跨实例并发下产生重复 active run。
 
 ```bash
 docker compose up -d postgres redis
 ```
 
-数据库容器会创建 `financeex` 数据库和 `supervisor_dev` schema，并执行 `src/main/resources/db/init-20260718.sql`。
+默认命令会合并 `docker-compose.override.yml`，挂载工作台全量脚本。若用 `-f` 显式指定配置，请同时传入 `-f docker-compose.yml -f docker-compose.override.yml`。使用空数据卷首次启动时，数据库容器会创建 `financeex` 数据库和 `supervisor_dev` schema，并按 ChatService、工作台的顺序执行上述两个初始化脚本。
 
 主配置不再内置本地 Redis 地址、默认密码或本地存储兜底。Redis standalone/cluster 都必须显式配置；生产 Redis Cluster 可用以下环境变量切换：
 

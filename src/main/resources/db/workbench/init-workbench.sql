@@ -1,4 +1,4 @@
--- First installation only, in an existing ChatService schema; not an upgrade of a deployed workbench.
+-- 工作台全量初始化：在已创建 ChatService 会话表的业务 schema 中执行。
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS fin_ex_wb_task_schema_t (

@@ -1,8 +1,8 @@
 # 智能工作台任务
 
-本目录是一套目标契约，不是部署说明或数据库实测报告。月结账差 1,200 元从无步骤规划开始，经过双步并行、周复核办理在途款、登记 J17 和主责交接，最后由 Agent 显式完成整单。终点是 **V8/F10，s1 S7、s2 S0**；CHAT 来源建单和 START Run 是独立分支，不加到这笔账上。
+本目录包含工作台接口契约、部署说明和月结示例。月结账差 1,200 元从无步骤规划开始，经过双步并行、周复核办理在途款、登记 J17 和主责交接，最后由 Agent 显式完成整单。终点是 **V8/F10，s1 S7、s2 S0**；CHAT 来源建单和 START Run 是独立分支，不加到这笔账上。
 
-**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。先由 DBA 核对并部署[工作台首次安装脚本](../../../src/main/resources/db/incremental-20261128-workbench.sql)，不要把它用于自动升级旧版 15 表。确保机器入口仅网关可达；网关剥离外来租户头并注入可信值。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。配置租户内 Agent 到 Skill 的映射及跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。业务网关和产品侧仍负责实际办理权限。
+**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。启用前先由 DBA 按下文完成数据库安装或升级。确保机器入口仅网关可达；网关剥离外来租户头并注入可信值。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。配置租户内 Agent 到 Skill 的映射及跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。业务网关和产品侧仍负责实际办理权限。
 
 | 要做的事 | 入口 |
 |---|---|
@@ -17,11 +17,21 @@
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 
-已部署旧工作台的环境，先由 DBA 在维护窗口执行[步骤执行明细增量 DDL](../../../src/main/resources/db/incremental-20261203-workbench-step-execution-details.sql)，再部署服务。新建环境直接用最新建表脚本。等所有实例支持后，Agent 再启用 executionDetails。
+## 数据库安装与升级
 
-已有工作台的环境先执行[人工确认卡增量 DDL 与回填](../../../src/main/resources/db/incremental-20261207-workbench-human-cards.sql)，再发布服务。滚动升级结束后重跑该脚本，补齐旧实例在切换期间收到的卡片。全部实例支持新协议后再启用 Agent 逐卡回执和前端人工确认卡列表。旧卡可从卡面和等待事件还原；已结束的卡缺少业务回执时显示“办理结果未确认”。
+**首次安装。** 空库先执行 [ChatService 初始化脚本](../../../src/main/resources/db/init-20260718.sql)，再在同一 schema 执行[工作台全量初始化脚本](../../../src/main/resources/db/workbench/init-workbench.sql)。已有 ChatService、首次接入工作台的环境只需执行工作台全量脚本。完成后即具备当前 13 张工作台表及现行字段、索引和约束。
 
-已有环境发布步骤结果链接前，先执行[结果链接增量 DDL](../../../src/main/resources/db/incremental-20261207-workbench-step-result-url.sql) 添加可空列 `fin_ex_wb_task_step_t.result_url`。脚本可重复执行。历史步骤保持空值，无需回填。待所有实例升级后，再启用 Agent 回调中的 `resultUrl`。
+**已有工作台。** 先核对已部署的结构与迁移记录。采用 11 月 30 日重构后模型的环境，在发布服务前按日期执行尚未应用的增量。
+
+| 日期 | 脚本 | 发布与数据处理 |
+|---|---|---|
+| 2026-12-03 | [步骤执行明细](../../../src/main/resources/db/workbench/incremental-20261203-workbench-step-execution-details.sql) | 仅执行一次，增加步骤完成明细。等全部实例升级后启用 `executionDetails`。 |
+| 2026-12-07 | [人工确认卡与回填](../../../src/main/resources/db/workbench/incremental-20261207-workbench-human-cards.sql) | 从已有卡面恢复历史记录。滚动升级结束后重跑该脚本，补齐切换期间旧实例写入的卡片，再启用逐卡回执和前端列表。缺少回执的旧卡显示“办理结果未确认”。 |
+| 2026-12-07 | [步骤结果链接](../../../src/main/resources/db/workbench/incremental-20261207-workbench-step-result-url.sql) | 添加可空列 `fin_ex_wb_task_step_t.result_url`。脚本可重复执行，历史步骤保持 NULL。全部实例升级后再启用 `resultUrl`。 |
+
+[11 月 28 日的 15 表脚本](../../../src/main/resources/db/workbench/legacy/incremental-20261128-workbench.sql)归档早期模型。[11 月 30 日的 12 表基线](../../../src/main/resources/db/workbench/incremental-20261130-workbench-domain.sql)用于追溯重构版本及验证后续增量。两份历史基线保留各自提交时的原始 SQL。仍使用 15 表模型的环境需要单独制定数据迁移方案。
+
+后续每项工作台结构变更都须同步更新 `db/workbench/init-workbench.sql`，并在同目录新增带日期的 `incremental-YYYYMMDD-workbench-*.sql`，分别供新装和存量升级使用。
 
 ## 修改与验证
 

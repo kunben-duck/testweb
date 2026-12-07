@@ -10,21 +10,19 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.regex.Matcher;
+import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 class ArchitectureNamingTest {
     @Test
     void schemaTablesUseFinExNaming() throws Exception {
-        String schema = Files.readString(Path.of("src/main/resources/db/init-20260718.sql"));
-        Matcher matcher = Pattern.compile("CREATE TABLE IF NOT EXISTS\\s+([a-zA-Z0-9_]+)").matcher(schema);
-        int count = 0;
-        while (matcher.find()) {
-            count++;
-            assertThat(matcher.group(1)).matches("^fin_ex_.*_t$");
+        var names = Pattern.compile("CREATE TABLE IF NOT EXISTS\\s+([a-zA-Z0-9_]+)");
+        for (String file : List.of("init-20260718.sql", "workbench/init-workbench.sql")) {
+            var schema = Files.readString(Path.of("src/main/resources/db", file));
+            var tables = names.matcher(schema).results().map(match -> match.group(1)).toList();
+            assertThat(tables).as(file).isNotEmpty().allSatisfy(table -> assertThat(table).matches("^fin_ex_.*_t$"));
         }
-        assertThat(count).isGreaterThan(0);
     }
 
     @Test
