@@ -3,7 +3,7 @@
 <mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchOutputMapper">
     <sql id="taskColumns">
         app_id, responsible_agent_id, status, assignment_version, last_feed_seq, last_task_output_seq,
-        owner_id, task_version
+        owner_id, task_version, tenant_id
     </sql>
     <sql id="stepColumns">
         status, last_output_seq, executing_agents_json, executor_assignment_version, removed_at
@@ -15,10 +15,10 @@
         AND (t.owner_id=#{user} OR EXISTS (SELECT 1 FROM fin_ex_wb_task_member_t m
             WHERE m.task_id=t.task_id AND m.tenant_id=t.tenant_id AND m.user_id=#{user}))
     </select>
-    <!-- 步骤输出共享锁定任务；任务输出排他锁定同一行以分配详情流序号。 入参：tenant、taskId、exclusive。 -->
+    <!-- 步骤输出共享锁定任务；任务输出排他锁定同一行以分配详情流序号。租户取自锁定行。入参：taskId、exclusive。 -->
     <select id="lockTask" resultType="com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader$Task">
         SELECT <include refid="taskColumns"/> FROM fin_ex_wb_task_t
-        WHERE task_id=#{taskId} AND tenant_id=#{tenant} AND deleted_at IS NULL
+        WHERE task_id=#{taskId} AND deleted_at IS NULL
         <choose><when test="exclusive">FOR UPDATE</when><otherwise>FOR SHARE</otherwise></choose>
     </select>
     <!-- 在任务锁内读取当前参与人，以校验卡片受众；责任人另取自主表。 入参：tenant、taskId。 -->

@@ -9,7 +9,7 @@ import java.util.List;
 
 public interface WorkbenchOutputReader {
     record Task(String appId, String responsibleAgentId, String status, long assignmentVersion, long feedSeq,
-                long outputSeq, String ownerId, long taskVersion) { }
+                long outputSeq, String ownerId, long taskVersion, String tenantId) { }
     record Step(String status, long outputSeq, String executors, long assignment, Instant removedAt) { }
 
     record Part(String operationId, int partOrder, String partType, String sourceType, String contentText,

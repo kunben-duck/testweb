@@ -23,10 +23,10 @@ public interface WorkbenchMapper extends WorkbenchTaskRepository {
      */
     Map<String, Object> creationReceipt(Map<String, Object> args);
 
-    /** 独占锁读租户内任务，包含已删除行以支持原回执。
-     * @param args 本操作的可信关联键及行字段
+    /** 根据全局任务 ID 锁定回调目标，返回任务归属并保留已删除行供回执重放。
+     * @param taskId 回调路径中的任务 ID
      */
-    Map<String, Object> lockTask(Map<String, Object> args);
+    Map<String, Object> lockTask(String taskId);
 
     /** 按原版本提交整单状态与单一业务版本。
      * @param args 本操作的可信关联键及行字段
@@ -77,6 +77,11 @@ public interface WorkbenchMapper extends WorkbenchTaskRepository {
      * @param args 本操作的可信关联键及行字段
      */
     int saveMember(Map<String, Object> args);
+
+    /** 查询应用已登记的不同租户，最多返回两个以识别归属冲突。
+     * @param appId 建单所属应用 ID
+     */
+    List<String> tenantIdsForApp(String appId);
 
     /** 按租户应用定位已发布字典，存在版本时精确选择。
      * @param args 本操作的可信关联键及行字段

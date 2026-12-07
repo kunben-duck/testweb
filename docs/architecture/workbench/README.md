@@ -2,7 +2,7 @@
 
 本目录包含工作台接口契约、部署说明和月结示例。月结账差 1,200 元从无步骤规划开始，经过双步并行、周复核办理在途款、登记 J17 和主责交接，最后由 Agent 显式完成整单。终点是 **V8/F10，s1 S7、s2 S0**；CHAT 来源建单和 START Run 是独立分支，不加到这笔账上。
 
-**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。启用前先由 DBA 按下文完成数据库安装或升级。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。配置租户内 Agent 到 Skill 的映射及跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。办理卡片时由业务产品核验实际权限。
+**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。启用前先由 DBA 按下文完成数据库安装或升级。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。登记企业 SDK 使用的租户下的 Agent 到 Skill 映射，设置跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。办理卡片时由业务产品核验实际权限。
 
 | 要做的事 | 入口 |
 |---|---|
@@ -13,7 +13,7 @@
 | 对照完整请求、回执和订阅 | [Markdown 数据流](agent-task-dataflow.md) · [离线 HTML](agent-task-dataflow.html) |
 | 对照普通聊天 | [前端集成](../../frontend-integration.md) · [Agent 转发](../../agent-runtime-forwarding.md) |
 
-主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。建单和同步直接接受 JSON，租户取自 `financeex.workbench.default-tenant-id`，默认 `1111`。需要独立租户时按部署设置 `FINANCEEX_WORKBENCH_DEFAULT_TENANT_ID`。迁移已有环境时，该值须与原任务、应用字典和用户查询所属租户一致；所有服务实例使用相同的配置，调用方无法通过请求头切换租户。服务在该租户内查找任务并校验业务指派、版本和 CHAT 原 Run 凭据。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
+主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。企业网关负责调用方鉴权。`CHAT` 建单使用已验证的原 Run 凭据中的用户租户，独立建单使用 `appId` 在应用字典中登记的唯一租户。应用首次登记时须使用与企业 SDK 用户上下文一致的归属，后续字典版本沿用该值。同步按建单回执的 `taskId` 读取原任务归属，再校验新批次的业务指派和版本。已有任务沿用其入库值，升级不会修正历史归属。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 

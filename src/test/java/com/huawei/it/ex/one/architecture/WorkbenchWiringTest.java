@@ -20,7 +20,6 @@ import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTr
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationBus;
 import com.huawei.it.ex.one.application.service.chat.ChatStreamApplicationService;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskAccess;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskCreation;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskOutputs;
@@ -91,7 +90,7 @@ class WorkbenchWiringTest {
             .withUserConfiguration(Wiring.class).withInitializer(WorkbenchWiringTest::peripherals);
 
     @Test
-    void enabledWritesAreTransactionalAndMachineTenantNeedsNoEnterpriseAdapter() {
+    void enabledWritesAreTransactionalWithoutAnEnterpriseAuthorizationAdapter() {
         mvc.withPropertyValues("financeex.workbench.enabled=true").run(ctx -> {
             assertThat(ctx).hasNotFailed().hasSingleBean(WorkbenchInternalTaskController.class)
                     .hasSingleBean(WorkbenchTaskController.class).hasBean("workbenchTaskTopicSubscriptions")
@@ -100,8 +99,6 @@ class WorkbenchWiringTest {
             assertWrite(ctx.getBean(WorkbenchTaskStateChanges.class), "sync");
             assertWrite(ctx.getBean(WorkbenchTaskOutputs.class), "append");
             assertWrite(ctx.getBean(WorkbenchTaskChatBinding.class), "admit");
-            var access = ctx.getBean(WorkbenchTaskAccess.class);
-            assertThat(access.machineTenant()).isEqualTo("1111");
             assertThatThrownBy(() -> ctx.getBean(WorkbenchIdentityTrust.class).requireUser()).hasMessage("VERIFIED_USER_IDENTITY_REQUIRED");
             verifyNoInteractions(ctx.getBean(WorkbenchMapper.class), ctx.getBean(WorkbenchOutputMapper.class));
         });
@@ -121,12 +118,11 @@ class WorkbenchWiringTest {
     }
 
     @Test
-    void reactiveEntryFollowsFeatureFlagAndUsesDeploymentTenant() {
-        reactive.withPropertyValues("financeex.workbench.enabled=true", "financeex.workbench.default-tenant-id=reactive").run(ctx -> {
+    void reactiveEntryFollowsFeatureFlag() {
+        reactive.withPropertyValues("financeex.workbench.enabled=true").run(ctx -> {
             assertThat(ctx).hasNotFailed().hasSingleBean(WorkbenchReactiveInternalTaskController.class)
                     .doesNotHaveBean(WorkbenchInternalTaskController.class);
             assertThat(ctx).doesNotHaveBean(WorkbenchAuthorizationPort.class);
-            assertThat(ctx.getBean(WorkbenchTaskAccess.class).machineTenant()).isEqualTo("reactive");
         });
         reactive.run(ctx -> assertThat(ctx).hasNotFailed().doesNotHaveBean(WorkbenchTaskController.class)
                 .doesNotHaveBean(WorkbenchReactiveInternalTaskController.class).doesNotHaveBean("workbenchTaskTopicSubscriptions"));

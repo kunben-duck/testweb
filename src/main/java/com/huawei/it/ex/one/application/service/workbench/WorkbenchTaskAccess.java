@@ -46,21 +46,17 @@ public class WorkbenchTaskAccess {
         this.authorization = authorization.orElse(DENY);
     }
 
-    public String machineTenant() {
-        if (!enabled()) throw WorkbenchTaskJson.missing();
-        return properties.getDefaultTenantId();
-    }
-
     public String issue(DomainAgentRequest request) {
         if (!canSign() || request == null || request.user() == null) return null;
-        if (!properties.getDefaultTenantId().equals(request.user().tenantId()) || !present(request.user().ownerUserId())
+        String tenant = request.user().tenantId();
+        if (!validTenant(tenant) || !present(request.user().ownerUserId())
                 || !present(request.sessionId()) || !present(request.runId())) return null;
-        String agent = skills.agent(request.user().tenantId(), request.domainAgentId());
+        String agent = skills.agent(tenant, request.domainAgentId());
         if (agent == null) return null;
         var scope = new CreationScope(request.user(), request.sessionId(), request.runId(), agent, request.domainAgentId());
         String app = authorization.creationApp(scope).orElse(null);
         if (!present(app)) return null;
-        ObjectNode claims = json.object().put("tenant", request.user().tenantId()).put("app", app)
+        ObjectNode claims = json.object().put("tenant", tenant).put("app", app)
                 .put("user", request.user().ownerUserId()).put("session", request.sessionId())
                 .put("run", request.runId()).put("agent", agent).put("skillId", request.domainAgentId())
                 .put("expires", expiry());
@@ -69,7 +65,7 @@ public class WorkbenchTaskAccess {
         String token = payload + "." + sign("create:" + payload);
         return token.length() <= 4096 ? token : null;
     }
-    ObjectNode verify(String token, String tenant, String app, String agent, String user) {
+    ObjectNode verify(String token, String app, String agent, String user) {
         if (!canSign() || token == null || token.length() > 4096) throw WorkbenchTaskJson.denied();
         String[] pieces = token.split("\\.", -1);
         if (pieces.length != 2 || !equal(sign("create:" + pieces[0]), pieces[1])) throw WorkbenchTaskJson.denied();
@@ -77,7 +73,8 @@ public class WorkbenchTaskAccess {
         if (!app.equals(c.path("app").textValue())) throw WorkbenchTaskJson.denied();
         if (c.path("expires").asLong() <= Instant.now().getEpochSecond() || !present(c.path("run").textValue())
                 || !present(c.path("session").textValue())) throw WorkbenchTaskJson.denied();
-        if (!tenant.equals(c.path("tenant").textValue()) || !user.equals(c.path("user").textValue())
+        String tenant = c.path("tenant").textValue();
+        if (!validTenant(tenant) || !user.equals(c.path("user").textValue())
                 || !agent.equals(c.path("agent").textValue())) throw WorkbenchTaskJson.denied();
         String skill = skills.skill(tenant, agent);
         if (skill == null || !skill.equals(c.path("skillId").textValue())) throw WorkbenchTaskJson.denied();
@@ -87,6 +84,9 @@ public class WorkbenchTaskAccess {
         return enabled() && present(properties.getSigningKey()) && properties.getSigningKey().length() >= 32;
     }
     private static boolean present(String id) { return id != null && !id.isBlank(); }
+    private static boolean validTenant(String tenant) {
+        return present(tenant) && tenant.codePointCount(0, tenant.length()) <= 128;
+    }
     private static long expiry() { return Instant.now().plusSeconds(PROOF_SECONDS).getEpochSecond(); }
     public boolean enabled() { return properties.isEnabled(); }
 

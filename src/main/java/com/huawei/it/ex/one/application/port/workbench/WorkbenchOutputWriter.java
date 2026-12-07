@@ -20,7 +20,7 @@ public interface WorkbenchOutputWriter {
     record Batch(Key key, long lastFrame, String hash, Long firstOutput, Long lastOutput, Long firstFeed,
                  Long lastFeed, String ack, String events, Instant expiresAt) { }
 
-    WorkbenchOutputReader.Task lockTask(String tenant, String taskId, boolean exclusive);
+    WorkbenchOutputReader.Task lockTask(String taskId, boolean exclusive);
     WorkbenchOutputReader.Step lockStep(String taskId, String stepId);
     WorkbenchTaskOperation lockOperation(Key key);
     void reserve(Key key);

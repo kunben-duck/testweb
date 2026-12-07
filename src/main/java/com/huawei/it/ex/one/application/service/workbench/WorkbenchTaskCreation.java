@@ -44,13 +44,15 @@ public class WorkbenchTaskCreation {
 
     @Transactional
     public Result create(ObjectNode body) {
-        String tenant = access.machineTenant();
+        if (!access.enabled()) throw WorkbenchTaskJson.missing();
         WorkbenchTaskJson.only(body, FIELDS);
-        var task = build(tenant, body);
+        var task = build(body);
         if (body.has("participants")) {
             WorkbenchSnapshotFields.names(body, "participants");
         }
-        var context = verifiedContext(tenant, body, task);
+        var context = verifiedContext(body, task);
+        String tenant = context == null ? tenantForApp((String) task.get("app_id")) : context.get("tenant").textValue();
+        task.put("tenant_id", tenant);
         String hash = fingerprint(body, context);
         var prior = store.creationReceipt(task);
         if (prior != null) {
@@ -89,7 +91,14 @@ public class WorkbenchTaskCreation {
         return finish(task, hash, context);
     }
 
-    private Map<String, Object> build(String tenant, ObjectNode body) {
+    private String tenantForApp(String appId) {
+        var tenants = store.tenantIdsForApp(appId);
+        if (tenants.isEmpty()) throw WorkbenchTaskJson.bad("SCHEMA_REQUIRED");
+        if (tenants.size() > 1) throw WorkbenchTaskJson.conflict("APP_TENANT_AMBIGUOUS");
+        return tenants.getFirst();
+    }
+
+    private Map<String, Object> build(ObjectNode body) {
         String channel = WorkbenchTaskJson.text(body, "channel", 32);
         String locale = WorkbenchTaskJson.text(body, "locale", 32);
         if (!Set.of("AGENT", "CHAT", "SCHEDULED", "EXTERNAL").contains(channel)) {
@@ -99,7 +108,7 @@ public class WorkbenchTaskCreation {
             throw WorkbenchTaskJson.bad("locale");
         }
         var now = Instant.now();
-        var row = args("task_id", WorkbenchTaskJson.newId("task"), "tenant_id", tenant, "channel", channel, "locale",
+        var row = args("task_id", WorkbenchTaskJson.newId("task"), "channel", channel, "locale",
                 locale, "app_id", WorkbenchTaskJson.id(body, "appId"), "app_name",
                 WorkbenchTaskJson.text(body, "appName", 256), "create_request_id",
                 WorkbenchTaskJson.id(body, "requestId"), "task_version", 1L, "assignment_version", 1L, "last_feed_seq",
@@ -121,7 +130,7 @@ public class WorkbenchTaskCreation {
         return row;
     }
 
-    private ObjectNode verifiedContext(String tenant, ObjectNode body, Map<String, Object> task) {
+    private ObjectNode verifiedContext(ObjectNode body, Map<String, Object> task) {
         if ("PRODUCT".equals(task.get("creator_type"))) {
             if (!task.get("app_id").equals(task.get("creator_id"))) throw WorkbenchTaskJson.denied();
         } else if (!"USER".equals(task.get("creator_type"))) {
@@ -136,7 +145,7 @@ public class WorkbenchTaskCreation {
         if (!"USER".equals(task.get("creator_type")) || !task.get("owner_id").equals(task.get("creator_id"))) {
             throw WorkbenchTaskJson.denied();
         }
-        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), tenant, (String) task.get("app_id"),
+        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), (String) task.get("app_id"),
                 (String) task.get("responsible_agent_id"), (String) task.get("owner_id"));
     }
 

@@ -53,7 +53,6 @@ mybatis:
 financeex:
   workbench:
     enabled: ${FINANCEEX_WORKBENCH_ENABLED:false}
-    default-tenant-id: ${FINANCEEX_WORKBENCH_DEFAULT_TENANT_ID:1111}
     signing-key: ${FINANCEEX_WORKBENCH_SIGNING_KEY:}
     agent-skill-mappings: {}
   observability:

@@ -19,7 +19,13 @@
 | HTTP 头 | `Content-Type: application/json` | 是 | 请求体为一个 JSON 对象；不是表单，也不传 `data: …` 格式的 SSE 文本。 |
 | 路径 | `taskId` | 只在同步时必填 | 原样使用建单 ACK 的 ID；不能用 requestId、Run ID 或 sessionId 替代。 |
 
-建单和同步使用部署租户 `financeex.workbench.default-tenant-id`（默认 `1111`，环境变量 `FINANCEEX_WORKBENCH_DEFAULT_TENANT_ID`）。调用方直接发送 JSON。服务忽略请求中的 `X-Tenant-Id`，JSON 中的 `tenantId` 属于未知字段。本手册的月结示例将服务租户设为 `demo`。同步仍核对业务 Agent 指派和版本，CHAT 建单仍验证原 Run 的签名凭据。
+调用方通过企业网关提交 JSON，无需传 `X-Tenant-Id`，请求体也不接收 `tenantId`。网关负责调用方鉴权。如需限制每个服务可以代表哪些应用建单，在网关配置调用方与允许的 `appId`。应用字典只用于确定归属及解析字段。
+
+| 请求 | 服务端如何确定租户 |
+|---|---|
+| `CHAT` 建单 | Agent 原样回传原 Run 的 `taskCreationContext`。服务端验证签名、有效期及用户、应用、Agent 绑定后，使用凭据内的 SDK 用户租户。 |
+| `AGENT`、`EXTERNAL`、`SCHEDULED` 建单 | 通过请求中已有的 `appId` 读取应用字典的唯一登记归属。同一应用可以发布多个字典版本。本手册的示例应用 finance 登记在 demo。 |
+| 状态或输出回调 | 通过建单回执中的 `taskId` 找到原任务，使用其保存的租户。新批次继续校验 Agent 指派和版本。 |
 
 所有示例均为完整 HTTP body；路径和 HTTP 方法按每个示例指定。`id` 表示 1–128 个 ASCII 字母、数字、下划线、点或连字符。`身份对象` 为 `{"id":"…","name":"…"}`：两项必填，name 非空白、最多 256 个 Unicode 码点。身份数组最多 128 项，数组内 ID 不得重复。版本、帧号和水位都是**十进制字符串**，不是 JSON 数字；正序号从 `"1"` 起，水位可为 `"0"`。sortOrder 才是 JSON 整数。枚举大小写敏感。
 
@@ -1292,7 +1298,8 @@ HTTP 200：
 | 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 应用没有登记字典 / 扩展键未登记 | 先完成应用接入或移除未登记扩展；换 requestId 无法修复。 |
 | 400 INVALID_MIXED_BATCH、INVALID_INITIAL_STATUS、INVALID_PLAN_INTERVAL | 混合两种回调、新建就报完成、计划时间倒置 | 改正请求。交接必须在最后、删除必须单独成批。 |
 | 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
-| 404 TASK_RESOURCE_NOT_FOUND | 任务不在当前租户或不存在；新变化引用不存在的计划对象也可能返回此码 | 检查服务租户配置、路径及对象 ID。只有配置租户内的任务可重取原 ACK。 |
+| 404 TASK_RESOURCE_NOT_FOUND | 路径中的任务或新变化引用的计划对象不存在 | 核对建单回执中的 taskId 和计划对象 ID。 |
+| 409 APP_TENANT_AMBIGUOUS | 独立建单的 appId 在应用字典中登记了多个不同的租户 | 请接入管理员核对应用归属，再用原 requestId 重试。多个字典版本登记在同一租户时可正常建单。 |
 | 409 CREATE_KEY_CONFLICT / EVENT_CONFLICT / BATCH_CONFLICT | 同一个建单/状态事件/已接受输入批次键，但内容不同 | 不覆盖原记录。网络重试须原样；确实是新业务事实才使用新事件号或下一个输入位置。 |
 | 409 STALE_TASK_VERSION / STALE_ASSIGNMENT | 另一批已修改任务 / 主责已交接 | 由接入方协调最新已接受状态、指派及授权，重新判断原意图是否仍有效，不盲改版本。两个机机接口不包含 GET 查询。 |
 | 409 GROUP_NOT_EMPTY / STEP_IN_USE / PLAN_ITEM_REMOVED | 删除组时仍有步骤、该步骤不可移除、复用已删除 ID | 先移走步骤或按规则收口；真实的新计划项用新 ID。 |
@@ -1306,7 +1313,7 @@ HTTP 200：
 **三个容易混淆的重试：**
 
 1. **建单 ACK 丢失**：同租户、同 appId 原样重发原 requestId。首次 201，重发 200，taskId 相同；即使任务已经推进也不会以当前任务版本替换原始回执。CHAT 重发仍需合法凭据。
-2. **状态 ACK 丢失**：原样重发同 taskId、eventId 和原正文（包括旧 expectedTaskVersion），命中返回原回执，不新增长版本。不要修改期望版本后仍使用旧事件号；同号不同内容会冲突。授权范围内的合法重放和跨租户重放不是一回事。
+2. **状态 ACK 丢失**：原样重发同 taskId、eventId 和原正文（包括旧 expectedTaskVersion），命中返回原回执，不新增长版本。不要修改期望版本后仍使用旧事件号；同号不同内容会冲突。
 3. **输出 ACK 丢失**：保留原 operationId、scope、stepId（如有）、agentId、assignmentVersion、firstFrameNo 和完整 frames 原样重发。幂等按**批**，不把已接收帧改成不同批界或补发整个操作全文。展示回放有保留期，回放内容过期不等于该批可以再次追加。
 
 **缺号实例**：主线“步骤首批”已收至帧 2。错误地以下列请求直接发送帧 4，服务不会追加任何内容：
@@ -1333,7 +1340,7 @@ HTTP 409；`blockedStepIds` 和 `blockedOperationIds` 分别列出阻碍整单�
 {"code":"TASK_NOT_SETTLED","taskId":"task_0123456789abcdef0123456789abcdef","taskVersion":"2","blockedStepIds":["s1","s2"],"blockedOperationIds":[]}
 ```
 
-**跨租户实例。** 服务配置为另一个租户时，即使原样重发该任务此前接受的同步请求，也会返回 HTTP 404：
+**找不到任务。** 回调路径中的 taskId 不存在时，服务返回 HTTP 404。
 
 ```json
 {"code":"TASK_RESOURCE_NOT_FOUND"}

@@ -46,11 +46,11 @@ public class WorkbenchTaskStateChanges {
     }
 
     @Transactional
-    public ObjectNode sync(String tenant, String taskId, ObjectNode body) {
+    public ObjectNode sync(String taskId, ObjectNode body) {
         WorkbenchTaskJson.only(body,
                 Set.of("kind", "eventId", "expectedTaskVersion", "assignmentVersion", "agentId", "changes"));
         String sender = WorkbenchTaskJson.id(body, "agentId");
-        var task = store.lockTask(args("task_id", taskId, "tenant_id", tenant));
+        var task = store.lockTask(taskId);
         if (task == null) {
             throw WorkbenchTaskJson.missing();
         }

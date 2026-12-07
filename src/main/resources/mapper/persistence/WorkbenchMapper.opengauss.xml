@@ -30,7 +30,7 @@
         WHERE t.tenant_id=#{tenant_id} AND t.app_id=#{app_id} AND t.create_request_id=#{create_request_id}
     </select>
 
-    <!-- 独占锁读租户内任务，包含已删除行以支持原回执。入参：tenant_id、task_id。 -->
+    <!-- 根据全局任务 ID 锁定回调目标，返回任务归属并保留已删除行供回执重放。入参：taskId。 -->
     <select id="lockTask" resultType="map">
         SELECT task_id, tenant_id, owner_id, owner_name, creator_type,
             creator_id, creator_name, create_request_id, channel, locale,
@@ -40,7 +40,7 @@
             context_json, extensions_json, schema_version, plan_start_at, plan_end_at,
             started_at, finished_at, deleted_at, task_version, assignment_version,
             last_feed_seq, last_task_output_seq, creation_date, last_update_date
-        FROM fin_ex_wb_task_t WHERE tenant_id=#{tenant_id} AND task_id=#{task_id} FOR UPDATE
+        FROM fin_ex_wb_task_t WHERE task_id=#{taskId} FOR UPDATE
     </select>
 
     <!-- 按原版本提交整单状态与单一业务版本。入参：owner_id、owner_name、business_code、title、description、status、status_description、progress_summary、responsible_agent_id、responsible_agent_name、agent_execution_status、tags_json、executing_agents_json、collaborators_json、skills_json、context_json、extensions_json、plan_start_at、plan_end_at、started_at、finished_at、deleted_at、task_version、assignment_version、last_feed_seq、last_update_date、task_id、tenant_id、previous。 -->
@@ -127,6 +127,11 @@
             #{last_update_date})
         ON DUPLICATE KEY UPDATE display_name=EXCLUDED.display_name, last_update_date=EXCLUDED.last_update_date
     </insert>
+
+    <!-- 查询应用已登记的不同租户，最多返回两个以识别归属冲突。入参：appId。 -->
+    <select id="tenantIdsForApp" resultType="string">
+        SELECT DISTINCT tenant_id FROM fin_ex_wb_task_schema_t WHERE app_id=#{appId} LIMIT 2
+    </select>
 
     <!-- 按租户应用定位已发布字典，存在版本时精确选择。入参：tenant_id、app_id、schema_version。 -->
     <select id="schema" resultType="map">

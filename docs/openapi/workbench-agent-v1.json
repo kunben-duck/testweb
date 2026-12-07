@@ -18,8 +18,8 @@
         ],
         "operationId": "createWorkbenchTask",
         "summary": "创建任务",
-        "description": "租户取自服务配置 financeex.workbench.default-tenant-id（默认 1111）。appId、owner 和 responsibleAgent 为业务字段。按租户、appId、requestId 去重。CHAT 建单及重试均验证原 Run 的 taskCreationContext，包括租户、appId、用户、会话、Run 和 Agent/Skill 的绑定。",
-        "x-enterprise-authentication": "直接提交 JSON。服务按部署配置的租户处理；CHAT 建单校验原 Run 凭据，状态和输出同步校验业务指派和版本。",
+        "description": "CHAT 建单及重试验证原 Run 的 taskCreationContext，使用凭据中的用户租户并检查应用、用户和 Agent/Skill 绑定。AGENT、EXTERNAL、SCHEDULED 建单使用 appId 在应用字典中登记的唯一租户。各渠道按租户、appId、requestId 去重。",
+        "x-enterprise-authentication": "企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。",
         "requestBody": {
           "required": true,
           "content": {
@@ -181,13 +181,30 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/E400"
+            "description": "字段校验失败或缺少已登记的应用字典（INVALID_SCHEMA_REQUIRED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/E403"
           },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
           "409": {
-            "$ref": "#/components/responses/E409"
+            "description": "建单键或会话关联冲突，或独立建单应用登记在多个租户下（APP_TENANT_AMBIGUOUS）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -199,8 +216,8 @@
         ],
         "operationId": "syncWorkbenchTask",
         "summary": "提交一个业务批或输出批",
-        "description": "先在配置租户内定位任务，再查状态或输出批幂等键。跨租户与不存在均返回 404，不泄露旧 ACK 或水位。同租户原批可取原 ACK；新批仍核验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。",
-        "x-enterprise-authentication": "直接提交 JSON。服务按部署配置的租户处理；CHAT 建单校验原 Run 凭据，状态和输出同步校验业务指派和版本。",
+        "description": "按 taskId 锁定任务，使用已保存的租户处理状态或输出批。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。",
+        "x-enterprise-authentication": "企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。",
         "parameters": [
           {
             "name": "taskId",
@@ -880,7 +897,7 @@
             "$ref": "#/components/responses/E403"
           },
           "404": {
-            "description": "任务不存在或不属于配置租户；不返回旧 ACK 或版本。",
+            "description": "任务或引用的资源不存在。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2777,8 +2794,8 @@
       }
     },
     "responses": {
-      "E400": {
-        "description": "格式或参数不合法",
+      "E403": {
+        "description": "已识别但未获授权",
         "content": {
           "application/json": {
             "schema": {
@@ -2787,8 +2804,18 @@
           }
         }
       },
-      "E403": {
-        "description": "已识别但未获授权",
+      "E404": {
+        "description": "资源不存在或不可见",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E400": {
+        "description": "格式或参数不合法",
         "content": {
           "application/json": {
             "schema": {

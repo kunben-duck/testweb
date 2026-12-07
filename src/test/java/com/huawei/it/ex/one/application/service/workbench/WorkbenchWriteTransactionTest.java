@@ -6,7 +6,6 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -56,7 +55,6 @@ class WorkbenchWriteTransactionTest {
     private static final String TERMINATE = """
             {"type":"task.updated","data":{"status":"TERMINATED"}}""";
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
-    private static final String TENANT = "demo";
     private WorkbenchMonthlyClosePostgresFixture pg;
     private SqlSessionFactory sessions;
     private JdbcTemplate jdbc;
@@ -120,11 +118,11 @@ class WorkbenchWriteTransactionTest {
         var a = batch("first", 1, START);
         var b = batch("second", 1, START);
         try (var winner = sessions.openSession(false)) {
-            var ack = services(winner).state.sync(TENANT, id, a);
+            var ack = services(winner).state.sync(id, a);
             var code = contend(winner, s -> {
-                assertThatThrownBy(() -> services(s).state.sync(TENANT, id, b)).hasMessage("STALE_TASK_VERSION");
+                assertThatThrownBy(() -> services(s).state.sync(id, b)).hasMessage("STALE_TASK_VERSION");
                 s.rollback(true);
-                return services(s).state.sync(TENANT, id, a);
+                return services(s).state.sync(id, a);
             });
             assertThat(code).isEqualTo(ack);
         }
@@ -222,7 +220,7 @@ class WorkbenchWriteTransactionTest {
         openOperation(id);
         try (var winner = sessions.openSession(false)) {
             var ack = tail(winner, id);
-            contend(winner, s -> services(s).state.sync(TENANT, id, batch("stop", 2, TERMINATE)));
+            contend(winner, s -> services(s).state.sync(id, batch("stop", 2, TERMINATE)));
             assertThat(ack.path("lastAcceptedFrameNo").asText()).isEqualTo("2");
         }
         assertLedger(id, 3);
@@ -235,7 +233,7 @@ class WorkbenchWriteTransactionTest {
         String id = runningStep();
         openOperation(id);
         try (var winner = sessions.openSession(false)) {
-            services(winner).state.sync(TENANT, id, batch("stop", 2, TERMINATE));
+            services(winner).state.sync(id, batch("stop", 2, TERMINATE));
             contend(winner, s -> {
                 assertThatThrownBy(() -> tail(s, id)).hasMessage("OPERATION_CLOSED");
                 s.rollback(true);
@@ -306,7 +304,7 @@ class WorkbenchWriteTransactionTest {
         };
         var outputs = new WorkbenchTaskOutputs(mapper, mapper, display, json, new WorkbenchProperties(),
                 mock(WorkbenchTaskSignals.class));
-        return outputs.append(TENANT, id, body);
+        return outputs.append(id, body);
     }
 
     // The winner has written but not committed. Observe the exact server-side wait edge before releasing it.
@@ -471,7 +469,7 @@ class WorkbenchWriteTransactionTest {
     }
 
     private void sync(String id, ObjectNode b) {
-        tx(s -> services(s).state.sync(TENANT, id, b));
+        tx(s -> services(s).state.sync(id, b));
     }
 
     private <T> T tx(Function<SqlSession, T> body) {
@@ -487,9 +485,9 @@ class WorkbenchWriteTransactionTest {
         var ledger = new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json);
         var extensions = new WorkbenchTaskExtensions(store, json);
         var access = mock(WorkbenchTaskAccess.class);
-        when(access.machineTenant()).thenReturn(TENANT);
+        when(access.enabled()).thenReturn(true);
         // The race starts after successful identity verification; do not simulate authentication over the network.
-        when(access.verify(anyString(), any(), anyString(), anyString(), anyString())).thenAnswer(i -> json.object()
+        when(access.verify(anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> json.object()
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
                 .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
         return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json),

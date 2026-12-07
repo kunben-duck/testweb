@@ -2,9 +2,9 @@
 
 > 目标契约示例，不是运行记录。示例源：[详细设计与逐笔账本](workbench-task-redesign.md)。
 
-林会计负责十一月月结，周复核参与。服务租户配置为 demo。产品指定 close-lead 为初始主责，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。
+林会计负责十一月月结，周复核参与。示例应用 finance 登记在 demo。产品指定 close-lead 为初始主责，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。
 
-从请求到展示：Agent 提交原批 → 服务端先按配置租户定位任务，再校验业务指派并提交状态或输出 → 返回该批原始 ACK → 按成员授权回放。任务 topic 用 feedSeq；步骤 topic 用该步 outputSeq；操作的输入帧号按 operationId 单独计数。
+从请求到展示：Agent 提交原批 → 服务端按 taskId 定位任务，校验新批次的业务指派并提交状态或输出 → 返回该批原始 ACK → 按成员授权回放。任务 topic 用 feedSeq；步骤 topic 用该步 outputSeq；操作的输入帧号按 operationId 单独计数。
 
 | 事务 | 发生了什么 | 已提交任务水位 | s1 水位 | 写行数 |
 |---|---|---|---:|---:|
@@ -78,7 +78,7 @@
 
 ### 01 · A 建单：已给计划起止时间，尚无步骤或会话
 
-**Agent A → ChatService** · `POST /v1/internal/tasks`。本例配置租户为 `demo`。产品在请求体指定业务应用 finance、责任用户和主责 close-lead。
+**Agent A → ChatService** · `POST /v1/internal/tasks`。本例应用 finance 登记在 `demo`。产品在请求体指定业务应用 finance、责任用户和主责 close-lead。
 
 请求：
 
@@ -86,7 +86,7 @@
 {"requestId":"close-1130","channel":"AGENT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"PRODUCT","id":"finance","name":"财务工作台"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"plannedStart":"2026-11-30T00:00","plannedEnd":"2026-11-30T23:59"}
 ```
 
-服务端处理：按配置租户和业务 appId 选择语义字典，记录责任用户和初始主责 Agent。键 `(demo, finance, close-1130)` 首次出现：生成 taskId，同事务插入下方主表行及创建事件；指纹和回执只写事件行。
+服务端处理：按 finance 找到唯一登记归属 demo 并选择其语义字典，记录责任用户和初始主责 Agent。键 `(demo, finance, close-1130)` 首次出现：生成 taskId，同事务插入下方主表行及创建事件；指纹和回执只写事件行。
 
 Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数据库行以 UTC 表示同一时刻：`2026-11-29T16:00:00Z` 和 `2026-11-30T15:59:00Z`；详情以北京时间返回这两个输入分钟。
 
@@ -501,7 +501,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 {"kind":"STATE_CHANGE","eventId":"plan-1","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"1","changes":[{"type":"task.updated","data":{"status":"RUNNING","executingAgents":[{"id":"close-lead","name":"月结主责"}],"agentExecutionStatus":"BUSY"}},{"type":"group.upsert","data":{"groupId":"g1","title":"复核","sortOrder":1}},{"type":"step.upsert","data":{"stepId":"s1","groupId":"g1","title":"核差","sortOrder":1,"status":"RUNNING","executingAgents":[{"id":"close-lead","name":"月结主责"}],"plannedStart":"2026-11-30T09:03","plannedEnd":"2026-11-30T09:59"}},{"type":"step.upsert","data":{"stepId":"s2","groupId":"g1","title":"备款","sortOrder":2,"status":"RUNNING","executingAgents":[{"id":"close-lead","name":"月结主责"}]}}]}
 ```
 
-服务端处理：先按配置租户定位任务，再按 `(task_0123456789abcdef0123456789abcdef, plan-1)` 查事件。首次接受时同批校验分组、步骤和指派，建立计划与两个启动时刻，只分配一次整单版本。同租户原批重发时返回下面同一 ACK，不再建组或启动步骤。
+服务端处理：先按 taskId 锁定任务，再按 `(task_0123456789abcdef0123456789abcdef, plan-1)` 查事件。首次接受时同批校验分组、步骤和指派，建立计划与两个启动时刻，只分配一次整单版本。同租户原批重发时返回下面同一 ACK，不再建组或启动步骤。
 
 核差步骤 s1 明确上报北京时间 09:03 开始、09:59 截止；09:07 查询时还剩 52 分钟（3120 秒），详情展示 09:03 和 09:59。备款步骤 s2 未上报计划时间，起止两列均为 NULL，不影响实际启动。
 

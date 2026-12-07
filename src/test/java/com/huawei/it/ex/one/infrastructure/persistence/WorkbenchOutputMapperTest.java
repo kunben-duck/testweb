@@ -40,10 +40,10 @@ class WorkbenchOutputMapperTest {
         for (var m : WorkbenchOutputMapper.class.getMethods()) {
             assertThat(cfg.hasStatement(WorkbenchOutputMapper.class.getName() + "." + m.getName())).isTrue();
         }
-        var m = WorkbenchOutputWriter.class.getMethod("lockTask", String.class, String.class, boolean.class);
+        var m = WorkbenchOutputWriter.class.getMethod("lockTask", String.class, boolean.class);
         var names = new ParamNameResolver(cfg, m);
-        assertThat(sql("lockTask", names.getNamedParams(new Object[]{"tenant", "T", true}))).endsWith("for update");
-        assertThat(sql("lockTask", names.getNamedParams(new Object[]{"tenant", "T", false}))).endsWith("for share");
+        assertThat(sql("lockTask", names.getNamedParams(new Object[]{"T", true}))).endsWith("for update");
+        assertThat(sql("lockTask", names.getNamedParams(new Object[]{"T", false}))).endsWith("for share");
         assertThat(sql("lockStep", Map.of())).endsWith("for update");
         assertThat(sql("lockOperation", Map.of())).endsWith("for update");
         assertThat(sql("advanceStep", Map.of())).contains("fin_ex_wb_task_step_t").doesNotContain("task_version", "step_version", "feed_seq");

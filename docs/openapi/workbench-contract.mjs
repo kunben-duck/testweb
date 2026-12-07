@@ -143,7 +143,7 @@ function operation(path, method, operationId, summary, description, parameters, 
   const tag = path.includes('/internal/') ? 'Agent' : '前端';
   const params = [...path.matchAll(/{(\w+)}/g)].map(m=>p(m[1],id,true,'path')).concat(parameters);
   (paths[path] ??= {})[method] = {tags:[tag],operationId,summary,description,
-    'x-enterprise-authentication': tag === 'Agent' ? '直接提交 JSON。服务按部署配置的租户处理；CHAT 建单校验原 Run 凭据，状态和输出同步校验业务指派和版本。' :
+    'x-enterprise-authentication': tag === 'Agent' ? '企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。' :
       '复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。',
     ...(params.length && {parameters:params}), ...(requestBody && {requestBody}), responses:{...responses,...Object.fromEntries(errors.map(n=>[n,{$ref:'#/components/responses/E'+n}]))}};
 }
@@ -153,13 +153,15 @@ const [completedWithResult, completedWithResultAck] = blocks(sections['step-resu
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
-operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','租户取自服务配置 financeex.workbench.default-tenant-id（默认 1111）。appId、owner 和 responsibleAgent 为业务字段。按租户、appId、requestId 去重。CHAT 建单及重试均验证原 Run 的 taskCreationContext，包括租户、appId、用户、会话、Run 和 Agent/Skill 的绑定。',[],
-  body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks)},[400,403,409]);
-operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','先在配置租户内定位任务，再查状态或输出批幂等键。跨租户与不存在均返回 404，不泄露旧 ACK 或水位。同租户原批可取原 ACK；新批仍核验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[],
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单及重试验证原 Run 的 taskCreationContext，使用凭据中的用户租户并检查应用、用户和 Agent/Skill 绑定。AGENT、EXTERNAL、SCHEDULED 建单使用 appId 在应用字典中登记的唯一租户。各渠道按租户、appId、requestId 去重。',[],
+  body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
+    400:response('字段校验失败或缺少已登记的应用字典（INVALID_SCHEMA_REQUIRED）',ref('Error')),
+    409:response('建单键或会话关联冲突，或独立建单应用登记在多个租户下（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
+operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[],
   body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
     terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,...alternativeAcks}),
-    404:response('任务不存在或不属于配置租户；不返回旧 ACK 或版本。',
+    404:response('任务或引用的资源不存在。',
       obj({code:enums('TASK_RESOURCE_NOT_FOUND')}),{invisibleTask})},[400,403,409,413]);
 function get(path,name,title,description,params,schema,example,errors=[400,401,404]) {
   operation(path,'get',name,title,description,params,null,{200:response('一致读',schema,{monthlyClose:example})},errors);

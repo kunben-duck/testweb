@@ -41,7 +41,6 @@ class WorkbenchOutputDatabaseTest {
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(mapper);
     private final UserContext owner = new UserContext("t", "owner", "owner");
     private final UserContext member = new UserContext("t", "member", "member");
-    private static final String TENANT = "t";
 
     @Test
     void independentTransactionsLockOnlyTheirOwnStepAndKeepDurableRightsAfterExpiry() throws Exception {
@@ -57,7 +56,7 @@ class WorkbenchOutputDatabaseTest {
                     .put("url", "https://app.example/bill?id=1").putArray("visibleUserIds").add("member");
             ObjectNode ack;
             try (var s = factory.openSession(false)) {
-                ack = service(s).append(TENANT, "T", first);
+                ack = service(s).append("T", first);
                 s.commit();
             }
             try (var s = factory.openSession(false)) {
@@ -73,7 +72,7 @@ class WorkbenchOutputDatabaseTest {
                 for (int i = 0; i < 7; i++) remove.withArray("frames").addObject().put("content", "x");
                 remove.withArray("frames").addObject().put("type", "workbench.step_card").put("cardId", "invoice")
                         .put("purpose", "SAAS").put("action", "REMOVE");
-                outputs.append(TENANT, "T", remove);
+                outputs.append("T", remove);
                 s.commit();
             }
             try (var s = factory.openSession(false)) {
@@ -82,7 +81,7 @@ class WorkbenchOutputDatabaseTest {
             }
             try (var s = factory.openSession(false)) {
                 var outputs = service(s);
-                assertThat(outputs.append(TENANT, "T", first)).isEqualTo(ack);
+                assertThat(outputs.append("T", first)).isEqualTo(ack);
                 var query = queries(s, outputs);
                 var page = query.process(member, "T", "S", null, 1);
                 assertThat(page.toString()).doesNotContain("bill?id=1", "invoice");
@@ -116,7 +115,7 @@ class WorkbenchOutputDatabaseTest {
                     .put("action", "REMOVE");
             frames.add(human("round2", "Second"));
             try (var session = factory.openSession(false)) {
-                service(session).append(TENANT, "T", first);
+                service(session).append("T", first);
                 session.commit();
             }
             String records = "select * from fin_ex_wb_task_human_card_t order by first_output_seq";
@@ -242,16 +241,16 @@ class WorkbenchOutputDatabaseTest {
     private void lockCompatibility(SqlSessionFactory factory) throws Exception {
         try (var a = factory.openSession(false)) {
             var db = a.getMapper(WorkbenchOutputMapper.class);
-            db.lockTask("t", "T", false);
+            db.lockTask("T", false);
             db.lockStep("T", "S");
             for (String target : List.of("S2", "S", "TASK")) {
                 try (var b = factory.openSession(false); var st = b.getConnection().createStatement()) {
                     st.execute("SET LOCAL lock_timeout TO '300ms'");
                     var other = b.getMapper(WorkbenchOutputMapper.class);
                     if ("TASK".equals(target)) {
-                        assertThatThrownBy(() -> other.lockTask("t", "T", true)).hasStackTraceContaining("lock timeout");
+                        assertThatThrownBy(() -> other.lockTask("T", true)).hasStackTraceContaining("lock timeout");
                     } else {
-                        assertThat(other.lockTask("t", "T", false)).isNotNull();
+                        assertThat(other.lockTask("T", false)).isNotNull();
                         if ("S2".equals(target)) assertThat(other.lockStep("T", target)).isNotNull();
                         else assertThatThrownBy(() -> other.lockStep("T", target)).hasStackTraceContaining("lock timeout");
                     }

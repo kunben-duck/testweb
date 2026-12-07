@@ -24,12 +24,11 @@ public interface WorkbenchOutputMapper extends WorkbenchOutputReader, WorkbenchO
     Task visibleTask(String tenant, String user, String taskId);
 
     /**
-     * 步骤输出共享锁定任务；任务输出排他锁定同一行以分配详情流序号。
-     * @param tenant 可信租户
+     * 步骤输出共享锁定任务；任务输出排他锁定同一行以分配详情流序号。租户取自锁定行。
      * @param taskId 任务标识
      * @param exclusive 是否为任务级排他写
      */
-    Task lockTask(String tenant, String taskId, boolean exclusive);
+    Task lockTask(String taskId, boolean exclusive);
 
     /**
      * 在任务锁内读取当前参与人，以校验卡片受众；责任人另取自主表。

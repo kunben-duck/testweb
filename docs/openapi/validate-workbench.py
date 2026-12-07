@@ -43,7 +43,7 @@ def validate_identity(spec, route, op):
         validator = OAS30ReadValidator(missing["schema"])
         validator.validate(error)
         if error != {"code": "TASK_RESOURCE_NOT_FOUND"} or validator.is_valid({**error, "feedSeq": "1"}):
-            raise ValueError("Cross-tenant sync must not disclose the old acknowledgement")
+            raise ValueError("A missing task must return only its error code")
 
 
 def validate_confirmations(spec, schemas):
