@@ -33,6 +33,7 @@ public class WorkbenchTaskStateChanges {
     private final WorkbenchTaskExtensions extensions;
     private final WorkbenchPlanChanges plans;
     private final WorkbenchTaskJson json;
+    private final WorkbenchCardReceipts receipts;
 
     public WorkbenchTaskStateChanges(WorkbenchTaskRepository store, WorkbenchTaskLedger ledger,
             WorkbenchTaskExtensions extensions, WorkbenchPlanChanges plans, WorkbenchTaskJson json) {
@@ -41,6 +42,7 @@ public class WorkbenchTaskStateChanges {
         this.extensions = extensions;
         this.plans = plans;
         this.json = json;
+        this.receipts = new WorkbenchCardReceipts(store, json);
     }
 
     @Transactional
@@ -74,7 +76,9 @@ public class WorkbenchTaskStateChanges {
         var batch = new WorkbenchPlanChanges.Batch(task, sender, event, new WorkbenchPlan(), Instant.now());
         var changes = applyBatch(batch, body);
         plans.validateFinalPlan(batch);
-        checkSettlement(batch);
+        if (!state.status().settled()) {
+            checkSettlement(batch);
+        }
         long version = Math.incrementExact(state.version());
         long feed = Math.incrementExact(WorkbenchSnapshotFields.number(task, "last_feed_seq"));
         task.putAll(args("task_version", version, "last_feed_seq", feed, "previous", state.version(),
@@ -111,6 +115,7 @@ public class WorkbenchTaskStateChanges {
                 requirePlacement(kind, current, i, input.size());
             }
             var notice = switch (kind) {
+                case STEP_CARD_HANDLED -> receipts.record(b, data);
                 case GROUP_UPSERT, GROUP_REMOVED -> plans.group(b, kind, data);
                 case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> plans.step(b, kind, data);
                 case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data);

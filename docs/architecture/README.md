@@ -9,7 +9,7 @@ WCM、ALB、Jalor、ADS与Admin/Tool/Relay/Chat共享数据依赖，以及跨AZ�
 主编排代码阅读顺序、状态机、记忆边界和调试入口参见
 [FinanceEXChatService 开发导读](../onboarding.md)。
 
-智能工作台的[设计与契约入口](workbench/README.md)包含原始 67 项需求、[12 表字段字典](workbench/monthly-close-fields.md)、Agent/前端手册及三份 Swagger。[月结逐笔样本](workbench/monthly-close-example.json)对账到 V8/F10，核差步骤输出止于 S7；不含生产 DDL。
+智能工作台的[设计与契约入口](workbench/README.md)包含原始 67 项需求、[工作台表字段字典](workbench/monthly-close-fields.md)、Agent/前端手册及三份 Swagger。[月结逐笔样本](workbench/monthly-close-example.json)对账到 V8/F10，核差步骤输出止于 S7；不含生产 DDL。
 
 Run 准入、流式输出、正常完成及等待分支分别写哪些表，参见
 [Chat Run 主流程数据库写入时序](chat-run-database-write-sequence.md)。

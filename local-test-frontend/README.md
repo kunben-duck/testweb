@@ -127,3 +127,21 @@ Referer: http://localhost:8080/fin/ex/
 - WebSocket 地址固定为同源代理路径 `/v1/chat/ws`。
 - 本页新建 run 的实时输出走 WebSocket topic；active run 恢复走 run 级事件恢复，先补发再接续 live 到终态。
 - 本地事件缓存只用于非 active 场景的测试辅助；active run 恢复必须以服务端 run 级事件恢复为准，不是生产前端的持久化方案。
+
+## 工作台步骤详情
+
+在联调台顶部打开「工作台步骤详情」，填入用户可见的任务 ID 和步骤 ID。页面使用当前代理登录身份请求
+`GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，同时展示当前待办和可翻页的历史记录。
+窗口打开时每 5 秒重查，返回窗口和点击「去办理」时立即复核；权限变化、另一位用户办结或者等待轮次变化后，操作入口会随服务端结果更新。
+
+通过启动参数 `WORKBENCH_CARD_ROUTES` 配置各应用和卡片类型对应的产品 HTTPS 办理页。将示例域名换为实际产品地址：
+
+```bash
+WORKBENCH_CARD_ROUTES='{"finance":{"transit-review":"https://finance.example.invalid/transit/review"}}' npm start
+```
+
+联调台为该地址添加 `taskId`、`stepId`、`waitEventId`、`cardId` 四个查询参数。产品办理页需按这四个标识定位本人可办的工作项，再用产品自己的登录态核验用户、轮次及卡片，加载表单、办理业务并由 Agent 上报办理回执。
+业务单号 `caseRef` 可以随卡片展示；办理页应通过上述标识在产品侧取得单号，联调台不会把卡片内的业务数据拼进 URL。
+路由配置会发送给浏览器，只填写公开页面地址。未配置的待办保留展示；历史卡始终只读。页面不读取卡片提供的跳转地址，也不向产品转发代理保存的请求头。
+
+在此前端目录执行 `node --test` 可校验步骤查询和办理路由。

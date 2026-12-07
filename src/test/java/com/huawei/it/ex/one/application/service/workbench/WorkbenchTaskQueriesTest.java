@@ -103,6 +103,51 @@ class WorkbenchTaskQueriesTest {
     }
 
     @Test
+    void confirmationHistoryHasItsOwnAuthorizedCursorAndReadOnlyCardProjection() {
+        properties.setSigningKey("s".repeat(32));
+        when(db.feedHead(anyMap())).thenReturn(21L);
+        when(db.step(anyMap())).thenReturn(args("status", "RUNNING", "step_version", 3L, "last_output_seq", 10L));
+        var handled = confirmation("HANDLED", "one", 9);
+        handled.put("result_summary", "reviewed");
+        var closed = confirmation("CLOSED_UNCONFIRMED", "two", 7);
+        when(db.humanConfirmations(anyMap())).thenAnswer(call -> {
+            Map<String, Object> params = call.getArgument(0);
+            assertThat(params).containsEntry("take", 2).containsEntry("user", "member");
+            if (params.containsKey("beforeSeq")) {
+                assertThat(params).containsEntry("beforeSeq", 9L);
+                return List.of(closed);
+            }
+            return List.of(handled, closed);
+        });
+        var first = queries.stepProcess(u, "T", "s", page(null));
+        var item = first.at("/humanConfirmations/history/items/0");
+        assertThat(item.path("resultSummary").asText()).isEqualTo("reviewed");
+        assertThat(item.at("/displayData/caseRef").textValue()).isEqualTo("J17");
+        assertThat(item.has("data") || item.has("handledAt") || item.path("canHandle").asBoolean()).isFalse();
+        assertThat(item.toString()).doesNotContain("submitRef", "private-key", "receiptId");
+        assertThat(first.path("nextCursor").isNull()).isTrue();
+        String cursor = first.at("/humanConfirmations/history/nextCursor").textValue();
+        var next = queries.stepProcess(u, "T", "s", page(cursor));
+        assertThat(next.at("/humanConfirmations/history/items/0/cardId").textValue()).isEqualTo("two");
+        assertThat(next.at("/humanConfirmations/history/nextCursor").isNull()).isTrue();
+
+        when(db.feedHead(anyMap())).thenReturn(22L);
+        assertThatThrownBy(() -> queries.stepProcess(u, "T", "s", page(cursor))).hasMessage("INVALID_cursor");
+        when(db.feedHead(anyMap())).thenReturn(null);
+        assertThatThrownBy(() -> queries.stepProcess(u, "T", "s", page(cursor))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+    }
+
+    private WorkbenchTaskQueries.StepProcessOptions page(String cursor) {
+        return new WorkbenchTaskQueries.StepProcessOptions(null, 50, "humanConfirmations", cursor, 1);
+    }
+
+    private Map<String,Object> confirmation(String status, String cardId, long first) {
+        return args("card_id", cardId, "wait_event_id", "round", "card_status", status, "first_output_seq", first,
+                "app_id", "finance", "card_type", "review", "creation_date", t0, "data_json",
+                "{\"caseRef\":\"J17\",\"submitRef\":\"private-key\",\"label\":{\"submitRef\":\"private-key\"}}");
+    }
+
+    @Test
     void listCursorIsBoundToPrincipalFiltersAndSchemaAndSeeksByTypedValue() {
         properties.setSigningKey("a".repeat(32));
         when(db.schema(anyMap())).thenReturn(args("schema_version", "1", "definition_json",

@@ -15,6 +15,7 @@
     <div class="header-actions">
       <span id="backendLabel" class="pill">backend: loading</span>
       <span id="wsState" class="pill muted">ws: disconnected</span>
+      <button id="openStepDetails" type="button">工作台步骤详情</button>
       <button id="connectWsBtn" type="button">连接 WS</button>
       <button id="disconnectWsBtn" type="button">断开</button>
       <button id="openCloneBtn" type="button">复制页签</button>
@@ -123,6 +124,33 @@
       </section>
     </aside>
   </main>
+
+  <dialog id="stepDetails" aria-labelledby="stepDetailsTitle">
+    <div class="section-title">
+      <h2 id="stepDetailsTitle">工作台步骤详情</h2>
+      <button id="closeStepDetails" type="button">关闭</button>
+    </div>
+    <form id="stepLookup" class="step-lookup">
+      <label>任务 ID<input name="taskId" required maxlength="128" pattern="[A-Za-z0-9_.\-]+" /></label>
+      <label>步骤 ID<input name="stepId" required maxlength="128" pattern="[A-Za-z0-9_.\-]+" /></label>
+      <button class="primary" type="submit">查询</button>
+    </form>
+    <p id="stepNotice" role="status" class="hint"></p>
+    <div id="stepResults" hidden>
+      <section>
+        <h3>当前待办</h3>
+        <div id="pendingConfirmations" class="list"></div>
+      </section>
+      <section>
+        <h3>历史人工处理</h3>
+        <div id="confirmationHistory" class="list"></div>
+        <nav class="button-row" aria-label="历史记录翻页">
+          <button id="previousConfirmationPage" type="button" disabled>上一页</button>
+          <button id="nextConfirmationPage" type="button" disabled>下一页</button>
+        </nav>
+      </section>
+    </div>
+  </dialog>
 
   <template id="sessionItemTemplate">
     <button class="list-item session-item" type="button"></button>

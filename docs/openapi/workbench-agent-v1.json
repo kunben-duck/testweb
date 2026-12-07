@@ -695,6 +695,28 @@
                       }
                     ]
                   }
+                },
+                "handled": {
+                  "value": {
+                    "kind": "STATE_CHANGE",
+                    "eventId": "confirm-card-a",
+                    "agentId": "close-lead",
+                    "assignmentVersion": "1",
+                    "expectedTaskVersion": "3",
+                    "changes": [
+                      {
+                        "type": "step.card_handled",
+                        "data": {
+                          "stepId": "s1",
+                          "waitEventId": "wait-1",
+                          "cardId": "card-a",
+                          "receiptId": "receipt-J17",
+                          "handledAt": "2026-11-30T01:09:00Z",
+                          "resultSummary": "登记号 J17 已核实"
+                        }
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -817,6 +839,14 @@
                       "taskVersion": "9",
                       "assignmentVersion": "2",
                       "feedSeq": "11"
+                    }
+                  },
+                  "handled": {
+                    "value": {
+                      "eventId": "confirm-card-a",
+                      "taskVersion": "4",
+                      "assignmentVersion": "1",
+                      "feedSeq": "6"
                     }
                   },
                   "remove": {
@@ -2241,6 +2271,75 @@
                 },
                 "required": [
                   "stepId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step.card_handled"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "stepId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "waitEventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "cardId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "receiptId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "handledAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "maxLength": 64
+                  },
+                  "handledBy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "resultSummary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "stepId",
+                  "waitEventId",
+                  "cardId",
+                  "receiptId"
                 ],
                 "additionalProperties": false
               }

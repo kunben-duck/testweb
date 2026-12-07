@@ -42,7 +42,7 @@ const tableSections = [...sections.tables.matchAll(/^### 5\.\d+ (\w+) · ([^\n]+
 const tables = Object.fromEntries(tableSections.map(([, name, label, body]) =>
   [name, { label, primaryKey:body.match(/：PK ([^；]+)/)[1].replace(/[() ]/g,'').split(','),
     columns: [...body.matchAll(/^\| `(\w+)` \|/gm)].map(m => m[1]) }]));
-assert.equal(Object.keys(tables).length, 12);
+assert.equal(Object.keys(tables).length, 13);
 assert.equal(tables.fin_ex_wb_task_t.columns.length, 39);
 assert.equal(tables.fin_ex_wb_task_step_t.columns.length, 21);
 const rows = new Map();

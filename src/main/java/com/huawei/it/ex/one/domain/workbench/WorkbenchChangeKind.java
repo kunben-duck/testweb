@@ -6,11 +6,11 @@ package com.huawei.it.ex.one.domain.workbench;
 
 import java.util.Optional;
 
-/** The eight agent-reported state changes. Creation and output frames are separate operations. */
+/** Agent-reported state changes. Creation and output frames are separate operations. */
 public enum WorkbenchChangeKind {
     TASK_UPDATED("task.updated"), TASK_ASSIGNED("task.assigned"), TASK_DELETED("task.deleted"),
     GROUP_UPSERT("group.upsert"), GROUP_REMOVED("group.removed"), STEP_UPSERT("step.upsert"),
-    STEP_UPDATED("step.updated"), STEP_REMOVED("step.removed");
+    STEP_UPDATED("step.updated"), STEP_REMOVED("step.removed"), STEP_CARD_HANDLED("step.card_handled");
 
     public enum Placement {
         ALLOWED, HANDOFF_MUST_BE_LAST, DELETE_MUST_BE_ALONE, TERMINAL_MUST_BE_LAST
@@ -36,7 +36,7 @@ public enum WorkbenchChangeKind {
     }
 
     public boolean permitsStatus(WorkbenchStatus status) {
-        return this == TASK_DELETED ? status.settled() : !status.settled();
+        return this == STEP_CARD_HANDLED || (this == TASK_DELETED ? status.settled() : !status.settled());
     }
 
     /** For TASK_UPDATED pass the resulting status, after the transition itself was authorized and validated. */
@@ -55,6 +55,9 @@ public enum WorkbenchChangeKind {
     }
 
     public boolean mayReport(WorkbenchTask task, String sender, WorkbenchStep step) {
+        if (this == STEP_CARD_HANDLED) {
+            return step != null && step.delegatedTo(sender, task.assignment());
+        }
         return task.leads(sender)
                 || (this == STEP_UPDATED && step != null && step.delegatedTo(sender, task.assignment()));
     }

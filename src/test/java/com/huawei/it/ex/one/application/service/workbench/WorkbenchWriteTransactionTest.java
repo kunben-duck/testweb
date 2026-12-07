@@ -379,6 +379,80 @@ class WorkbenchWriteTransactionTest {
         assertThat(json.parse(value(query, id))).isEqualTo(json.read(finish).at("/data/executionDetails"));
     }
 
+    @Test
+    void cardReceiptsAreAtomicWithResumeAndNeverReopenOrCompleteOtherCards() {
+        String id = createId();
+        String plan = """
+                {"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
+                "executingAgents":[{"id":"lead","name":"Lead"}]}}""";
+        sync(id, batch("plan", 1, START, plan));
+        String wait = """
+                {"type":"step.updated","data":{"stepId":"s1","status":"WAITING_HUMAN"}}""";
+        sync(id, batch("wait", 2, wait));
+        seedCard(id, "one", 1);
+        seedCard(id, "two", 2);
+        String first = receipt("one", "r1");
+        String second = receipt("two", "r2");
+        String resume = """
+                {"type":"step.updated","data":{"stepId":"s1","status":"RUNNING"}}""";
+        var both = batch("handled", 3, first, resume);
+        sync(id, both);
+        sync(id, both.deepCopy());
+        seedCard(id, "arrived-after-resume", 3);
+        jdbc.update("UPDATE fin_ex_wb_task_human_card_t SET first_task_version=4,task_version=4 WHERE task_id=? AND card_id='arrived-after-resume'", id);
+        assertThatThrownBy(() -> sync(id, batch("wrong-round", 4, receipt("arrived-after-resume", "r3"))))
+                .hasMessage("CARD_RECEIPT_UNAVAILABLE");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_human_card_t WHERE task_id=? AND receipt_id IS NOT NULL", id)).isEqualTo("1");
+        assertThat(value("SELECT step_version FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("3");
+        assertThat(value("SELECT changes_json FROM fin_ex_wb_task_event_t WHERE task_id=? AND source_event_id='handled'", id))
+                .contains("step.card_handled", "refresh").doesNotContain("receiptId", "cardId", "resultSummary", "r1");
+        assertThatThrownBy(() -> sync(id, batch("duplicate", 4, first))).hasMessage("CARD_RECEIPT_CONFLICT");
+        assertThatThrownBy(() -> sync(id, batch("misapplied", 4, receipt("two", "r1")))).hasMessage("CARD_RECEIPT_CONFLICT");
+        assertThatThrownBy(() -> sync(id, batch("rollback", 4, second,
+                "{\"type\":\"group.upsert\",\"data\":{\"groupId\":\"g\",\"status\":\"bad\"}}"))).hasMessage("INVALID_status");
+        sync(id, batch("stop", 4, TERMINATE));
+        sync(id, batch("late", 5, second));
+        assertThat(value("SELECT status FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("TERMINATED");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_human_card_t WHERE task_id=? AND receipt_id IS NOT NULL AND handled_at IS NULL", id)).isEqualTo("2");
+    }
+
+    @Test
+    void onlyARealRoundAndUninterruptedCardGrantCanReceiveAnOutcome() {
+        String id = createId();
+        String step = """
+                {"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
+                "executingAgents":[{"id":"worker","name":"Worker"}]}}""";
+        sync(id, batch("plan", 1, START, step));
+        seedCard(id, "one", 1);
+        String outcome = receipt("one", "r");
+        var report = batch("report", 2, outcome).put("agentId", "worker");
+        assertThatThrownBy(() -> sync(id, report)).hasMessage("CARD_RECEIPT_UNAVAILABLE");
+        sync(id, batch("wait", 2, """
+                {"type":"step.updated","data":{"stepId":"s1","status":"WAITING_HUMAN"}}"""));
+        report.put("expectedTaskVersion", "3");
+        assertThatThrownBy(() -> sync(id, report.deepCopy().put("agentId", "lead"))).hasMessage("TASK_ACCESS_DENIED");
+        String grant = """
+                {"type":"step.updated","data":{"stepId":"s1","executingAgents":[{"id":"lead","name":"Lead"}]}}""";
+        sync(id, batch("reassign", 3, grant));
+        sync(id, batch("regrant", 4, grant.replace("lead", "worker")));
+        assertThatThrownBy(() -> sync(id, report.put("expectedTaskVersion", "5"))).hasMessage("CARD_RECEIPT_UNAVAILABLE");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_human_card_t WHERE task_id=? AND receipt_id IS NOT NULL", id)).isEqualTo("0");
+    }
+
+    private void seedCard(String task, String card, long seq) {
+        jdbc.update("""
+                INSERT INTO fin_ex_wb_task_human_card_t(task_id,step_id,wait_event_id,card_id,first_output_seq,last_output_seq,
+                    assignment_version,agent_id,first_task_version,task_version,action,visible_users_json,app_id,card_type,data_json,creation_date,last_update_date)
+                VALUES (?,'s1','wait',?,?,?,1,?,2,2,'UPSERT','["owner"]','finance','approval','{}',now(),now())
+                """, task, card, seq, seq, value("SELECT CAST(executing_agents_json AS json)->0->>'id' FROM fin_ex_wb_task_step_t WHERE task_id=?", task));
+    }
+
+    private static String receipt(String card, String receipt) {
+        return """
+                {"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait","cardId":"%s","receiptId":"%s"}}"""
+                .formatted(card, receipt);
+    }
+
     private String createId() {
         return tx(s -> services(s).creation.create(caller, createBody(uuid())).response().path("taskId").textValue());
     }

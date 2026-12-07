@@ -876,6 +876,28 @@
                       }
                     ]
                   }
+                },
+                "handled": {
+                  "value": {
+                    "kind": "STATE_CHANGE",
+                    "eventId": "confirm-card-a",
+                    "agentId": "close-lead",
+                    "assignmentVersion": "1",
+                    "expectedTaskVersion": "3",
+                    "changes": [
+                      {
+                        "type": "step.card_handled",
+                        "data": {
+                          "stepId": "s1",
+                          "waitEventId": "wait-1",
+                          "cardId": "card-a",
+                          "receiptId": "receipt-J17",
+                          "handledAt": "2026-11-30T01:09:00Z",
+                          "resultSummary": "登记号 J17 已核实"
+                        }
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -998,6 +1020,14 @@
                       "taskVersion": "9",
                       "assignmentVersion": "2",
                       "feedSeq": "11"
+                    }
+                  },
+                  "handled": {
+                    "value": {
+                      "eventId": "confirm-card-a",
+                      "taskVersion": "4",
+                      "assignmentVersion": "1",
+                      "feedSeq": "6"
                     }
                   },
                   "remove": {
@@ -1539,7 +1569,7 @@
         ],
         "operationId": "getWorkbenchStepProcess",
         "summary": "步骤过程与本轮等待",
-        "description": "同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。",
+        "description": "同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。",
         "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
@@ -1575,6 +1605,37 @@
           },
           {
             "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "humanConfirmations"
+              ]
+            }
+          },
+          {
+            "name": "confirmationCursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "confirmationLimit",
             "in": "query",
             "required": false,
             "schema": {
@@ -1694,6 +1755,66 @@
                       "status": "WAITING_HUMAN",
                       "stepVersion": "2",
                       "waitEventId": "wait-1"
+                    }
+                  },
+                  "humanConfirmations": {
+                    "summary": "同轮两张卡，已办卡只读，待办卡可办理",
+                    "value": {
+                      "scope": "STEP",
+                      "stepId": "s1",
+                      "status": "WAITING_HUMAN",
+                      "stepVersion": "3",
+                      "summary": null,
+                      "waitEventId": "wait-1",
+                      "lastOutputSeq": "4",
+                      "operations": [
+                        {
+                          "operationId": "op-a",
+                          "status": "COMPLETED",
+                          "content": "登记第一笔在途款",
+                          "startedAt": "2026-11-30T01:04:00Z",
+                          "finishedAt": "2026-11-30T01:05:00Z",
+                          "parts": []
+                        }
+                      ],
+                      "nextCursor": "opaque-operation-cursor",
+                      "humanConfirmations": {
+                        "pending": [
+                          {
+                            "cardId": "card-b",
+                            "waitEventId": "wait-1",
+                            "appId": "finance",
+                            "cardType": "transit-review",
+                            "title": "复核第二笔在途款",
+                            "status": "PENDING",
+                            "canHandle": true,
+                            "createdAt": "2026-11-30T01:06:00Z",
+                            "data": {
+                              "caseRef": "case-18"
+                            }
+                          }
+                        ],
+                        "history": {
+                          "items": [
+                            {
+                              "cardId": "card-a",
+                              "waitEventId": "wait-1",
+                              "appId": "finance",
+                              "cardType": "transit-review",
+                              "title": "复核第一笔在途款",
+                              "status": "HANDLED",
+                              "canHandle": false,
+                              "createdAt": "2026-11-30T01:04:00Z",
+                              "handledAt": "2026-11-30T01:09:00Z",
+                              "resultSummary": "登记号 J17 已核实",
+                              "displayData": {
+                                "caseRef": "case-17"
+                              }
+                            }
+                          ],
+                          "nextCursor": null
+                        }
+                      }
                     }
                   },
                   "completedWithoutStream": {
@@ -3693,6 +3814,75 @@
               "data"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step.card_handled"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "stepId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "waitEventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "cardId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "receiptId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "handledAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "maxLength": 64
+                  },
+                  "handledBy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "resultSummary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "stepId",
+                  "waitEventId",
+                  "cardId",
+                  "receiptId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -5048,6 +5238,455 @@
         ],
         "additionalProperties": false
       },
+      "HumanConfirmations": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cardId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "waitEventId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "appId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "cardType": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING"
+                  ]
+                },
+                "canHandle": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "data": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "cardId",
+                "waitEventId",
+                "appId",
+                "cardType",
+                "createdAt",
+                "status",
+                "canHandle",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "cardId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "waitEventId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "appId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "cardType": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "canHandle": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "displayData": {
+                          "type": "object",
+                          "properties": {
+                            "caseRef": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "label": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "description": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "text": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "summary": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "amount": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "currency": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "prompt": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "HANDLED"
+                          ]
+                        },
+                        "handledAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "handledBy": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "resultSummary": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cardId",
+                        "waitEventId",
+                        "appId",
+                        "cardType",
+                        "createdAt",
+                        "status",
+                        "canHandle",
+                        "displayData"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "cardId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "waitEventId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "appId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "cardType": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "canHandle": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "displayData": {
+                          "type": "object",
+                          "properties": {
+                            "caseRef": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "label": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "description": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "text": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "summary": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "amount": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "currency": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "prompt": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "WITHDRAWN",
+                            "CLOSED_UNCONFIRMED"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "cardId",
+                        "waitEventId",
+                        "appId",
+                        "cardType",
+                        "createdAt",
+                        "status",
+                        "canHandle",
+                        "displayData"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "nextCursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "items",
+              "nextCursor"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "pending",
+          "history"
+        ],
+        "additionalProperties": false
+      },
       "StepProcess": {
         "type": "object",
         "properties": {
@@ -5113,6 +5752,9 @@
             },
             "maxItems": 128,
             "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
+          },
+          "humanConfirmations": {
+            "$ref": "#/components/schemas/HumanConfirmations"
           },
           "operations": {
             "type": "array",
@@ -5238,6 +5880,53 @@
                 ]
               }
             }
+          }
+        ],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "type": "string",
+                      "enum": [
+                        "step.card_handled"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "step.card_handled"
+                    ]
+                  },
+                  "objectId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "refresh": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "objectId",
+                  "refresh"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         ]
       },

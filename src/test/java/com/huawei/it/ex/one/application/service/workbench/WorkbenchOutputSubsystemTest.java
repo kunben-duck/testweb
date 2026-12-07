@@ -21,6 +21,7 @@ import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Batch;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Card;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.CardBoundary;
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Part;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Step;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader.Task;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter;
@@ -314,6 +315,13 @@ class WorkbenchOutputSubsystemTest {
         assertThat(visible.at("/payload/waitEventId").asText()).isEqualTo("wait");
         assertThat(visible.at("/payload/data/caseRef").asText()).isEqualTo("abc");
         assertThat(visible.toString()).doesNotContain("visibleUserIds", "_taskVersion");
+        when(read.handledCard("T", "S", "wait", "id")).thenReturn(true);
+        assertThat(outputs.range(viewer, "T", "S", 2, 3).getFirst().event()).isEqualTo(expected);
+        var stored = new Part("op", 1, "CARD", WorkbenchStepCards.TYPE, null, "secret", "DONE",
+                "ANSWER", "CARD", true, payload.toString());
+        when(read.parts("T", "S", List.of("op"))).thenReturn(List.of(stored));
+        assertThat(outputs.parts(viewer, "T", "S", List.of("op"))).isEmpty();
+        when(read.handledCard("T", "S", "wait", "id")).thenReturn(false);
         var newer = payload.deepCopy().put("outputSeq", "5");
         newer.putArray("visibleUserIds").add("other");
         latest("new-op", newer);

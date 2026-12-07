@@ -758,6 +758,44 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_task_ext_value_t (
         + CASE WHEN bool_value IS NULL THEN 0 ELSE 1 END) = 1)
 );
 
+CREATE TABLE IF NOT EXISTS fin_ex_wb_task_human_card_t (
+    task_id NVARCHAR2(64) NOT NULL,
+    step_id NVARCHAR2(128) NOT NULL,
+    wait_event_id NVARCHAR2(128) NOT NULL,
+    card_id NVARCHAR2(128) NOT NULL,
+    first_output_seq BIGINT NOT NULL,
+    first_task_version BIGINT NOT NULL,
+    last_output_seq BIGINT NOT NULL,
+    assignment_version BIGINT NOT NULL,
+    agent_id NVARCHAR2(128) NOT NULL,
+    task_version BIGINT NOT NULL,
+    action NVARCHAR2(16) NOT NULL,
+    visible_users_json TEXT NOT NULL,
+    app_id NVARCHAR2(128) NOT NULL,
+    card_type NVARCHAR2(128) NOT NULL,
+    title NVARCHAR2(256),
+    data_json TEXT NOT NULL,
+    receipt_id NVARCHAR2(128),
+    receipt_hash NVARCHAR2(64),
+    receipt_event_id NVARCHAR2(128),
+    handled_by NVARCHAR2(128),
+    handled_at TIMESTAMPTZ,
+    result_summary NVARCHAR2(1000),
+    creation_date TIMESTAMPTZ NOT NULL,
+    last_update_date TIMESTAMPTZ NOT NULL,
+    CONSTRAINT wb_hcard_pk PRIMARY KEY (task_id, step_id, wait_event_id, card_id),
+    CONSTRAINT wb_hcard_receipt_uk UNIQUE (task_id, receipt_id),
+    CONSTRAINT wb_hcard_fk_step FOREIGN KEY (task_id, step_id) REFERENCES fin_ex_wb_task_step_t (task_id, step_id),
+    CONSTRAINT wb_hcard_ck_seq CHECK (first_output_seq > 0 AND last_output_seq >= first_output_seq),
+    CONSTRAINT wb_hcard_ck_action CHECK (action IN ('UPSERT', 'REMOVE')),
+    CONSTRAINT wb_hcard_ck_receipt CHECK ((receipt_id IS NULL AND receipt_event_id IS NULL AND receipt_hash IS NULL
+        AND handled_by IS NULL AND handled_at IS NULL AND result_summary IS NULL)
+        OR (receipt_id IS NOT NULL AND receipt_event_id IS NOT NULL AND receipt_hash IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS ix_fx_wb_hcard_page ON fin_ex_wb_task_human_card_t (task_id, step_id, first_output_seq);
+CREATE INDEX IF NOT EXISTS ix_fx_wb_hcard_latest ON fin_ex_wb_task_human_card_t (task_id, step_id, card_id, last_output_seq);
+
 CREATE INDEX IF NOT EXISTS ix_fx_wb_owner ON fin_ex_wb_task_t (tenant_id, owner_id, status, creation_date, task_id);
 CREATE INDEX IF NOT EXISTS ix_fx_wb_app ON fin_ex_wb_task_t (tenant_id, app_id, creation_date, task_id);
 CREATE INDEX IF NOT EXISTS ix_fx_wb_member ON fin_ex_wb_task_member_t (tenant_id, user_id, task_id);
@@ -1317,6 +1355,32 @@ COMMENT ON COLUMN fin_ex_wb_task_audit_t.outcome IS 'APPLIED/REQUESTED 等，受
 COMMENT ON COLUMN fin_ex_wb_task_audit_t.detail_json IS '最小必要说明，不含凭据/私聊内容';
 COMMENT ON COLUMN fin_ex_wb_task_audit_t.creation_date IS '服务端首次插入采样，更新不覆盖';
 COMMENT ON COLUMN fin_ex_wb_task_audit_t.last_update_date IS '本行最后一次有效写入采样，无写入不刷新';
+
+COMMENT ON TABLE fin_ex_wb_task_human_card_t IS '按步骤等待轮次保存人工卡实例与显式业务办理回执';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.task_id IS '所属任务';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.step_id IS '所属步骤';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.wait_event_id IS '本次等待的状态批事件号';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.card_id IS '本轮卡片标识';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.first_output_seq IS '该实例的首个步骤输出序号，供稳定分页';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.first_task_version IS '该实例首帧接受时的任务版本，校验卡片与等待轮次的时间关系';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.last_output_seq IS '最近卡片修订的步骤输出序号，含撤回';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.assignment_version IS '最近修订时的主责指派代数';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.agent_id IS '最近修订的步骤执行者';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.task_version IS '最近修订时的任务版本，供换权边界校验';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.action IS '最近一次 UPSERT 或 REMOVE';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.visible_users_json IS '卡片受众，读取时仍需校验当前任务及执行授权';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.app_id IS '卡片所属应用';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.card_type IS '最近完整描述中的业务卡类型';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.title IS '最近完整卡面标题';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.data_json IS '经步骤卡规则校验的业务展示数据，撤回保留原快照';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.receipt_id IS '已确认办理回执号，同任务唯一';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.receipt_hash IS '办理回执规范化内容指纹';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.receipt_event_id IS '接收回执的状态批事件号';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.handled_by IS '业务方核实的办理人 ID';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.handled_at IS '业务方核实的办理时间';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.result_summary IS '业务方提供的只读结果摘要';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.creation_date IS '该卡实例首次写入时刻';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.last_update_date IS '最近卡面修订或办理回执的写入时刻';
 
 COMMENT ON TABLE fin_ex_wb_task_schema_t IS '语义字典';
 COMMENT ON COLUMN fin_ex_wb_task_schema_t.tenant_id IS '授权租户';

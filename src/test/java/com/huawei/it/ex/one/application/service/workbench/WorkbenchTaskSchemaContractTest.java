@@ -110,7 +110,7 @@ class WorkbenchTaskSchemaContractTest {
     void everyColumnMatchesThePhysicalDictionaryIncludingAuditNullabilityAndDefaults() throws IOException {
         var expected = dictionary();
         var tables = definitions(Files.readString(INSTALL));
-        assertThat(tables.keySet()).hasSize(12).containsExactlyInAnyOrderElementsOf(expected.keySet());
+        assertThat(tables.keySet()).hasSize(13).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
         assertThat(expected.get(WB + "_step_t")).hasSize(21).containsEntry("execution_details_json", "TEXT");
         assertThat(expected.get(WB + "_event_t")).hasSize(9);

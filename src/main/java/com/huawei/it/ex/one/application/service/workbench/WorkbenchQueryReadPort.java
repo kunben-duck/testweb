@@ -20,6 +20,7 @@ public interface WorkbenchQueryReadPort {
     List<Map<String, Object>> groups(Map<String, Object> key);
     List<Map<String, Object>> steps(Map<String, Object> key);
     Map<String, Object> step(Map<String, Object> key);
+    List<Map<String, Object>> humanConfirmations(Map<String, Object> page);
     List<Map<String, Object>> operations(Map<String, Object> page);
     List<Map<String, Object>> stateRange(Map<String, Object> range);
     List<Map<String, Object>> previousStates(Map<String, Object> key);

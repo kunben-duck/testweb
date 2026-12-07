@@ -24,6 +24,7 @@ public interface WorkbenchOutputReader {
     Step step(String taskId, String stepId);
     List<Part> parts(String taskId, String stepId, List<String> operations);
     Card latestCard(String taskId, String stepId, String cardId);
+    boolean handledCard(String taskId, String stepId, String waitEventId, String cardId);
     CardBoundary cardBoundary(String taskId, String stepId);
     List<Batch> outputRange(Range range);
 }

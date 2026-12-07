@@ -58,6 +58,31 @@ def validate_identity(spec, route, op):
             raise ValueError("Cross-tenant sync must not disclose the old acknowledgement")
 
 
+def validate_confirmations(spec, schemas):
+    route = "/v1/chat/tasks/{taskId}/steps/{stepId}/process"
+    op = spec["paths"][route]["get"]
+    params = {p["name"]: p["schema"] for p in op["parameters"] if p["in"] == "query"}
+    assert params["include"]["enum"] == ["humanConfirmations"]
+    limit = params["confirmationLimit"]
+    assert (limit["minimum"], limit["maximum"], limit["default"]) == (1, 200, 50)
+    examples = op["responses"]["200"]["content"]["application/json"]["examples"]
+    assert "humanConfirmations" not in examples["monthlyClose"]["value"]
+    data = examples["humanConfirmations"]["value"]["humanConfirmations"]
+    validator = OAS30ReadValidator(local_schema(spec, schemas["HumanConfirmations"]))
+    validator.validate(data)
+    pending, handled = data["pending"][0], data["history"]["items"][0]
+    assert pending["waitEventId"] == handled["waitEventId"] and pending["cardId"] != handled["cardId"]
+    closed = {k: v for k, v in handled.items() if k not in ("handledAt", "handledBy", "resultSummary")}
+    for status in ("WITHDRAWN", "CLOSED_UNCONFIRMED"):
+        validator.validate({**data, "history": {"items": [{**closed, "status": status}], "nextCursor": None}})
+    for bad in ({**handled, "data": {}}, {**handled, "canHandle": True},
+                {**handled, "displayData": {"actionUrl": "https://example.invalid"}},
+                {**handled, "displayData": {"label": {"token": "secret"}}},
+                {**closed, "status": "CLOSED_UNCONFIRMED", "handledBy": "user"}):
+        if validator.is_valid({**data, "history": {"items": [bad], "nextCursor": None}}):
+            raise ValueError(f"Invalid history card accepted: {bad}")
+
+
 def validate_edition(path):
     spec = json.loads(path.read_text(encoding="utf-8"))
     validate(spec)
@@ -90,8 +115,20 @@ def validate_edition(path):
                             {"executionDetails": [{"title": " "}]}, {"executionDetails": [{"title": "核对", "other": 1}]}]:
                 if change.is_valid({"type": kind, "data": {**data, **invalid}}):
                     raise ValueError(f"Invalid completion details accepted: {invalid}")
+        receipt = {"stepId": "s.1", "waitEventId": "wait-1", "cardId": "same-card", "receiptId": "r1"}
+        handled = "step.card_handled"
+        change.validate({"type": handled, "data": receipt})
+        change.validate({"type": handled, "data": {**receipt, "handledAt": "2026-12-07T01:02:03Z",
+                        "handledBy": "reviewer", "resultSummary": "J17"}})
+        invalid = [{k: v for k, v in receipt.items() if k != key} for key in receipt]
+        invalid.extend([{**receipt, "unexpected": 1}, {**receipt, "handledBy": None},
+                        {**receipt, "resultSummary": " "}, {**receipt, "resultSummary": "x" * 1001}])
+        if any(change.is_valid({"type": handled, "data": bad}) for bad in invalid):
+            raise ValueError("Invalid handling receipt accepted")
         if change.is_valid({"type": "step.updated", "data": {"stepId": "非机读 ID"}}):
             raise ValueError("stepId must be a machine identifier")
+    if "HumanConfirmations" in schemas:
+        validate_confirmations(spec, schemas)
     if "x-workbench-websocket" in spec:
         events = OAS30ReadValidator(local_schema(spec, spec["components"]["schemas"]["Event"]))
         live = spec["x-workbench-websocket"]
@@ -104,7 +141,11 @@ def validate_edition(path):
                 raise ValueError("Invalid action requestId")
         notice = OAS30ReadValidator(local_schema(spec, schemas["PublicChange"]))
         notice.validate({"type":"task.updated","objectId":"t","data":{"title":"新标题"},"refresh":True})
-        for bad in [{"type":"task.updated","objectId":"t","executorsChanged":True},
+        receipt_notice = {"type": "step.card_handled", "objectId": "s", "refresh": True}
+        notice.validate(receipt_notice)
+        for bad in [{**receipt_notice, "data": {"summary": "private"}},
+                    {"type": "step.card_handled", "objectId": "s"},
+                    {"type":"task.updated","objectId":"t","executorsChanged":True},
                     {"type":"step.updated","objectId":"s","data":{"executingAgents":[]}}]:
             if notice.is_valid(bad):
                 raise ValueError(f"Invalid public change: {bad}")

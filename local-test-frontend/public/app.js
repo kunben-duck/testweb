@@ -1,3 +1,5 @@
+import { bindStepDetails } from "./workbench-confirmations.js";
+
 const apiBase = "";
 const terminalRunEvents = new Set(["run.completed", "run.failed", "run.cancelled", "run.waiting_user"]);
 const authHeadersStorageKey = "finex:test:authHeadersText";
@@ -29,6 +31,7 @@ const state = {
   authProfileId: localStorage.getItem(authProfileStorageKey) || newAuthProfileId(),
   authHeadersText: localStorage.getItem(authHeadersStorageKey) || "",
   authProfileSynced: false,
+  productCardRoutes: {},
   proxyProfileCookieName: "finex_proxy_profile",
   proxyProfileHeaderName: "x-finex-proxy-profile"
 };
@@ -51,6 +54,7 @@ const $ = id => document.getElementById(id);
 
 window.addEventListener("DOMContentLoaded", async () => {
   bindUi();
+  bindStepDetails(requestJson, () => state.productCardRoutes);
   loadAuthHeadersFromStorage();
   updateRunControls();
   await runSafely(loadConfig);
@@ -112,6 +116,7 @@ function bindClick(id, handler) {
 
 async function loadConfig() {
   const config = await requestJson("/__config");
+  state.productCardRoutes = config.workbenchCardRoutes || {};
   $("backendLabel").textContent = `backend: ${config.backendUrl}`;
   state.proxyProfileCookieName = config.proxyProfileCookieName || state.proxyProfileCookieName;
   state.proxyProfileHeaderName = config.proxyProfileHeaderName || state.proxyProfileHeaderName;

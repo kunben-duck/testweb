@@ -15,6 +15,8 @@ public interface WorkbenchOutputWriter {
     record Receipt(String hash, String ackJson) { }
     record Update(Key key, long lastFrame, long inputBytes, String content, String checkpoint, boolean finished) { }
     record StoredPart(Key key, WorkbenchOutputReader.Part part) { }
+    record HumanCard(Key key, String waitEventId, String cardId, long outputSeq, long taskVersion,
+                     String action, String audience, String appId, String cardType, String title, String dataJson) { }
     record Batch(Key key, long lastFrame, String hash, Long firstOutput, Long lastOutput, Long firstFeed,
                  Long lastFeed, String ack, String events, Instant expiresAt) { }
 
@@ -26,6 +28,8 @@ public interface WorkbenchOutputWriter {
     List<String> members(String tenant, String taskId);
     int saveOperation(Update update);
     void savePart(StoredPart row);
+    void saveHumanCard(HumanCard row);
+    void withdrawHumanCard(HumanCard row);
     void insertBatch(Batch row);
     int advanceTask(Batch row);
     int advanceStep(Batch row);

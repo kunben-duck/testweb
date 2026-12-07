@@ -1,10 +1,10 @@
-# 月结字段字典：12 张工作台表
+# 月结字段字典：13 张工作台表
 
 > 目标契约示例，不是运行记录。示例源：[详细设计与逐笔账本](workbench-task-redesign.md)。
 
-主表 39 列，步骤 21 列。逐表包含键、列、可空性、默认行为、写入时点和一行完整样本。普通聊天表与产品自己的单据表不计入 12 表。
+主表 39 列，步骤 21 列。逐表给出键、列、可空性、默认行为和写入时点。新增的人工确认卡表保存按等待轮次归档的卡实例。
 
-## 5. 物理模型（目标 12 表，不是迁移脚本）
+## 5. 物理模型（13 表）
 
 先按读写问题找表：**现在到哪一步**读 task/group/step；**谁能看**读 task.owner 和 member；**这步当时输出了什么**读 operation/op_part；**断线漏看了什么**读 event/output_frame；**谁要求做什么**读 audit。业务当前态不靠重播正文重建。表名全用 `fin_ex_wb_task` 前缀、`_t` 结尾且不超过 30 字符。普通聊天会话、消息、Parts 和 Run 事件仍归聊天域。新版无需旧设计的独立 output_stream、interaction、command 表：作用域水位放主表/步骤行；产品办理卡片由业务方持有；用户控制沿用 Run，不建第二套命令生命周期。
 
@@ -598,5 +598,38 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 ```
 
 扩展投影的四种类型值恰有一列非 NULL；空/缺失值不建投影行。日期、数字、布尔使用对应类型比较，不做字符串排序。文本模糊检索只开放有对应索引能力的登记字段，不开放任意 JSON 全表搜索。回放清理可按到期时间小批将 events_json 置 NULL；范围、水位、哈希和 ACK 在任务保留期内仍在。操作检查点示例是简单输入的目标逻辑状态；真实编码须含版本，覆盖跨批标签、未完成分段及组装器状态，不能仅序列化最后一帧。
+
+### 5.13 fin_ex_wb_task_human_card_t · 人工卡办理记录
+
+**键与读取索引**：PK (task_id,step_id,wait_event_id,card_id)；UQ (task_id,receipt_id)。按步骤内首个卡片输出序号倒序翻页。
+
+按任务、步骤、等待轮次、cardId 唯一保存。步骤输出事务更新展示快照；状态批接受确认回执时写入办理信息。历史回填依据持久化 CARD Parts，只还原描述及撤回；缺少回执的记录不推断办理结果。
+
+| 物理列 | 类型 | 可空 | 默认 | 含义、来源与写入点 |
+|---|---|---|---|---|
+| `task_id` | NVARCHAR2(64) | 否 | 必供 | 所属任务 |
+| `step_id` | NVARCHAR2(128) | 否 | 必供 | 所属步骤 |
+| `wait_event_id` | NVARCHAR2(128) | 否 | 必供 | 本次等待的状态批事件号 |
+| `card_id` | NVARCHAR2(128) | 否 | 必供 | 本轮卡片标识 |
+| `first_output_seq` | BIGINT | 否 | 必供 | 该实例的首个步骤输出序号，供稳定分页 |
+| `first_task_version` | BIGINT | 否 | 必供 | 该实例首帧接受时的任务版本，校验卡片与等待轮次的时间关系 |
+| `last_output_seq` | BIGINT | 否 | 必供 | 最近卡片修订的步骤输出序号，含撤回 |
+| `assignment_version` | BIGINT | 否 | 必供 | 最近修订时的主责指派代数 |
+| `agent_id` | NVARCHAR2(128) | 否 | 必供 | 最近修订的步骤执行者 |
+| `task_version` | BIGINT | 否 | 必供 | 最近修订时的任务版本，供换权边界校验 |
+| `action` | NVARCHAR2(16) | 否 | 必供 | 最近一次 UPSERT 或 REMOVE |
+| `visible_users_json` | TEXT | 否 | 必供 | 卡片受众，读取时核验当前任务成员和卡片受众，办理另验步骤授权 |
+| `app_id` | NVARCHAR2(128) | 否 | 必供 | 卡片所属应用 |
+| `card_type` | NVARCHAR2(128) | 否 | 必供 | 最近完整描述中的业务卡类型 |
+| `title` | NVARCHAR2(256) | 是 | NULL | 最近完整卡面标题 |
+| `data_json` | TEXT | 否 | 必供 | 经步骤卡规则校验的业务展示数据，撤回保留原快照 |
+| `receipt_id` | NVARCHAR2(128) | 是 | NULL | 已确认办理回执号，同任务唯一 |
+| `receipt_hash` | NVARCHAR2(64) | 是 | NULL | 办理回执规范化内容指纹 |
+| `receipt_event_id` | NVARCHAR2(128) | 是 | NULL | 接收回执的状态批事件号 |
+| `handled_by` | NVARCHAR2(128) | 是 | NULL | 业务方核实的办理人 ID |
+| `handled_at` | TIMESTAMPTZ | 是 | NULL | 业务方核实的办理时间 |
+| `result_summary` | NVARCHAR2(1000) | 是 | NULL | 业务方提供的只读结果摘要 |
+| `creation_date` | TIMESTAMPTZ | 否 | 必供 | 该卡实例首次写入时刻 |
+| `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近卡面修订或办理回执的写入时刻 |
 
 [原始 67 项字段说明](workbench-task-fields.md) · [需求逐项映射](workbench-task-redesign.md#mapping)

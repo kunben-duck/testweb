@@ -134,6 +134,79 @@
         SELECT step_id, summary, status, step_version, last_output_seq, execution_details_json FROM fin_ex_wb_task_step_t
         WHERE task_id = #{taskId} AND step_id = #{stepId}
     </select>
+    <sql id="confirmationFields">
+        card_id,wait_event_id,app_id,card_type,title,card_status,data_json,creation_date,
+        first_output_seq,handled_at,handled_by,result_summary
+    </sql>
+    <!-- 人工卡按真实等待轮次汇总。历史按受众过滤，只有待办另验执行授权；按首帧号分页。入参：tenant、user、taskId、stepId、audience、currentWait、beforeSeq、take。 -->
+    <select id="humanConfirmations" resultType="map">
+        WITH batches AS (
+            SELECT task_version, source_event_id, CAST(changes_json AS jsonb) AS batch
+            FROM fin_ex_wb_task_event_t WHERE task_id = #{taskId}
+        ), changes AS (
+            SELECT b.task_version,b.source_event_id,entry.item,entry.pos FROM batches b
+            CROSS JOIN jsonb_array_elements(b.batch) WITH ORDINALITY AS entry(item,pos)
+        ), step_events AS (
+            SELECT task_version,source_event_id,pos,item FROM changes
+            WHERE item -&gt;&gt; 'objectId' = #{stepId} AND item -&gt;&gt; 'type' IN ('step.upsert','step.updated')
+        ), state_changes AS (
+            SELECT task_version,source_event_id,item -&gt; 'data' -&gt;&gt; 'status' AS status,
+                   row_number() OVER (PARTITION BY task_version ORDER BY pos DESC) AS last_in_batch,
+                   max(CASE WHEN item -&gt; 'data' -&gt;&gt; 'waitEventId' = source_event_id THEN 1 ELSE 0 END)
+                       OVER (PARTITION BY task_version) AS entered_wait
+            FROM step_events WHERE item -&gt; 'data' -&gt;&gt; 'status' IS NOT NULL
+        ), boundaries AS (
+            SELECT st.task_version, st.source_event_id, st.status, st.entered_wait,
+                   lead(st.task_version) OVER (ORDER BY st.task_version) AS end_version
+            FROM state_changes st WHERE st.last_in_batch=1 AND (st.entered_wait=1 OR st.status&lt;&gt;'WAITING_HUMAN')
+        ), instances AS (
+            SELECT c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.data_json,c.creation_date,
+                   c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.receipt_id,c.action,
+                   c.first_task_version,c.last_output_seq,c.task_version,c.agent_id,c.assignment_version,
+                   c.task_id,c.step_id,c.visible_users_json::jsonb AS audience,
+                   max(c.last_output_seq) OVER (PARTITION BY c.card_id) AS newest_seq,
+                   first_value(c.visible_users_json::jsonb) OVER (
+                       PARTITION BY c.card_id ORDER BY c.last_output_seq DESC) AS newest_audience
+            FROM fin_ex_wb_task_human_card_t c WHERE c.task_id = #{taskId} AND c.step_id = #{stepId}
+        ), visible_cards AS (
+            SELECT c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.data_json,c.creation_date,
+                   c.first_output_seq,c.handled_at,c.handled_by,c.result_summary, CASE
+                WHEN c.receipt_id IS NOT NULL THEN 'HANDLED'
+                WHEN c.action = 'REMOVE' THEN 'WITHDRAWN'
+                WHEN c.wait_event_id = #{currentWait,jdbcType=VARCHAR} AND c.last_output_seq = c.newest_seq
+                    AND s.status = 'WAITING_HUMAN' AND s.removed_at IS NULL
+                    AND t.status NOT IN ('TERMINATED','COMPLETED')
+                    AND c.assignment_version=t.assignment_version AND s.executor_assignment_version=t.assignment_version
+                    AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.executing_agents_json::jsonb) AS ex(actor)
+                                WHERE ex.actor -&gt;&gt; 'id' = c.agent_id)
+                    AND NOT EXISTS (SELECT 1 FROM step_events e WHERE e.task_version &gt; c.task_version
+                                    AND e.item -&gt; 'executorsChanged' = 'true'::jsonb)
+                    THEN 'PENDING'
+                ELSE 'CLOSED_UNCONFIRMED' END AS card_status
+            FROM instances c JOIN fin_ex_wb_task_t t ON t.task_id=c.task_id
+            JOIN fin_ex_wb_task_step_t s ON s.task_id=c.task_id AND s.step_id=c.step_id
+            JOIN boundaries w ON w.source_event_id=c.wait_event_id AND w.entered_wait=1 AND w.status='WAITING_HUMAN'
+            WHERE (w.end_version IS NULL OR c.first_task_version &lt; w.end_version)
+              AND (c.action &lt;&gt; 'REMOVE' OR c.task_version &gt;= w.task_version)
+              AND NOT EXISTS (SELECT 1 FROM instances replacement WHERE replacement.card_id=c.card_id
+                              AND replacement.first_output_seq &gt; c.last_output_seq
+                              AND replacement.first_task_version &lt; w.task_version)
+              AND NOT EXISTS (SELECT 1 FROM changes x WHERE x.task_version=w.task_version
+                              AND x.item -&gt;&gt; 'type'='task.updated'
+                              AND x.item -&gt; 'data' -&gt;&gt; 'status'='TERMINATED')
+              AND <include refid="visible"/> AND c.app_id=t.app_id
+              AND c.audience @&gt; #{audience}::jsonb
+              AND c.newest_audience @&gt; #{audience}::jsonb
+        ), history_page AS (
+            SELECT <include refid="confirmationFields"/> FROM visible_cards WHERE card_status &lt;&gt; 'PENDING'
+            <if test="beforeSeq != null">AND first_output_seq &lt; #{beforeSeq}</if>
+            ORDER BY first_output_seq DESC LIMIT #{take}
+        ), response AS (
+            SELECT <include refid="confirmationFields"/> FROM visible_cards WHERE card_status = 'PENDING'
+            UNION ALL SELECT <include refid="confirmationFields"/> FROM history_page
+        )
+        SELECT <include refid="confirmationFields"/> FROM response ORDER BY first_output_seq DESC
+    </select>
     <!-- 以开始时刻及操作 ID 为锚点读取本范围历史。入参：taskId、stepId、afterValue、afterId、take。 -->
     <select id="operations" resultType="map">
         SELECT operation_id, status, content, started_at, finished_at FROM fin_ex_wb_task_operation_t

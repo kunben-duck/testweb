@@ -140,7 +140,14 @@ public class WorkbenchTaskQueries {
         return t;
     }
 
+    public record StepProcessOptions(String cursor, int limit, String include, String confirmationCursor,
+                                     Integer confirmationLimit) { }
+
     public ObjectNode process(UserContext u, String id, String step, String cursor, int n) {
+        return stepProcess(u, id, step, new StepProcessOptions(cursor, n, null, null, null));
+    }
+
+    public ObjectNode stepProcess(UserContext u, String id, String step, StepProcessOptions options) {
         var p = key(u, id);
         Long head = db.feedHead(p);
         if (head == null) throw WorkbenchTaskJson.missing();
@@ -152,7 +159,18 @@ public class WorkbenchTaskQueries {
             r = db.task(p);
         }
         if (r == null) throw WorkbenchTaskJson.missing();
-        return history(u, new History(id, step, cursor, n), p, r);
+        boolean confirmations = "humanConfirmations".equals(options.include()) && step != null;
+        if (!confirmations && (options.include() != null || options.confirmationCursor() != null
+                || options.confirmationLimit() != null)) throw WorkbenchTaskJson.bad("include");
+        var process = history(u, new History(id, step, options.cursor(), options.limit()), p, r);
+        if (confirmations) {
+            var cards = new WorkbenchConfirmationHistory(db, json, cursors);
+            var key = key(u, id);
+            key.put("stepId", step);
+            key.put("feed", head);
+            process.set("humanConfirmations", cards.read(u, key, process, options));
+        }
+        return process;
     }
     private ObjectNode history(UserContext u, History h, Map<String, Object> p, Map<String, Object> scope) {
         String step = h.stepId;

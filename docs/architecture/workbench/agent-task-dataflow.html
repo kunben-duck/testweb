@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月结逐笔数据流</title><style>body{font:16px/1.65 system-ui,sans-serif;color:#202a31;max-width:68rem;margin:auto;padding:1.2rem}h1,h2,h3{line-height:1.35}article{border-top:1px solid #aebcb8;padding:1rem 0}a,summary{color:#005a68}summary{cursor:pointer}pre{overflow:auto;background:#f3f6f5;padding:1rem;font-size:.88rem}code{overflow-wrap:anywhere}nav a{display:inline-block;padding:.2rem .45rem}</style><body><h1>月结账差 1,200 元：逐笔数据流</h1><p>林会计负责十一月月结，周复核参与。网关注入 X-Tenant-Id: demo；产品指定 close-lead 为初始主责，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。</p><p>目标示例，非实测。12 表，主表 39 列、步骤 21 列。主线收于 V8/F10，s1 S7、s2 S0。</p><p><a href="monthly-close-example.json">机器样本</a> · <a href="workbench-task-redesign.md">完整设计</a></p><nav aria-label="事务"><a href="#tx00">00</a><a href="#tx01">01</a><a href="#tx02">02</a><a href="#tx03">03</a><a href="#tx04">04</a><a href="#tx05">05</a><a href="#tx06">06</a><a href="#tx07">07</a><a href="#tx08">08</a><a href="#tx09">09</a><a href="#tx10">10</a><a href="#tx11">11</a><a href="#tx12">12</a><a href="#tx13">13</a><a href="#tx14">14</a><a href="#tx15">15</a><a href="#tx16">16</a><a href="#tx17">17</a></nav><h2>月结主线</h2><article id="tx00"><h3>00 · 产品接入：登记语义字典</h3><p>财务产品管理员 → ChatService 运维发布流程 · <code>接入登记；不是第三个 Agent HTTP 接口</code></p><h4>请求</h4><pre>{
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月结逐笔数据流</title><style>body{font:16px/1.65 system-ui,sans-serif;color:#202a31;max-width:68rem;margin:auto;padding:1.2rem}h1,h2,h3{line-height:1.35}article{border-top:1px solid #aebcb8;padding:1rem 0}a,summary{color:#005a68}summary{cursor:pointer}pre{overflow:auto;background:#f3f6f5;padding:1rem;font-size:.88rem}code{overflow-wrap:anywhere}nav a{display:inline-block;padding:.2rem .45rem}</style><body><h1>月结账差 1,200 元：逐笔数据流</h1><p>林会计负责十一月月结，周复核参与。网关注入 X-Tenant-Id: demo；产品指定 close-lead 为初始主责，先规划，再并行核差 s1 和备款 s2。周只在本轮等待中办理在途款；财务产品给出 J17，Agent 才回报工作台。交接给 recon-agent 后由 B 收口。</p><p>主线用步骤状态回调推进。工作台共 13 表，主表 39 列、步骤 21 列。主线收于 V8/F10，s1 S7、s2 S0。</p><p><a href="monthly-close-example.json">机器样本</a> · <a href="workbench-task-redesign.md">完整设计</a></p><nav aria-label="事务"><a href="#tx00">00</a><a href="#tx01">01</a><a href="#tx02">02</a><a href="#tx03">03</a><a href="#tx04">04</a><a href="#tx05">05</a><a href="#tx06">06</a><a href="#tx07">07</a><a href="#tx08">08</a><a href="#tx09">09</a><a href="#tx10">10</a><a href="#tx11">11</a><a href="#tx12">12</a><a href="#tx13">13</a><a href="#tx14">14</a><a href="#tx15">15</a><a href="#tx16">16</a><a href="#tx17">17</a></nav><h2>月结主线</h2><article id="tx00"><h3>00 · 产品接入：登记语义字典</h3><p>财务产品管理员 → ChatService 运维发布流程 · <code>接入登记；不是第三个 Agent HTTP 接口</code></p><h4>请求</h4><pre>{
   &quot;tenantId&quot;: &quot;demo&quot;,
   &quot;appId&quot;: &quot;finance&quot;,
   &quot;schemaVersion&quot;: &quot;1&quot;,
@@ -1044,7 +1044,7 @@
       }
     }
   }
-}</pre><details><summary>完整数据库行（5 项写入）</summary><h4>UPDATE fin_ex_wb_task_step_t</h4><p>变化列：last_output_seq, last_update_date</p><p>提交前：</p><pre>{
+}</pre><details><summary>完整数据库行（6 项写入）</summary><h4>UPDATE fin_ex_wb_task_step_t</h4><p>变化列：last_output_seq, last_update_date</p><p>提交前：</p><pre>{
   &quot;task_id&quot;: &quot;task_0123456789abcdef0123456789abcdef&quot;,
   &quot;step_id&quot;: &quot;s1&quot;,
   &quot;group_id&quot;: &quot;g1&quot;,
@@ -1193,6 +1193,35 @@
     ],
     &quot;outputSeq&quot;: &quot;4&quot;
   },
+  &quot;creation_date&quot;: &quot;2026-11-30T01:05:00Z&quot;,
+  &quot;last_update_date&quot;: &quot;2026-11-30T01:05:00Z&quot;
+}</pre><h4>INSERT fin_ex_wb_task_human_card_t</h4><p>提交后：</p><pre>{
+  &quot;task_id&quot;: &quot;task_0123456789abcdef0123456789abcdef&quot;,
+  &quot;step_id&quot;: &quot;s1&quot;,
+  &quot;wait_event_id&quot;: &quot;wait-1&quot;,
+  &quot;card_id&quot;: &quot;transit-17&quot;,
+  &quot;first_output_seq&quot;: 4,
+  &quot;first_task_version&quot;: 2,
+  &quot;last_output_seq&quot;: 4,
+  &quot;assignment_version&quot;: 1,
+  &quot;agent_id&quot;: &quot;close-lead&quot;,
+  &quot;task_version&quot;: 2,
+  &quot;action&quot;: &quot;UPSERT&quot;,
+  &quot;visible_users_json&quot;: [
+    &quot;u-zhou&quot;
+  ],
+  &quot;app_id&quot;: &quot;finance&quot;,
+  &quot;card_type&quot;: &quot;transit-review&quot;,
+  &quot;title&quot;: null,
+  &quot;data_json&quot;: {
+    &quot;caseRef&quot;: &quot;case-17&quot;
+  },
+  &quot;receipt_id&quot;: null,
+  &quot;receipt_hash&quot;: null,
+  &quot;receipt_event_id&quot;: null,
+  &quot;handled_by&quot;: null,
+  &quot;handled_at&quot;: null,
+  &quot;result_summary&quot;: null,
   &quot;creation_date&quot;: &quot;2026-11-30T01:05:00Z&quot;,
   &quot;last_update_date&quot;: &quot;2026-11-30T01:05:00Z&quot;
 }</pre><h4>INSERT fin_ex_wb_task_output_frame_t</h4><p>提交后：</p><pre>{
@@ -3811,7 +3840,7 @@
       &quot;refresh&quot;: true
     }
   }
-}</pre><p>隐藏卡片只给该步骤原 offset 的刷新提示。丢弃旧入口，重读授权 Parts，再从快照游标续订。SSE 的 id 等于 WS offset；同一范围不同时消费两种传输。</p><h2>撤卡旁路（不计入主线）</h2><pre>{
+}</pre><p>隐藏卡片只给该步骤原 offset 的刷新提示。丢弃旧入口，重读含 humanConfirmations 的授权快照，再从快照游标续订。SSE 的 id 等于 WS offset；同一范围不同时消费两种传输。</p><h2>撤卡旁路（不计入主线）</h2><pre>{
   &quot;kind&quot;: &quot;OUTPUT_FRAMES&quot;,
   &quot;agentId&quot;: &quot;close-lead&quot;,
   &quot;assignmentVersion&quot;: &quot;1&quot;,

@@ -225,7 +225,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | assignmentVersion | 正整数字符串 | 是 | 当前整单指派代数，初始 1，实际更换主责后增加。 |
 | expectedTaskVersion | 正整数字符串 | 是 | 提交所基于的当前任务版本；多个 Agent 并行写不同步骤仍需协调这个任务级版本。 |
 | changes | object 数组 | 是 | 1–128 项，按数组顺序在同一事务应用。任一项失败整批不提交。 |
-| changes[].type / data | string / object | 都是 | type 为下列八种之一。data 只接受相应字段；无通用 `update`、`move` 或 `delete` 动作。 |
+| changes[].type / data | string / object | 都是 | type 为下列九种之一。data 只接受相应字段；无通用 `update`、`move` 或 `delete` 动作。 |
 
 `200` 回执四项全部必返：`eventId`（原事件号）、`taskVersion`（提交后的任务版本）、`assignmentVersion`（提交后的指派代数）、`feedSeq`（任务订阅的结果游标），都是字符串。整批只增长一次任务版本和一次 feed；多个步骤同时变化不多算。回执不含更新后的完整对象。
 
@@ -239,6 +239,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | `step.upsert` | 整单主责 | `stepId` 必填。新步骤还必填 `title, sortOrder, status`；初始状态仅 PENDING 或 RUNNING。已有步骤按补丁更新，字段见下表。 |
 | `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails`，不能改组、排序或给自己授权。 |
 | `step.removed` | 整单主责 | 只传必填 `stepId`。仅可移除无执行历史的 PENDING 步骤，或 COMPLETED、TERMINATED、SKIPPED 步骤。移除不等于跳过。被移除的组或步骤 ID 不能重新 upsert。 |
+| `step.card_handled` | 该步骤当前明确指派的执行方 | 必填 `stepId/waitEventId/cardId/receiptId`；可选 `handledAt/handledBy/resultSummary`。业务产品确认一张卡已办理后登记回执。每张卡独立办结，其他卡及步骤状态可继续等待。 |
 
 | 步骤 data 字段 | 类型 | 新增要求 | 对已有步骤的含义 |
 |---|---|---|---|
@@ -304,6 +305,8 @@ TASK 新操作允许在任务 PENDING/RUNNING 时开始；STEP 新操作要求�
 
 <a id="happy"></a>
 ## 4. 月结主线：从任务规划到显式完成
+
+办理产品应返回稳定的业务回执。需要在步骤详情展示“已办理”时，按[逐卡回执请求和响应](workbench-task-redesign.md#human-card-receipt)提交 `step.card_handled`。主线也展示了仅上报恢复步骤的老客户端；此时历史显示“已关闭，办理结果未确认”。最后一张卡办理完成时可将回执和步骤恢复同批提交。任务事件只发送步骤刷新提示。
 
 以下请求全部为 `POST /v1/internal/tasks/task_0123456789abcdef0123456789abcdef/sync`，生产中替换为实际 taskId。按顺序执行，起点为第 2 节 AGENT 建单的 ACK。V 表示 taskVersion，F 表示 feedSeq。
 
@@ -1296,6 +1299,8 @@ HTTP 200：
 | 409 GROUP_NOT_EMPTY / STEP_IN_USE / PLAN_ITEM_REMOVED | 删除组时仍有步骤、该步骤不可移除、复用已删除 ID | 先移走步骤或按规则收口；真实的新计划项用新 ID。 |
 | 409 INVALID_TRANSITION / STEP_NOT_SETTLED / TASK_NOT_SETTLED / TERMINAL | 非法流转、缺步骤摘要或仍有开放操作、整单收口条件不满足、终态后再提交业务变化 | 先修复前置条件，不能把控制请求或输出尾帧当作完成证明。 |
 | 409 STEP_HAS_OPEN_OPERATIONS / HANDOFF_HAS_OPEN_OPERATIONS | 操作仍在执行，试图改步骤授权 / 交接整单 | 先收尾再换指派。 |
+| 409 CARD_RECEIPT_CONFLICT / CARD_RECEIPT_UNAVAILABLE | 另一批重复确认同一卡或重复使用本任务的回执号 / 本轮卡未生效、已撤回或源授权已失效 | 核对一步一轮一卡的身份及当前指派。ACK 丢失时按同一 eventId 和原内容重试。 |
+| 409 HUMAN_CARD_ALREADY_HANDLED | 新的 UPSERT 尝试改写已办卡的卡面 | 下一次业务确认使用新轮次或新卡片实例。 |
 | 409 FRAME_GAP / OPERATION_MISMATCH / OPERATION_CLOSED | 输入不连续、复用其他范围/人员的操作号、已关闭或当前状态不允许输出 | 按 expectedFrameNo 补送，不跳号；新业务轮次必须新建操作。 |
 | 413 BATCH_TOO_LARGE / TOO_MANY_FRAMES / OPERATION_TOO_LARGE | 超批次字节、帧数或整轮累计容量 | 前两者拆分未接受的批次并保持首帧号连续；整轮累计上限不能靠拆同一操作的 HTTP 包绕过。 |
 

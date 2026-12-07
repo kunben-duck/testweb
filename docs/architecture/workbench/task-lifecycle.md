@@ -49,7 +49,7 @@
 | [02](workbench-task-redesign.md#tx02) | 无步骤：A 先说明规划，不隐式启动整单 | V1 / F3 | 0 | 4 |
 | [03](workbench-task-redesign.md#tx03) | A 建立一个分组、同时启动核差与备款 | V2 / F4 | 0 | 6 |
 | [04](workbench-task-redesign.md#tx04) | 核差首批：心跳加可展示过程，仅推一个步骤事件 | V2 / F4 | 1 | 4 |
-| [05](workbench-task-redesign.md#tx05) | 核差续批：正文、SaaS 与人工卡同属 s1 输出 | V2 / F4 | 4 | 5 |
+| [05](workbench-task-redesign.md#tx05) | 核差续批：正文、SaaS 与人工卡同属 s1 输出 | V2 / F4 | 4 | 6 |
 | [06](workbench-task-redesign.md#tx06) | 核差尾批：操作完成，步骤仍 RUNNING | V2 / F4 | 5 | 4 |
 | [07](workbench-task-redesign.md#tx07) | A 要求周复核处理：只改变 s1；s2 和整单继续运行 | V3 / F5 | 5 | 4 |
 | [08](workbench-task-redesign.md#tx08) | 周复核打开自己的讨论会话 | V3 / F5 | 5 | 2 |

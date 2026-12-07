@@ -83,6 +83,27 @@ public interface WorkbenchOutputMapper extends WorkbenchOutputReader, WorkbenchO
     void savePart(StoredPart row);
 
     /**
+     * 按轮次登记或更新人工卡的完整安全描述。
+     * @param row 本次步骤输出及卡面快照
+     */
+    void saveHumanCard(HumanCard row);
+
+    /**
+     * 标记撤回，保留最近的完整卡面与办理回执。
+     * @param row 当前输出事务携带的撤回标记
+     */
+    void withdrawHumanCard(HumanCard row);
+
+    /**
+     * 检查指定轮次和卡是否已有正式办理回执。
+     * @param taskId 任务标识
+     * @param stepId 步骤标识
+     * @param waitEventId 进入该轮等待的事件
+     * @param cardId 卡片标识
+     */
+    boolean handledCard(String taskId, String stepId, String waitEventId, String cardId);
+
+    /**
      * 登记不可变的幂等证据和本批展示范围；不可展示的批不占序号。
      * @param row 同一事务内分配的输出记录
      */

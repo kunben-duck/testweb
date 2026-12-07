@@ -24,17 +24,18 @@ import java.util.Set;
 
 class WorkbenchDomainRulesTest {
     @Test
-    void onlyTheEightWireKindsAreRecognizedAndOnlyStepUpdatesMayUseTheCurrentGrant() {
+    void wireKindsCheckCurrentDelegationForStepUpdatesAndCardReceipts() {
         var task = new WorkbenchTask("owner", "lead", RUNNING, 5, 2);
         var current = new WorkbenchStep(RUNNING, Set.of("worker"), 2);
         var stale = new WorkbenchStep(RUNNING, Set.of("worker"), 1);
         assertThat(WorkbenchChangeKind.values()).extracting(WorkbenchChangeKind::wireType)
                 .containsExactlyInAnyOrder("task.updated", "task.assigned", "task.deleted", "group.upsert",
-                        "group.removed", "step.upsert", "step.updated", "step.removed");
+                        "group.removed", "step.upsert", "step.updated", "step.removed", "step.card_handled");
         for (var kind : WorkbenchChangeKind.values()) {
             assertThat(WorkbenchChangeKind.fromWireType(kind.wireType())).contains(kind);
-            assertThat(kind.mayReport(task, "lead", null)).isTrue();
-            assertThat(kind.mayReport(task, "worker", current)).isEqualTo(kind == WorkbenchChangeKind.STEP_UPDATED);
+            assertThat(kind.mayReport(task, "lead", null)).isEqualTo(kind != WorkbenchChangeKind.STEP_CARD_HANDLED);
+            assertThat(kind.mayReport(task, "worker", current)).isEqualTo(
+                    kind == WorkbenchChangeKind.STEP_UPDATED || kind == WorkbenchChangeKind.STEP_CARD_HANDLED);
             assertThat(kind.mayReport(task, "worker", stale)).isFalse();
             assertThat(kind.mayReport(task, "worker", null)).isFalse();
         }

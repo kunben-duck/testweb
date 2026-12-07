@@ -73,6 +73,8 @@ final class WorkbenchMonthlyClosePostgresFixture implements AutoCloseable {
         return xml.replace("ON DUPLICATE KEY UPDATE NOTHING", "ON CONFLICT DO NOTHING")
                 .replace("ON DUPLICATE KEY UPDATE display_name=", "ON CONFLICT (task_id,user_id) DO UPDATE SET display_name=")
                 .replace("ON DUPLICATE KEY UPDATE group_id =", "ON CONFLICT (task_id,step_id) DO UPDATE SET group_id =")
+                .replace("ON DUPLICATE KEY UPDATE last_output_seq=",
+                        "ON CONFLICT (task_id,step_id,wait_event_id,card_id) DO UPDATE SET last_output_seq=")
                 .replace("ON DUPLICATE KEY UPDATE title =", "ON CONFLICT (task_id,group_id) DO UPDATE SET title =")
                 .replace("ON DUPLICATE KEY UPDATE content_text=", "ON CONFLICT (task_id,operation_id,part_order) DO UPDATE SET content_text=");
     }

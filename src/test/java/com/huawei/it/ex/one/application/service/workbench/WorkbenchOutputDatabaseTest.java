@@ -32,6 +32,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.io.StringReader;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
@@ -99,6 +100,78 @@ class WorkbenchOutputDatabaseTest {
             assertThat(jdbc.queryForObject("select count(*) from fin_ex_wb_task_output_frame_t where ack_json is not null and events_json is null",
                     Long.class)).isEqualTo(2L);
         }
+    }
+
+    @Test
+    void migrationRestoresHumanRoundsFromPartsAndPreservesReceiptsOnRerun() throws Exception {
+        try (var fixture = new WorkbenchMonthlyClosePostgresFixture()) {
+            var jdbc = new JdbcTemplate(fixture.dataSource);
+            seed(jdbc);
+            var factory = factory(fixture);
+            var first = body("both-rounds", "1");
+            var frames = first.withArray("frames");
+            frames.add(human("round1", "First"));
+            frames.add(human("round1", "Changed"));
+            frames.addObject().put("type", "workbench.step_card").put("cardId", "check").put("purpose", "HUMAN")
+                    .put("action", "REMOVE");
+            frames.add(human("round2", "Second"));
+            try (var session = factory.openSession(false)) {
+                service(session).append(caller, "T", first);
+                session.commit();
+            }
+            String records = "select * from fin_ex_wb_task_human_card_t order by first_output_seq";
+            var online = jdbc.queryForList(records);
+            assertThat(online).hasSize(2);
+            assertThat(online.getFirst()).containsEntry("first_output_seq", 1L).containsEntry("last_output_seq", 3L)
+                    .containsEntry("action", "REMOVE").containsEntry("title", "Changed").containsEntry("receipt_id", null);
+            assertThat(online.getLast()).containsEntry("wait_event_id", "round2").containsEntry("last_output_seq", 4L);
+            jdbc.execute("drop table fin_ex_wb_task_human_card_t");
+            jdbc.execute("update fin_ex_wb_task_output_frame_t set events_json=null");
+            String upgrade = WorkbenchMonthlyClosePostgresFixture.postgresMapper(
+                    WorkbenchMonthlyClosePostgresFixture.resource("db/incremental-20261207-workbench-human-cards.sql"))
+                    .replace("NVARCHAR2(", "VARCHAR(");
+            jdbc.execute(upgrade);
+            var rebuilt = jdbc.queryForList(records);
+            assertThat(rebuilt).hasSize(2);
+            for (int i = 0; i < rebuilt.size(); i++) {
+                var row = rebuilt.get(i);
+                assertThat(row).containsEntry("receipt_id", null);
+                assertThat(json.read((String)row.get("data_json"))).isEqualTo(json.read((String)online.get(i).get("data_json")));
+                assertThat(json.parse((String)row.get("visible_users_json")))
+                        .isEqualTo(json.parse((String)online.get(i).get("visible_users_json")));
+                var unchanged = new HashMap<>(online.get(i));
+                unchanged.remove("data_json");
+                unchanged.remove("visible_users_json");
+                assertThat(row).containsAllEntriesOf(unchanged);
+            }
+            jdbc.update("update fin_ex_wb_task_human_card_t set receipt_id='R', receipt_event_id='E', receipt_hash='hash' "
+                    + "where wait_event_id='round1'");
+            var withReceipt = jdbc.queryForList(records);
+            jdbc.execute(upgrade);
+            assertThat(jdbc.queryForList(records)).isEqualTo(withReceipt);
+            // A still-running old writer can revise the same card after a new instance records a receipt.
+            // Backfill must honor narrower access while freezing the already handled display snapshot.
+            jdbc.update("""
+                    insert into fin_ex_wb_task_op_part_t
+                    select task_id,operation_id,100,part_type,source_type,content_text,'Late',status,channel,display_hint,visible,
+                           cast(cast(payload_json as jsonb) || '{"outputSeq":"20","title":"Late","visibleUserIds":["owner"]}'::jsonb as text),
+                           now(),now() from fin_ex_wb_task_op_part_t
+                    where task_id='T' and operation_id='both-rounds' and part_order=1
+                    """);
+            jdbc.execute(upgrade);
+            var handled = jdbc.queryForList(records).getFirst();
+            assertThat(handled).containsEntry("receipt_id", "R").containsEntry("title", "Changed")
+                    .containsEntry("last_output_seq", 20L).containsEntry("visible_users_json", "[]");
+        }
+    }
+
+    private ObjectNode human(String wait, String title) {
+        var card = json.object().put("type", "workbench.step_card").put("cardId", "check").put("purpose", "HUMAN")
+                .put("action", "UPSERT").put("appId", "app").put("title", title).put("waitEventId", wait)
+                .put("cardType", "confirm");
+        card.putArray("visibleUserIds").add("member");
+        card.putObject("data").put("caseId", title);
+        return card;
     }
 
     @Test

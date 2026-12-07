@@ -94,6 +94,16 @@ public interface WorkbenchTaskRepository {
      */
     Map<String, Object> lockStep(Map<String, Object> args);
 
+    /** 查找真实等待轮中仍具有效指派的人工卡，无当前轮次限制。
+     * @param args 任务、步骤、轮次、卡片及指派代数
+     */
+    Map<String, Object> receivableHumanCard(Map<String, Object> args);
+
+    /** 原子登记唯一业务办理凭据，禁止覆盖已办实例或复用凭据。
+     * @param args 已验证的卡、回执及服务端记录时间
+     */
+    int recordHumanCardReceipt(Map<String, Object> args);
+
     /** 保存计划和业务状态，不覆盖并发流游标。
      * @param args 本操作的可信关联键及行字段
      */

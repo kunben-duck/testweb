@@ -273,6 +273,41 @@
         "creation_date",
         "last_update_date"
       ]
+    },
+    "fin_ex_wb_task_human_card_t": {
+      "label": "人工卡办理记录",
+      "primaryKey": [
+        "task_id",
+        "step_id",
+        "wait_event_id",
+        "card_id"
+      ],
+      "columns": [
+        "task_id",
+        "step_id",
+        "wait_event_id",
+        "card_id",
+        "first_output_seq",
+        "first_task_version",
+        "last_output_seq",
+        "assignment_version",
+        "agent_id",
+        "task_version",
+        "action",
+        "visible_users_json",
+        "app_id",
+        "card_type",
+        "title",
+        "data_json",
+        "receipt_id",
+        "receipt_hash",
+        "receipt_event_id",
+        "handled_by",
+        "handled_at",
+        "result_summary",
+        "creation_date",
+        "last_update_date"
+      ]
     }
   },
   "transactions": [
@@ -1710,6 +1745,40 @@
               ],
               "outputSeq": "4"
             },
+            "creation_date": "2026-11-30T01:05:00Z",
+            "last_update_date": "2026-11-30T01:05:00Z"
+          }
+        },
+        {
+          "operation": "INSERT",
+          "table": "fin_ex_wb_task_human_card_t",
+          "after": {
+            "task_id": "task_0123456789abcdef0123456789abcdef",
+            "step_id": "s1",
+            "wait_event_id": "wait-1",
+            "card_id": "transit-17",
+            "first_output_seq": 4,
+            "first_task_version": 2,
+            "last_output_seq": 4,
+            "assignment_version": 1,
+            "agent_id": "close-lead",
+            "task_version": 2,
+            "action": "UPSERT",
+            "visible_users_json": [
+              "u-zhou"
+            ],
+            "app_id": "finance",
+            "card_type": "transit-review",
+            "title": null,
+            "data_json": {
+              "caseRef": "case-17"
+            },
+            "receipt_id": null,
+            "receipt_hash": null,
+            "receipt_event_id": null,
+            "handled_by": null,
+            "handled_at": null,
+            "result_summary": null,
             "creation_date": "2026-11-30T01:05:00Z",
             "last_update_date": "2026-11-30T01:05:00Z"
           }

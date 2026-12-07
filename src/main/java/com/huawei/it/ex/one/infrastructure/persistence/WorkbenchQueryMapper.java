@@ -80,6 +80,12 @@ public interface WorkbenchQueryMapper extends WorkbenchQueryReadPort {
     Map<String, Object> step(Map<String, Object> key);
 
     /**
+     * 读取当前用户可见的待办及一页历史确认卡，按卡片受众过滤后分页。
+     * @param page tenant、user、taskId、stepId、audience、currentWait、beforeSeq、take
+     */
+    List<Map<String, Object>> humanConfirmations(Map<String, Object> page);
+
+    /**
      * 以开始时刻及操作 ID 为锚点读取本范围历史。
      * @param page taskId、stepId、afterValue、afterId、take
      */

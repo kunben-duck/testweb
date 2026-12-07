@@ -141,7 +141,7 @@ class WorkbenchDocumentationTest {
     void ledgerCursorsCountOnlyCommittedEventsAndRowImagesMatchTheDictionary() throws Exception {
         var book = sample();
         var tables = book.required("tables");
-        assertThat(tables.size()).isEqualTo(12);
+        assertThat(tables.size()).isEqualTo(13);
         assertThat(tables.at("/fin_ex_wb_task_t/columns").size()).isEqualTo(39);
         assertThat(tables.at("/fin_ex_wb_task_step_t/columns").size()).isEqualTo(21);
         var transactions = book.required("transactions");
@@ -188,7 +188,7 @@ class WorkbenchDocumentationTest {
                 assertThat(ack.required("feedSeq").textValue()).isEqualTo(Integer.toString(feed));
             }
         }
-        assertThat(seenTables).hasSize(12);
+        assertThat(seenTables).hasSize(13);
         assertThat(List.of(version, feed, taskSeq, stepSeq)).containsExactly(8, 10, 2, 7);
         assertThat(book.at("/transactions/1/response/taskId")).isNotEqualTo(book.at("/chatBranch/0/response/taskId"));
         assertThat(transactions.get(9).required("writes").size()).isZero();

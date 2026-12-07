@@ -9,6 +9,7 @@ import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputDisplay;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputReader;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter.Batch;
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter.HumanCard;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter.Key;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchTaskOperation;
@@ -127,7 +128,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         boolean task = k.stepId() == null;
         long start = task ? p.scope().task().outputSeq() : p.scope().step().outputSeq();
         var d = display.assemble(k.operationId(), p.op().lastFrameNo() == 0 ? null : p.op().checkpointJson(),
-                frames, start, k.now(), (f, seq) -> p.cards().accept(f, seq, k.operationId(), k.agentId(), members));
+                frames, start, k.now(), (f, seq) -> acceptCard(p, f, seq, members));
         long last = Math.addExact(k.firstFrame(), frames.size() - 1L);
         long end = Math.addExact(start, d.events().size());
         long feed = task ? Math.addExact(p.scope().task().feedSeq(), d.events().size()) : 0;
@@ -145,6 +146,25 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
             signals.changed(k.taskId(), task ? null : "s:" + k.stepId());
         }
         return ack;
+    }
+
+    private ObjectNode acceptCard(Pending p, ObjectNode frame, long seq, Set<String> members) {
+        Key k = p.k();
+        var card = p.cards().accept(frame, seq, k.operationId(), k.agentId(), members);
+        if (!"HUMAN".equals(card.path("purpose").textValue())) return card;
+        String wait = card.path("waitEventId").textValue();
+        String id = card.path("cardId").textValue();
+        String action = card.path("action").textValue();
+        var row = new HumanCard(k, wait, id, seq, p.scope().task().taskVersion(), action,
+                card.path("visibleUserIds").toString(), card.path("appId").textValue(), card.path("cardType").textValue(),
+                card.path("title").textValue(), card.path("data").toString());
+        if ("REMOVE".equals(action)) {
+            writes.withdrawHumanCard(row);
+        } else {
+            if (reads.handledCard(k.taskId(), k.stepId(), wait, id)) throw WorkbenchTaskJson.conflict("HUMAN_CARD_ALREADY_HANDLED");
+            writes.saveHumanCard(row);
+        }
+        return card;
     }
 
     private static void changed(int count) {

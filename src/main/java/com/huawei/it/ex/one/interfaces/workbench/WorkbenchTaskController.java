@@ -77,8 +77,20 @@ public class WorkbenchTaskController extends WorkbenchTaskHttpErrors {
     }
     @GetMapping("/{taskId}/steps/{stepId}/process")
     public Mono<ObjectNode> process(@PathVariable String taskId, @PathVariable String stepId,
-            @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "50") int limit) {
-        return read(u -> queries.process(u, taskId, stepId, cursor, limit));
+            @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "50") int limit,
+            @RequestParam Map<String, String> params) {
+        return read(u -> {
+            String raw = params.get("confirmationLimit");
+            Integer size;
+            try {
+                size = raw == null ? null : Integer.valueOf(raw);
+            } catch (NumberFormatException ex) {
+                throw WorkbenchTaskJson.bad("confirmationLimit");
+            }
+            var options = new WorkbenchTaskQueries.StepProcessOptions(cursor, limit, params.get("include"),
+                    params.get("confirmationCursor"), size);
+            return queries.stepProcess(u, taskId, stepId, options);
+        });
     }
     @GetMapping("/{taskId}/logs")
     public Mono<ObjectNode> logs(@PathVariable String taskId, @RequestParam(required = false) String cursor,

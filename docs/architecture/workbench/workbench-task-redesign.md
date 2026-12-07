@@ -2,7 +2,7 @@
 
 > **工作台目标契约，不是现网验证结果或可执行 DDL。** [原始 67 项字段表](workbench-task-fields.md)保持原样；[目录、分册与 Swagger](README.md)从同一月结账本导出。
 
-阅读顺序：[职责与状态](#model) → [机机写入](#write) → [前端读取与控制](#read) → [实时协议](#live) → [12 表字典](#tables) → [67 项映射](#mapping) → [月结逐笔对账](#ledger) → [验收](#acceptance)。要定位“某次提交改了哪行”，直接看逐笔对账中相应事务下的**全字段行镜像**。
+阅读顺序：[职责与状态](#model) → [机机写入](#write) → [前端读取与控制](#read) → [实时协议](#live) → [13 表字典](#tables) → [67 项映射](#mapping) → [月结逐笔对账](#ledger) → [验收](#acceptance)。要定位“某次提交改了哪行”，直接看逐笔对账中相应事务下的**全字段行镜像**。
 
 <a id="model"></a>
 ## 1. 谁负责什么
@@ -99,6 +99,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | group.upsert / group.removed | groupId，新增时 title、sortOrder；更新只传差异；删除只传 ID | 主责 |
 | step.upsert / step.removed | 新增必传 stepId、title、sortOrder、status；可带 description、groupId、执行方、计划等；移组/重排用已有 ID。补丁中的 description、statusDescription、summary、groupId、plannedStart、plannedEnd 均可显式 null 清空，缺失则不改。移除只传 stepId | 主责 |
 | step.updated | stepId 加 status/statusDescription/summary 等变化；执行指派仅主责可更新 | 主责或该步当前执行方（仅业务状态/结果） |
+| step.card_handled | stepId、waitEventId、cardId、receiptId 关联一张已进入过等待轮次的卡。可附 handledBy、handledAt、resultSummary。该步有多张卡时逐张确认 | 当前指派代数内，该步骤明确列出的执行者 |
 
 **状态事件号对整份任务唯一**：主责、协作 Agent、交接后的新主责共享命名空间，不按步骤或指派代数重置。建议新事件使用 UUID；不得使用创建事件保留的 `create:` 前缀。在网关租户内找到任务后，同键同指纹返回原 ACK（200），同键异指纹返回 409，两者都不推进状态、不通知。未命中才按新批检查 expectedTaskVersion 等写入条件；事件顺序以服务端 taskVersion 为准，不按 eventId 排序。输出帧仍按操作和首帧号去重，不使用 eventId。
 
@@ -110,7 +111,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 输入帧共用领域聊天归一化规则：心跳无展示序号；展示思考、工具、卡片、正文、完成事件按原顺序产生。首个展示帧建议立即 POST，中间约 200 ms 合批，尾批立即提交。Agent 一次性送齐时只能在该事务提交后看到一批，不伪造打字延迟。起始容量预算沿用 5 MiB/批、128 帧/批、16 MiB/操作，须联调压测。每操作单独序列化解析检查点以恢复跨批标签、未闭合 Parts 和正文。只有 Agent 提供的**可展示过程**进入界面。用户私聊流和 /sync 不双写。
 
-**步骤卡片是执行输出，不是状态更新。** 只接受本步骤获授权执行方的 `OUTPUT_FRAMES(scope=STEP)`。以下自定义帧是待联调的目标格式，不表示普通 Runs 已识别它。沿用已有输出批次、幂等、展示事件 `runtime.card` 和 CARD Part；不新增卡片接口、业务事件或 topic。正文、普通卡片和任务级输出不能生成步骤页签。
+**步骤卡片是执行输出，不是状态更新。** 只接受本步骤获授权执行方的 `OUTPUT_FRAMES(scope=STEP)`。以下自定义帧是待联调的目标格式，不表示普通 Runs 已识别它。发卡沿用已有输出批次、幂等、展示事件 `runtime.card` 和 CARD Part。办理成功后由步骤执行方单独提交[逐卡回执](#human-card-receipt)。正文、普通卡片和任务级输出不能生成步骤页签。
 
 | 原始帧字段 | 约定 |
 |---|---|
@@ -161,6 +162,27 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 ```
 
 只登记操作、检查点和批次回执，序号区间为 NULL，无 WS/SSE 事件。此操作仍须封口才允许步骤完成。若 Agent 在原批 ACK 不确定时把几批拼成新大批，将无法按原始幂等边界重取回执；应重发精确原批。单个缺号的修复不是重新提交整段历史。
+
+<a id="human-card-receipt"></a>
+### 2.4 逐张登记人工办理回执
+
+业务产品先校验用户、任务、步骤、等待轮次和卡片，成功办理后给 Agent 一个稳定的 `receiptId`。该步骤本代的执行 Agent 通过上述同步接口提交 `step.card_handled`。用任务、步骤、`waitEventId` 和 `cardId` 定位本轮卡片。同轮多人可看同一卡，一条成功回执即办结整卡。只有实际办理成功时才上报；浏览、撤卡、离开等待均不生成回执。
+
+以下为独立场景。假设 s1 正在 wait-1 等待，周复核可见的 card-a 和 card-b 均已生效，任务 V3/F5，close-lead 在 s1 当前执行名单中。先登记 card-a 的业务回执，card-b 仍可办理，步骤继续等待。
+
+```json
+{"kind":"STATE_CHANGE","eventId":"confirm-card-a","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"3","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-1","cardId":"card-a","receiptId":"receipt-J17","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实"}}]}
+```
+
+HTTP 200。与原状态批使用相同的版本和事件游标语义。
+
+```json
+{"eventId":"confirm-card-a","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
+```
+
+必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。缺少信息时省略该字段。私有表单和完整审批流水保留在业务产品。
+
+最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 
 <a id="read"></a>
 ## 3. 用户接口：查什么、能看到什么
@@ -215,9 +237,9 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 **如何从执行过程得到当前页签：**
 
 1. **确定最新版。** 前端从空集合开始，取完同一快照的所有授权过程页，再应用实时增量；在本任务、本步骤内跨操作按十进制 outputSeq 数值排序、去重。同一 cardId 的 UPSERT 完整替换，REMOVE 撤下；不能因重放、分页或旧响应而复活。正文、其他卡和 message.completed 不撤卡。
-2. **决定是否能办。** 有可见的有效 SaaS 卡才显示 SaaS 页签。人工页签还要求当前步骤为 WAITING_HUMAN，且卡片 waitEventId 匹配该步最近一次**实际进入**此状态的已提交事件（从任务事件的 source_event_id 和该步状态迁移取得，不以最新 taskVersion 代替）。同状态补充说明不重开等待。卡先到，只作待生效描述；状态先到，只显示“待人工”，不造空表单。两者齐备才允许办理；产品侧收到提交时再校验登录用户、业务权限、本轮待办有效性及幂等。ChatService 不收答案。办理成功也不改变步骤状态，等 Agent 另发 step.updated。
+2. **决定是否能办。** 有可见的有效 SaaS 卡才显示 SaaS 页签。人工页签还要求当前步骤为 WAITING_HUMAN，且卡片 waitEventId 匹配该步最近一次**实际进入**此状态的已提交事件（从任务事件的 source_event_id 和该步状态迁移取得，不以最新 taskVersion 代替）。同状态补充说明不重开等待。卡先到，只作待生效描述；状态先到，只显示“待人工”，不造空表单。步骤详情以 [humanConfirmations.pending](#human-confirmations) 中的可办理卡为准，同一轮已办卡进入只读历史。产品侧收到提交时再校验登录用户、业务权限、本轮待办有效性及幂等。办理成功后由执行 Agent 上报回执，需要推进步骤时再提交 step.updated。
 3. **失效与回顾。** 离开本轮等待即关闭人工入口；再次待人工必须有新轮次的卡。步骤移出/终态、执行授权或指派变化后禁用旧入口再取新过程。成员失权立即清缓存；不能用旧正文、卡片或历史 offset 重新办理。
-4. **刷新不依赖流仍在线。** 服务端只做用户授权过滤，不组装卡片集合。未授权版本及其已失权的历史 Parts 均不能带回卡片内容。前端丢弃本地旧集合，读取同一水位的完整分页过程；分页失效或水位不一致则重取，读完后从快照 lastOutputSeq 续订。waitEventId 仅在本步当前等待时提供，由最近一次真实进入等待的事件推导，不新增列。
+4. **刷新不依赖流仍在线。** 默认过程只提供经授权过滤的 Parts。使用 `include=humanConfirmations` 时，服务端还返回当前待办和只读历史。刷新时丢弃本地旧集合，重取授权快照，再从对应水位续订。waitEventId 仅在本步当前等待时提供，由最近一次真实进入等待的事件推导，不新增列。
 
 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events?afterFeedSeq=4&limit=50` → `200`：
 
@@ -258,6 +280,21 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 按会话找可信任务关联，再选当前主责；不是调用参与人看到的任意技能。对话生成的私有 user/assistant 消息和 Run 事件沿用原有聊天表，不写工作台输出表。撤权、交接或任务归属失效须在发送前重新核实。无法找到租户映射时明确拒绝发给 Agent，不回退 Intent。
 
 **快捷控制**的完整 START 示例见后面的独立 CHAT 分支。workbenchAction={action,requestId,expectedTaskVersion} 均必填；动作 START/PAUSE/RESUME/TERMINATE/DELETE，START 仅 PENDING，PAUSE 仅 RUNNING，RESUME 仅 PAUSED，TERMINATE 仅非终态，DELETE 仅 COMPLETED/TERMINATED。仅当前责任人可请求。终止/删除须经服务端确认的用户意图；自然语言猜测不能作为授权。快捷点击和自然语言确认复用同一受控入口，经校验才生成携带可信上下文的 Run；Agent 端也必须验证控制上下文，不能因参与人自由输入“终止任务”而执行。DELETE 的 Agent 回报须引用原受权 requestId（task.deleted.data.requestId），服务端核对任务、操作者、动作、指派和有效期。改变权限/状态/指派后旧请求不放行。Run 准入失败、版本冲突、技能缺失均不发下游；未知是否已执行时按 requestId 查已有 Run/日志，不因重连自动重发。
+
+<a id="human-confirmations"></a>
+### 同时展示可办理卡和已办历史
+
+打开步骤详情使用 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。按步骤展示 `humanConfirmations.pending` 和 `humanConfirmations.history.items`。省略 `include` 时保留原过程响应。
+
+以下接上文同轮两张卡的例子。操作分页选取一条已结束的操作，卡片集合跨本步骤所有操作查询。即使旧操作的 Parts 中没有已办卡，仍可回看本轮已核实的登记号。
+
+```json
+{"scope":"STEP","stepId":"s1","status":"WAITING_HUMAN","stepVersion":"3","summary":null,"waitEventId":"wait-1","lastOutputSeq":"4","operations":[{"operationId":"op-a","status":"COMPLETED","content":"登记第一笔在途款","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:05:00Z","parts":[]}],"nextCursor":"opaque-operation-cursor","humanConfirmations":{"pending":[{"cardId":"card-b","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第二笔在途款","status":"PENDING","canHandle":true,"createdAt":"2026-11-30T01:06:00Z","data":{"caseRef":"case-18"}}],"history":{"items":[{"cardId":"card-a","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第一笔在途款","status":"HANDLED","canHandle":false,"createdAt":"2026-11-30T01:04:00Z","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","displayData":{"caseRef":"case-17"}}],"nextCursor":null}}}
+```
+
+当前可办卡需同时满足当前任务可见、卡片受众可见、执行指派有效、等待轮次匹配、未办结、未撤回。前端仅对 pending 中 `canHandle=true` 的卡启用产品办理组件；业务提交时产品再校验权限与重复办理。历史按轮次和卡号区分，同轮重复更新卡面只展示一项。所有历史项只读，可展示授权的 `displayData` 和可选办理摘要。`HANDLED` 有业务回执，`WITHDRAWN` 表示已撤回，`CLOSED_UNCONFIRMED` 表示该卡已无法办理且没有办理回执（包括等待结束或执行授权变更）。旧任务只能依据已有卡片和状态事件还原，不能据此推断办理人或时间。
+
+`cursor/limit` 只控制执行过程分页。`confirmationCursor/confirmationLimit` 只控制历史卡分页，须与 `include=humanConfirmations` 一起使用；后者默认 50，范围 1–200。将 `humanConfirmations.history.nextCursor` 原样传给下一次查询；每次均重新校验当前成员和卡片受众，失权的用户不再看到相应历史。换执行方或主责指派会关闭旧办理入口，仍有读取权限的用户可继续查看旧卡的只读摘要。待办列表不会被历史分页截断。历史游标失效时重新读取第一页。收到步骤状态、卡片或办理回执刷新通知后重取详情；WS/SSE 不推送历史办理摘要。
 
 <a id="confirm"></a>
 ### 3.1 破坏性动作的确认
@@ -408,7 +445,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 ```
 
 <a id="tables"></a>
-## 5. 物理模型（目标 12 表，不是迁移脚本）
+## 5. 物理模型（13 表）
 
 先按读写问题找表：**现在到哪一步**读 task/group/step；**谁能看**读 task.owner 和 member；**这步当时输出了什么**读 operation/op_part；**断线漏看了什么**读 event/output_frame；**谁要求做什么**读 audit。业务当前态不靠重播正文重建。表名全用 `fin_ex_wb_task` 前缀、`_t` 结尾且不超过 30 字符。普通聊天会话、消息、Parts 和 Run 事件仍归聊天域。新版无需旧设计的独立 output_stream、interaction、command 表：作用域水位放主表/步骤行；产品办理卡片由业务方持有；用户控制沿用 Run，不建第二套命令生命周期。
 
@@ -1002,6 +1039,39 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 ```
 
 扩展投影的四种类型值恰有一列非 NULL；空/缺失值不建投影行。日期、数字、布尔使用对应类型比较，不做字符串排序。文本模糊检索只开放有对应索引能力的登记字段，不开放任意 JSON 全表搜索。回放清理可按到期时间小批将 events_json 置 NULL；范围、水位、哈希和 ACK 在任务保留期内仍在。操作检查点示例是简单输入的目标逻辑状态；真实编码须含版本，覆盖跨批标签、未完成分段及组装器状态，不能仅序列化最后一帧。
+
+### 5.13 fin_ex_wb_task_human_card_t · 人工卡办理记录
+
+**键与读取索引**：PK (task_id,step_id,wait_event_id,card_id)；UQ (task_id,receipt_id)。按步骤内首个卡片输出序号倒序翻页。
+
+按任务、步骤、等待轮次、cardId 唯一保存。步骤输出事务更新展示快照；状态批接受确认回执时写入办理信息。历史回填依据持久化 CARD Parts，只还原描述及撤回；缺少回执的记录不推断办理结果。
+
+| 物理列 | 类型 | 可空 | 默认 | 含义、来源与写入点 |
+|---|---|---|---|---|
+| `task_id` | NVARCHAR2(64) | 否 | 必供 | 所属任务 |
+| `step_id` | NVARCHAR2(128) | 否 | 必供 | 所属步骤 |
+| `wait_event_id` | NVARCHAR2(128) | 否 | 必供 | 本次等待的状态批事件号 |
+| `card_id` | NVARCHAR2(128) | 否 | 必供 | 本轮卡片标识 |
+| `first_output_seq` | BIGINT | 否 | 必供 | 该实例的首个步骤输出序号，供稳定分页 |
+| `first_task_version` | BIGINT | 否 | 必供 | 该实例首帧接受时的任务版本，校验卡片与等待轮次的时间关系 |
+| `last_output_seq` | BIGINT | 否 | 必供 | 最近卡片修订的步骤输出序号，含撤回 |
+| `assignment_version` | BIGINT | 否 | 必供 | 最近修订时的主责指派代数 |
+| `agent_id` | NVARCHAR2(128) | 否 | 必供 | 最近修订的步骤执行者 |
+| `task_version` | BIGINT | 否 | 必供 | 最近修订时的任务版本，供换权边界校验 |
+| `action` | NVARCHAR2(16) | 否 | 必供 | 最近一次 UPSERT 或 REMOVE |
+| `visible_users_json` | TEXT | 否 | 必供 | 卡片受众，读取时核验当前任务成员和卡片受众，办理另验步骤授权 |
+| `app_id` | NVARCHAR2(128) | 否 | 必供 | 卡片所属应用 |
+| `card_type` | NVARCHAR2(128) | 否 | 必供 | 最近完整描述中的业务卡类型 |
+| `title` | NVARCHAR2(256) | 是 | NULL | 最近完整卡面标题 |
+| `data_json` | TEXT | 否 | 必供 | 经步骤卡规则校验的业务展示数据，撤回保留原快照 |
+| `receipt_id` | NVARCHAR2(128) | 是 | NULL | 已确认办理回执号，同任务唯一 |
+| `receipt_hash` | NVARCHAR2(64) | 是 | NULL | 办理回执规范化内容指纹 |
+| `receipt_event_id` | NVARCHAR2(128) | 是 | NULL | 接收回执的状态批事件号 |
+| `handled_by` | NVARCHAR2(128) | 是 | NULL | 业务方核实的办理人 ID |
+| `handled_at` | TIMESTAMPTZ | 是 | NULL | 业务方核实的办理时间 |
+| `result_summary` | NVARCHAR2(1000) | 是 | NULL | 业务方提供的只读结果摘要 |
+| `creation_date` | TIMESTAMPTZ | 否 | 必供 | 该卡实例首次写入时刻 |
+| `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近卡面修订或办理回执的写入时刻 |
 
 <a id="mapping"></a>
 ## 6. 原始需求的 67 项逐条映射
@@ -2141,7 +2211,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 ```
 
 <details>
-<summary>数据库行（5 项写入；点击展开全字段）</summary>
+<summary>数据库行（6 项写入；点击展开全字段）</summary>
 
 **UPDATE · `fin_ex_wb_task_step_t`**；变化列：`last_output_seq`、`last_update_date`
 
@@ -2333,6 +2403,43 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
     ],
     "outputSeq": "4"
   },
+  "creation_date": "2026-11-30T01:05:00Z",
+  "last_update_date": "2026-11-30T01:05:00Z"
+}
+```
+
+**INSERT · `fin_ex_wb_task_human_card_t`**
+
+提交后：
+
+```json
+{
+  "task_id": "task_0123456789abcdef0123456789abcdef",
+  "step_id": "s1",
+  "wait_event_id": "wait-1",
+  "card_id": "transit-17",
+  "first_output_seq": 4,
+  "first_task_version": 2,
+  "last_output_seq": 4,
+  "assignment_version": 1,
+  "agent_id": "close-lead",
+  "task_version": 2,
+  "action": "UPSERT",
+  "visible_users_json": [
+    "u-zhou"
+  ],
+  "app_id": "finance",
+  "card_type": "transit-review",
+  "title": null,
+  "data_json": {
+    "caseRef": "case-17"
+  },
+  "receipt_id": null,
+  "receipt_hash": null,
+  "receipt_event_id": null,
+  "handled_by": null,
+  "handled_at": null,
+  "result_summary": null,
   "creation_date": "2026-11-30T01:05:00Z",
   "last_update_date": "2026-11-30T01:05:00Z"
 }
@@ -2920,7 +3027,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 {"sessionId":"session_00000000000000000000000000000031","taskId":"task_0123456789abcdef0123456789abcdef","relationType":"PERSONAL"}
 ```
 
-同事务另有真实聊天会话插入（既有聊天域，非第 13 张工作台表）。不创建聊天消息或任务版本。
+同事务另有真实聊天会话插入（归属既有聊天域）。不创建聊天消息或任务版本。
 
 不产生工作台 topic 消息。
 

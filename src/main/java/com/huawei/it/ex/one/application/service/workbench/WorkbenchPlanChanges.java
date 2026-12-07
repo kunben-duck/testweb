@@ -122,6 +122,7 @@ final class WorkbenchPlanChanges {
         store.saveStep(row);
         ObjectNode notice = notice(kind, id, data);
         if (grantChanged) {
+            batch.plan().changeGrant(id);
             notice.put("executorsChanged", true);
         }
         if ("WAITING_HUMAN".equals(row.get("status")) && !"WAITING_HUMAN".equals(was)) {

@@ -14,6 +14,7 @@ const backendBasePath = normalizeBasePath(backend.pathname);
 const proxyProfileCookieName = "finex_proxy_profile";
 const proxyProfileHeaderName = "x-finex-proxy-profile";
 const authProfiles = new Map();
+const workbenchCardRoutes = JSON.parse(process.env.WORKBENCH_CARD_ROUTES || "{}");
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -28,6 +29,7 @@ const server = http.createServer(async (req, res) => {
     if (req.url === "/__config") {
       sendJson(res, {
         backendUrl: backend.toString().replace(/\/$/, ""),
+        workbenchCardRoutes,
         proxyProfileCookieName,
         proxyProfileHeaderName
       });

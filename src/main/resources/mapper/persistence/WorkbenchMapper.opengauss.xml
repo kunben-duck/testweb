@@ -161,6 +161,51 @@
         FROM fin_ex_wb_task_step_t WHERE task_id=#{task_id} AND step_id=#{step_id} FOR UPDATE
     </select>
 
+    <!-- 核实真实进入等待的事件和来源指派；排除撤回、换权后旧卡。入参：task_id、step_id、card_id、wait_event_id、assignment_version。 -->
+    <select id="receivableHumanCard" resultType="map">
+        WITH candidate AS (
+            SELECT c.task_id, c.step_id, c.wait_event_id, c.agent_id, c.receipt_id, c.task_version, c.first_task_version,
+                   entered.task_version AS wait_version
+            FROM fin_ex_wb_task_human_card_t c JOIN fin_ex_wb_task_event_t entered
+              ON entered.task_id=c.task_id AND entered.source_event_id=c.wait_event_id
+            WHERE c.task_id=#{task_id} AND c.step_id=#{step_id} AND c.card_id=#{card_id}
+              AND c.wait_event_id=#{wait_event_id} AND c.action='UPSERT' AND c.assignment_version=#{assignment_version}
+        ), batches AS (
+            SELECT e.task_version, e.changes_json::jsonb AS items FROM fin_ex_wb_task_event_t e
+            JOIN candidate c ON e.task_id=c.task_id AND e.task_version &gt;= LEAST(c.wait_version,c.task_version)
+        ), positions AS (
+            SELECT task_version, items, generate_series(0,jsonb_array_length(items)-1) AS pos FROM batches
+        ), changes AS (
+            SELECT task_version, pos, items -&gt; pos -&gt;&gt; 'type' AS kind, items -&gt; pos -&gt;&gt; 'objectId' AS object_id,
+                   items -&gt; pos -&gt; 'data' -&gt;&gt; 'status' AS status,
+                   items -&gt; pos -&gt; 'data' -&gt;&gt; 'waitEventId' AS wait_id,
+                   items -&gt; pos -&gt; 'executorsChanged' AS grant_changed FROM positions
+        )
+        SELECT c.agent_id,c.receipt_id FROM candidate c
+        WHERE (SELECT h.wait_id FROM changes h
+               WHERE h.task_version=c.wait_version AND h.object_id=c.step_id AND h.kind IN ('step.upsert','step.updated')
+                 AND (h.status &lt;&gt; 'WAITING_HUMAN' OR h.wait_id=c.wait_event_id)
+               ORDER BY h.pos DESC LIMIT 1)=c.wait_event_id
+          AND NOT EXISTS (SELECT 1 FROM changes h
+              WHERE h.task_version BETWEEN c.wait_version AND GREATEST(c.wait_version,c.first_task_version)
+                AND ((h.kind='task.updated' AND h.status='TERMINATED')
+                  OR (h.task_version &gt; c.wait_version AND h.object_id=c.step_id
+                      AND h.kind IN ('step.upsert','step.updated') AND h.status &lt;&gt; 'WAITING_HUMAN')))
+          AND NOT EXISTS (SELECT 1 FROM changes h
+              WHERE h.task_version &gt; c.task_version AND h.object_id=c.step_id
+                AND h.kind IN ('step.upsert','step.updated') AND h.grant_changed='true'::jsonb)
+    </select>
+
+    <!-- 在任务锁内查重并登记业务回执；未提供办理时间时保持空值。入参：task_id、step_id、wait_event_id、card_id、receipt_id、receipt_event_id、receipt_hash、handled_at、handled_by、result_summary、now。 -->
+    <update id="recordHumanCardReceipt">
+        UPDATE fin_ex_wb_task_human_card_t SET receipt_id=#{receipt_id}, receipt_event_id=#{receipt_event_id},
+            receipt_hash=#{receipt_hash}, handled_at=#{handled_at}, handled_by=#{handled_by}, result_summary=#{result_summary},
+            last_update_date=#{now}
+        WHERE task_id=#{task_id} AND step_id=#{step_id} AND wait_event_id=#{wait_event_id} AND card_id=#{card_id}
+          AND receipt_id IS NULL AND NOT EXISTS (
+              SELECT 1 FROM fin_ex_wb_task_human_card_t prior WHERE prior.task_id=#{task_id} AND prior.receipt_id=#{receipt_id})
+    </update>
+
     <!-- 保存计划和业务状态，不覆盖流游标；仅首次完成且有明细时更新 execution_details_json。入参：task_id、step_id、group_id、title、description、sort_order、status、status_description、summary、executing_agents_json、executor_assignment_version、plan_start_at、plan_end_at、started_at、finished_at、removed_at、step_version、last_output_seq、creation_date、last_update_date、execution_details_json。 -->
     <insert id="saveStep">
         INSERT INTO fin_ex_wb_task_step_t (

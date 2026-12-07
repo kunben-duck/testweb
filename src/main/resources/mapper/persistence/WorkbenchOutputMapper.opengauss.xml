@@ -70,6 +70,31 @@
         ON DUPLICATE KEY UPDATE content_text=EXCLUDED.content_text,payload_json=EXCLUDED.payload_json,
             title=EXCLUDED.title,status=EXCLUDED.status,last_update_date=EXCLUDED.last_update_date
     </insert>
+    <!-- 在步骤锁内写入人工卡当前轮次的最新完整描述；保持首次位置及办理回执。入参：row。 -->
+    <insert id="saveHumanCard">
+        INSERT INTO fin_ex_wb_task_human_card_t (task_id,step_id,wait_event_id,card_id,first_output_seq,first_task_version,last_output_seq,
+            assignment_version,agent_id,task_version,action,visible_users_json,app_id,card_type,title,data_json,
+            creation_date,last_update_date)
+        VALUES (#{key.taskId},#{key.stepId},#{waitEventId},#{cardId},#{outputSeq},#{taskVersion},#{outputSeq},
+            #{key.assignment},#{key.agentId},#{taskVersion},#{action},#{audience},#{appId},#{cardType},#{title},#{dataJson},
+            #{key.now},#{key.now})
+        ON DUPLICATE KEY UPDATE last_output_seq=EXCLUDED.last_output_seq,assignment_version=EXCLUDED.assignment_version,
+            agent_id=EXCLUDED.agent_id,task_version=EXCLUDED.task_version,action=EXCLUDED.action,
+            visible_users_json=EXCLUDED.visible_users_json,app_id=EXCLUDED.app_id,card_type=EXCLUDED.card_type,
+            title=EXCLUDED.title,data_json=EXCLUDED.data_json,last_update_date=EXCLUDED.last_update_date
+    </insert>
+    <!-- 撤回本轮入口，保留办理结果、受众和最近完整卡面。入参：row。 -->
+    <update id="withdrawHumanCard">
+        UPDATE fin_ex_wb_task_human_card_t SET last_output_seq=#{outputSeq},assignment_version=#{key.assignment},
+            agent_id=#{key.agentId},task_version=#{taskVersion},action='REMOVE',last_update_date=#{key.now}
+        WHERE task_id=#{key.taskId} AND step_id=#{key.stepId} AND wait_event_id=#{waitEventId} AND card_id=#{cardId}
+    </update>
+    <!-- 已有回执的卡只读；相同卡号的其他轮次仍独立办理。入参：taskId、stepId、waitEventId、cardId。 -->
+    <select id="handledCard" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM fin_ex_wb_task_human_card_t
+            WHERE task_id=#{taskId} AND step_id=#{stepId} AND wait_event_id=#{waitEventId} AND card_id=#{cardId}
+              AND receipt_id IS NOT NULL)
+    </select>
     <!-- 登记不可变的幂等证据和本批展示范围；不可展示的批不占序号。 入参：row。 -->
     <insert id="insertBatch">
         INSERT INTO fin_ex_wb_task_output_frame_t (task_id,operation_id,step_id,first_frame_no,last_frame_no,

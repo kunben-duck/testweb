@@ -170,7 +170,7 @@ final class WorkbenchStepCards {
         long invalidatedAt = boundary().invalidatedAt();
         if (invalidatedAt > 0 && p.path("_taskVersion").asLong(-1) < invalidatedAt) return null;
         if (!audience(p, user)) return null;
-        if ("HUMAN".equals(p.path("purpose").asText()) && !currentWait(p)) return null;
+        if ("HUMAN".equals(p.path("purpose").asText()) && !actionable(p)) return null;
         ObjectNode result = json.object();
         copy(result, p, "source", "sourceType", "cardId", "purpose", "action", "outputSeq");
         if ("UPSERT".equals(p.path("action").textValue())) {
@@ -181,9 +181,10 @@ final class WorkbenchStepCards {
         return result;
     }
 
-    private boolean currentWait(ObjectNode p) {
+    private boolean actionable(ObjectNode p) {
         String current = waitEventId();
-        return current != null && current.equals(p.path("waitEventId").textValue());
+        if (current == null || !current.equals(p.path("waitEventId").textValue())) return false;
+        return !reader.handledCard(scope.taskId(), scope.stepId(), current, p.path("cardId").textValue());
     }
 
     String waitEventId() {

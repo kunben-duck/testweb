@@ -10,10 +10,19 @@ import java.util.Set;
 /** A plan change set versions each affected step once, even if several changes address it. */
 public final class WorkbenchPlan {
     private final Set<String> changedSteps = new HashSet<>();
+    private final Set<String> changedGrants = new HashSet<>();
     private final Set<String> removedGroups = new HashSet<>();
 
     public long revision(String stepId, long previous) {
         return changedSteps.add(stepId) ? Math.incrementExact(previous) : previous;
+    }
+
+    public void changeGrant(String stepId) {
+        changedGrants.add(stepId);
+    }
+
+    public boolean grantChanged(String stepId) {
+        return changedGrants.contains(stepId);
     }
 
     public void removeGroup(String id) {

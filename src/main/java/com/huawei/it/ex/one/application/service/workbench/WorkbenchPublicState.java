@@ -12,7 +12,7 @@ import java.util.Set;
 /** Single public projection for state events in task queries and output replay. */
 final class WorkbenchPublicState {
     private static final Set<String> TYPES = Set.of("task.created", "task.updated", "task.assigned", "task.deleted",
-            "group.upsert", "group.removed", "step.upsert", "step.updated", "step.removed");
+            "group.upsert", "group.removed", "step.upsert", "step.updated", "step.removed", "step.card_handled");
     private static final Set<String> TEXT = Set.of("title", "groupId", "stepId", "status", "statusDescription",
             "description", "summary", "progressSummary", "plannedStart", "plannedEnd", "businessCode");
     private WorkbenchPublicState() { }
@@ -39,6 +39,10 @@ final class WorkbenchPublicState {
             }
             var change = changes.addObject().put("type", type);
             if (raw.path("objectId").isTextual()) change.set("objectId", raw.get("objectId"));
+            if ("step.card_handled".equals(type)) {
+                change.put("refresh", true);
+                continue;
+            }
             if (raw.path("refresh").isBoolean() && raw.get("refresh").booleanValue()) change.put("refresh", true);
             if (stepUpdate(raw) && raw.path("executorsChanged").isBoolean() && raw.get("executorsChanged").booleanValue()) {
                 change.put("executorsChanged", true);

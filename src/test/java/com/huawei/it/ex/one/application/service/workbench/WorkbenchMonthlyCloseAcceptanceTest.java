@@ -44,6 +44,99 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     private final SoftAssertions contracts = new SoftAssertions();
 
     @Test
+    void stepDetailSeparatesHandledAndPendingCardsAcrossWaitingRounds() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            f = fixture;
+            ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            caller = f.caller("demo");
+            task = f.app.getBean(WorkbenchTaskCreation.class).create(caller, f.request("01")).response().path("taskId").asText();
+            ingress.sync(caller, task, f.request("03"));
+            var member = new AtomicReference<>(ZHOU);
+            var http = WebTestClient.bindToController(new WorkbenchTaskController(
+                    f.app.getBean(WorkbenchTaskQueries.class), f.app.getBean(WorkbenchTaskSessions.class),
+                    new WorkbenchIdentityTrust(member::get), f.app.getBean(WorkbenchTaskLive.class))).build();
+
+            submitCards("wait-1", "invoice", "voucher");
+            assertThat(confirmations(http).at("/pending")).isEmpty();
+            ingress.sync(caller, task, f.request("07"));
+            assertThat(confirmations(http).at("/pending").findValuesAsText("cardId"))
+                    .containsExactlyInAnyOrder("invoice", "voucher");
+
+            var handled = f.request("07").put("eventId", "booked-17").put("expectedTaskVersion", "3");
+            handled.putArray("changes").addObject().put("type", "step.card_handled").putObject("data")
+                    .put("stepId", "s1").put("cardId", "invoice").put("waitEventId", "wait-1")
+                    .put("receiptId", "receipt-17").put("handledAt", "2026-11-30T01:05:00Z")
+                    .put("resultSummary", "Receipt J17");
+            var ack = ingress.sync(caller, task, handled);
+            assertThat(ingress.sync(caller, task, handled)).isEqualTo(ack);
+            var current = confirmations(http);
+            assertThat(current.path("pending").findValuesAsText("cardId")).containsExactly("voucher");
+            assertThat(current.at("/history/items/0/cardId").asText()).isEqualTo("invoice");
+            assertThat(current.at("/history/items/0/resultSummary").asText()).isEqualTo("Receipt J17");
+            assertThat(current.at("/history/items/0/canHandle").booleanValue()).isFalse();
+            assertThat(current.at("/history/items/0").has("data")).isFalse();
+            member.set(LIN);
+            assertThat(confirmations(http).toString()).doesNotContain("invoice", "voucher", "Receipt J17");
+
+            member.set(ZHOU);
+            ingress.sync(caller, task, f.request("10").put("expectedTaskVersion", "4"));
+            submitCards("wait-2", "invoice");
+            ingress.sync(caller, task, f.request("07").put("eventId", "wait-2").put("expectedTaskVersion", "5"));
+            var second = confirmations(http);
+            assertThat(second.at("/pending/0/cardId").asText()).isEqualTo("invoice");
+            assertThat(second.at("/pending/0/waitEventId").asText()).isEqualTo("wait-2");
+            assertThat(second.at("/history/items").findValuesAsText("status"))
+                    .containsExactlyInAnyOrder("HANDLED", "CLOSED_UNCONFIRMED");
+            verifyHistoryAfterHandoff(http);
+        }
+    }
+
+    private void verifyHistoryAfterHandoff(WebTestClient http) {
+        var handoff = f.request("12").put("expectedTaskVersion", "6");
+        ((com.fasterxml.jackson.databind.node.ArrayNode) handoff.get("changes")).remove(0);
+        ingress.sync(caller, task, handoff);
+        var view = confirmations(http);
+        assertThat(view.path("pending")).isEmpty();
+        assertThat(view.at("/history/items").findValuesAsText("status"))
+                .containsExactlyInAnyOrder("HANDLED", "CLOSED_UNCONFIRMED", "CLOSED_UNCONFIRMED");
+        assertThat(view.path("history").toString()).contains("Receipt J17", "case-17");
+
+        var resume = f.request("10").put("eventId", "grant-next").put("agentId", NEXT)
+                .put("expectedTaskVersion", "7").put("assignmentVersion", "2");
+        var data = (ObjectNode) resume.at("/changes/0/data");
+        data.putArray("executingAgents").addObject().put("id", NEXT).put("name", "New executor");
+        ingress.sync(caller, task, resume);
+        var narrow = f.request("05").put("operationId", "limited-audience").put("agentId", NEXT)
+                .put("assignmentVersion", "2").put("firstFrameNo", "1");
+        var newCard = (ObjectNode) narrow.at("/frames/2").deepCopy();
+        newCard.put("cardId", "invoice").put("waitEventId", "future-round");
+        newCard.putArray("visibleUserIds").add(LIN.ownerUserId());
+        narrow.putArray("frames").add(newCard).addObject().put("endFlag", true);
+        ingress.sync(caller, task, narrow);
+        assertThat(confirmations(http).toString()).contains("voucher").doesNotContain("invoice", "Receipt J17");
+    }
+
+    private void submitCards(String wait, String... ids) {
+        var batch = f.request("05").put("operationId", "op-" + wait).put("firstFrameNo", "1");
+        var frames = batch.putArray("frames");
+        for (String id : ids) {
+            var card = frames.addObject().put("type", "workbench.step_card").put("cardId", id)
+                    .put("purpose", "HUMAN").put("action", "UPSERT").put("appId", "finance")
+                    .put("cardType", "review").put("waitEventId", wait).put("title", id);
+            card.putArray("visibleUserIds").add(ZHOU.ownerUserId());
+            card.putObject("data").put("caseRef", "case-17");
+        }
+        frames.addObject().put("endFlag", true);
+        ingress.sync(caller, task, batch);
+    }
+
+    private JsonNode confirmations(WebTestClient http) {
+        return http.get().uri("/v1/chat/tasks/" + task + "/steps/s1/process?include=humanConfirmations")
+                .exchange().expectStatus().isOk().expectBody(JsonNode.class).returnResult()
+                .getResponseBody().required("humanConfirmations");
+    }
+
+    @Test
     void monthlyCloseThroughCommittedCommandsSnapshotsAndPerUserSubscriptions() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             f = fixture;

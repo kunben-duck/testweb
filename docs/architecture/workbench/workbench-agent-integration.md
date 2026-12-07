@@ -61,6 +61,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | group.upsert / group.removed | groupId，新增时 title、sortOrder；更新只传差异；删除只传 ID | 主责 |
 | step.upsert / step.removed | 新增必传 stepId、title、sortOrder、status；可带 description、groupId、执行方、计划等；移组/重排用已有 ID。补丁中的 description、statusDescription、summary、groupId、plannedStart、plannedEnd 均可显式 null 清空，缺失则不改。移除只传 stepId | 主责 |
 | step.updated | stepId 加 status/statusDescription/summary 等变化；执行指派仅主责可更新 | 主责或该步当前执行方（仅业务状态/结果） |
+| step.card_handled | stepId、waitEventId、cardId、receiptId 关联一张已进入过等待轮次的卡。可附 handledBy、handledAt、resultSummary。该步有多张卡时逐张确认 | 当前指派代数内，该步骤明确列出的执行者 |
 
 **状态事件号对整份任务唯一**：主责、协作 Agent、交接后的新主责共享命名空间，不按步骤或指派代数重置。建议新事件使用 UUID；不得使用创建事件保留的 `create:` 前缀。在网关租户内找到任务后，同键同指纹返回原 ACK（200），同键异指纹返回 409，两者都不推进状态、不通知。未命中才按新批检查 expectedTaskVersion 等写入条件；事件顺序以服务端 taskVersion 为准，不按 eventId 排序。输出帧仍按操作和首帧号去重，不使用 eventId。
 
@@ -72,7 +73,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 输入帧共用领域聊天归一化规则：心跳无展示序号；展示思考、工具、卡片、正文、完成事件按原顺序产生。首个展示帧建议立即 POST，中间约 200 ms 合批，尾批立即提交。Agent 一次性送齐时只能在该事务提交后看到一批，不伪造打字延迟。起始容量预算沿用 5 MiB/批、128 帧/批、16 MiB/操作，须联调压测。每操作单独序列化解析检查点以恢复跨批标签、未闭合 Parts 和正文。只有 Agent 提供的**可展示过程**进入界面。用户私聊流和 /sync 不双写。
 
-**步骤卡片是执行输出，不是状态更新。** 只接受本步骤获授权执行方的 `OUTPUT_FRAMES(scope=STEP)`。以下自定义帧是待联调的目标格式，不表示普通 Runs 已识别它。沿用已有输出批次、幂等、展示事件 `runtime.card` 和 CARD Part；不新增卡片接口、业务事件或 topic。正文、普通卡片和任务级输出不能生成步骤页签。
+**步骤卡片是执行输出，不是状态更新。** 只接受本步骤获授权执行方的 `OUTPUT_FRAMES(scope=STEP)`。以下自定义帧是待联调的目标格式，不表示普通 Runs 已识别它。发卡沿用已有输出批次、幂等、展示事件 `runtime.card` 和 CARD Part。办理成功后由步骤执行方单独提交[逐卡回执](workbench-task-redesign.md#human-card-receipt)。正文、普通卡片和任务级输出不能生成步骤页签。
 
 | 原始帧字段 | 约定 |
 |---|---|
@@ -123,6 +124,26 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 ```
 
 只登记操作、检查点和批次回执，序号区间为 NULL，无 WS/SSE 事件。此操作仍须封口才允许步骤完成。若 Agent 在原批 ACK 不确定时把几批拼成新大批，将无法按原始幂等边界重取回执；应重发精确原批。单个缺号的修复不是重新提交整段历史。
+
+### 2.4 逐张登记人工办理回执
+
+业务产品先校验用户、任务、步骤、等待轮次和卡片，成功办理后给 Agent 一个稳定的 `receiptId`。该步骤本代的执行 Agent 通过上述同步接口提交 `step.card_handled`。用任务、步骤、`waitEventId` 和 `cardId` 定位本轮卡片。同轮多人可看同一卡，一条成功回执即办结整卡。只有实际办理成功时才上报；浏览、撤卡、离开等待均不生成回执。
+
+以下为独立场景。假设 s1 正在 wait-1 等待，周复核可见的 card-a 和 card-b 均已生效，任务 V3/F5，close-lead 在 s1 当前执行名单中。先登记 card-a 的业务回执，card-b 仍可办理，步骤继续等待。
+
+```json
+{"kind":"STATE_CHANGE","eventId":"confirm-card-a","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"3","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-1","cardId":"card-a","receiptId":"receipt-J17","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实"}}]}
+```
+
+HTTP 200。与原状态批使用相同的版本和事件游标语义。
+
+```json
+{"eventId":"confirm-card-a","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
+```
+
+必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。缺少信息时省略该字段。私有表单和完整审批流水保留在业务产品。
+
+最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 
 ### 4.1 变化通知中的刷新与执行授权
 

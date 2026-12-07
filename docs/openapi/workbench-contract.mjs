@@ -30,6 +30,20 @@ const change = (type, data) => obj({ type: enums(type), data });
 const executionDetails = { ...arr(obj({
   title:{...text,pattern:'\\S',maxLength:100}, result:{...text,pattern:'\\S',maxLength:1000}
 },['title'])), maxItems:128, description:'首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。' };
+const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
+  resultSummary:{...text,pattern:'\\S',maxLength:1000}}, ['stepId','waitEventId','cardId','receiptId']);
+const confirmationBase = {cardId:id, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
+const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
+const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
+  data:dict}, [...confirmationRequired,'data']);
+const publicScalar = one(str,{type:'number'},bool);
+const displayFields = ['caseRef','label','description','text','summary','amount','currency','prompt'];
+const readOnlyCard = {...confirmationBase, canHandle:{type:'boolean',enum:[false]},
+  displayData:obj(Object.fromEntries(displayFields.map(k => [k,publicScalar])),[])};
+const requiredHistory = [...confirmationRequired,'displayData'];
+const historyConfirmation = one(
+  obj({...readOnlyCard, status:enums('HANDLED'), handledAt:date, handledBy:id, resultSummary:str},requiredHistory),
+  obj({...readOnlyCard, status:enums('WITHDRAWN','CLOSED_UNCONFIRMED')},requiredHistory));
 const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,maxLength:8192}), groupId:nullable(id), sortOrder:integer, status:stepStatus,
   executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, ...plan };
 const baseCard = { type: enums('workbench.step_card'), cardId: id };
@@ -56,7 +70,7 @@ const schema = {
     change('group.removed',obj({groupId:id})), ...['step.upsert','step.updated'].map(t => change(t,{
       ...obj(stepPatch,['stepId']), anyOf:[{not:{required:['executionDetails']}},{required:['status'],properties:{status:enums('COMPLETED')}}]
     })),
-    change('step.removed',obj({stepId:id}))),
+    change('step.removed',obj({stepId:id})), change('step.card_handled',receipt)),
   StateBatch: obj({kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive,
     expectedTaskVersion:positive, changes:nonempty(ref('Change'))}),
   StateAck: obj({ eventId:id, taskVersion:positive, assignmentVersion:positive, feedSeq:positive }),
@@ -89,13 +103,16 @@ const schema = {
   Operation:obj({operationId:id,status:enums('RUNNING','COMPLETED','INTERRUPTED'),content:str,startedAt:date,
     finishedAt:nullable(date),parts:arr(ref('Part'))}, ['operationId','status','content','startedAt','parts']),
   TaskProcess:obj({scope:enums('TASK'),...process}),
-  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),executionDetails,...process},
+  HumanConfirmations:obj({pending:arr(pendingConfirmation),history:page('items',historyConfirmation)}),
+  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),executionDetails,humanConfirmations:ref('HumanConfirmations'),...process},
     ['scope','stepId','status','stepVersion','summary',...Object.keys(process)]),
   PublicChange:{...obj({type:id,objectId:id,
     data:obj({groupId:nullable(id),title:text,sortOrder:integer,status:stepStatus,summary:nullable(str),waitEventId:id},[]),
     refresh:{type:'boolean',enum:[true],description:'包含未公开输入时标记；可与已投影的 data 同时出现。'},
     executorsChanged:{type:'boolean',enum:[true],description:'仅既有步骤在 upsert/updated 中执行者 ID 集合或授权代数实际变化。无名单，不由 refresh 推断。'}},['type','objectId']),
-    anyOf:[{not:{required:['executorsChanged']}},{properties:{type:enums('step.updated','step.upsert')}}]},
+    anyOf:[{not:{required:['executorsChanged']}},{properties:{type:enums('step.updated','step.upsert')}}],
+    allOf:[{anyOf:[{properties:{type:{not:enums('step.card_handled')}}},
+      obj({type:enums('step.card_handled'),objectId:id,refresh:{type:'boolean',enum:[true]}})]}]},
   Event:obj({type:enums('task-event'),topicId:text,offset:positive,details:obj({event:one(
     obj({kind:enums('STATE_CHANGE'),taskVersion:positive,changes:arr(ref('PublicChange'))}),
     obj({kind:enums('TASK_OUTPUT','STEP_OUTPUT'),operationId:id,outputSeq:positive,type:id,payload:publicPayload}),
@@ -129,14 +146,16 @@ function operation(path, method, operationId, summary, description, parameters, 
 }
 const created = [tx[1],tx[16]], sync = tx.filter(t=>t.request.kind), createAcks = examplesFor(created,'response');
 const [invalidTenantHeader, invisibleTask] = blocks(sections.acceptance);
+const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
+const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
 operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','租户来自网关；appId、owner 和 responsibleAgent 为业务字段。按租户、appId、requestId 去重。CHAT 建单及重试均验证原 Run 的 taskCreationContext，包括租户、appId、用户、会话、Run 和 Agent/Skill 的绑定。',[tenantHeader],
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
     400:{$ref:'#/components/responses/MachineBadRequest'}},[403,409]);
 operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','先在网关租户内定位任务，再查状态或输出批幂等键。跨租户与不存在均返回 404，不泄露旧 ACK 或水位。同租户原批可取原 ACK；新批仍核验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[tenantHeader],
-  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted}),
+  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
-    terminated:terminatedAck,deleted:deletedAck,...alternativeAcks}),
+    terminated:terminatedAck,deleted:deletedAck,handled:handledAck,...alternativeAcks}),
     400:{$ref:'#/components/responses/MachineBadRequest'},
     404:response('任务不存在或不属于网关租户；不返回旧 ACK 或版本。',
       obj({code:enums('TASK_RESOURCE_NOT_FOUND')}),{invisibleTask})},[403,409,413]);
@@ -150,8 +169,12 @@ get('/v1/chat/tasks','listWorkbenchTasks','查询我的任务','在成员范围�
 get(task,'getWorkbenchTask','读取任务基线','任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。',
   [p('include',enums('taskProcess'))],ref('Task'),reads.detail);
 get(task+'/process','getWorkbenchTaskProcess','任务级过程','按 startedAt、operationId 稳定分页。',pagination,ref('TaskProcess'),reads.taskProcess);
-get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE；待人工时核对 waitEventId。',
-  pagination,ref('StepProcess'),reads.stepProcess);
+get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。',
+  [...pagination,p('include',enums('humanConfirmations')),p('confirmationCursor',text),
+    p('confirmationLimit',{type:'integer',minimum:1,maximum:200,default:50})],ref('StepProcess'),reads.stepProcess);
+paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.humanConfirmations = {
+  summary:'同轮两张卡，已办卡只读，待办卡可办理',value:confirmationsPage
+};
 paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.completedWithoutStream = {
   summary:'没有流式操作也可以有业务动作明细（独立示例）',
   value:reads.completedStepProcess
