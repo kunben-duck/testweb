@@ -120,6 +120,8 @@
 
 当前可办卡需同时满足当前任务可见、卡片受众可见、执行指派有效、等待轮次匹配、未办结、未撤回。前端仅对 pending 中 `canHandle=true` 的卡启用产品办理组件；业务提交时产品再校验权限与重复办理。历史按轮次和卡号区分，同轮重复更新卡面只展示一项。所有历史项只读，可展示授权的 `displayData` 和可选办理摘要。`HANDLED` 有业务回执，`WITHDRAWN` 表示已撤回，`CLOSED_UNCONFIRMED` 表示该卡已无法办理且没有办理回执（包括等待结束或执行授权变更）。旧任务只能依据已有卡片和状态事件还原，不能据此推断办理人或时间。
 
+随步骤进入待人工一起提交的卡片使用相同的读取方式。任务 topic 的 `STATE_CHANGE` 指出受影响的步骤并提示刷新，实际进入等待时会带上状态和 waitEventId。打开步骤的前端从 `task:{taskId}:step:{stepId}` 接收 `STEP_OUTPUT`，授权用户在 `runtime.card` 的 `payload.data` 中取得办理选项。任务成员如果不在卡片受众中，只收到该步骤相同 offset 的 `refresh:true` 提示。首次打开、重连或收到刷新提示时，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`；当前用户可办理的卡在 `humanConfirmations.pending`，逐卡回执后在 `humanConfirmations.history.items` 只读展示。每张随状态提交的卡占一个步骤输出序号，独立于任务的 feedSeq；这些卡不新增前端执行历史中的 operation。
+
 `cursor/limit` 只控制执行过程分页。`confirmationCursor/confirmationLimit` 只控制历史卡分页，须与 `include=humanConfirmations` 一起使用；后者默认 50，范围 1–200。将 `humanConfirmations.history.nextCursor` 原样传给下一次查询；每次均重新校验当前成员和卡片受众，失权的用户不再看到相应历史。换执行方或主责指派会关闭旧办理入口，仍有读取权限的用户可继续查看旧卡的只读摘要。待办列表不会被历史分页截断。历史游标失效时重新读取第一页。收到步骤状态、卡片或办理回执刷新通知后重取详情；WS/SSE 不推送历史办理摘要。
 
 ### 3.1 破坏性动作的确认

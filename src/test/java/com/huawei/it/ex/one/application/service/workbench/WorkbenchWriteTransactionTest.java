@@ -295,6 +295,10 @@ class WorkbenchWriteTransactionTest {
     }
 
     private ObjectNode output(SqlSession session, String id, ObjectNode body) {
+        return outputs(session).append(id, body);
+    }
+
+    private WorkbenchTaskOutputs outputs(SqlSession session) {
         var mapper = session.getMapper(WorkbenchOutputMapper.class);
         WorkbenchOutputDisplay display = (op, checkpoint, frames, watermark, now, cards) -> {
             boolean finished = "end".equals(frames.get(0).path("type").asText());
@@ -302,9 +306,8 @@ class WorkbenchWriteTransactionTest {
             if (finished) events.addObject().put("type", "message.completed");
             return new WorkbenchOutputDisplay.Display("result", "{}", finished, List.of(), events);
         };
-        var outputs = new WorkbenchTaskOutputs(mapper, mapper, display, json, new WorkbenchProperties(),
+        return new WorkbenchTaskOutputs(mapper, mapper, display, json, new WorkbenchProperties(),
                 mock(WorkbenchTaskSignals.class));
-        return outputs.append(id, body);
     }
 
     // The winner has written but not committed. Observe the exact server-side wait edge before releasing it.
@@ -491,7 +494,7 @@ class WorkbenchWriteTransactionTest {
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
                 .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
         return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json),
-                new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json));
+                new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json, outputs(session)));
     }
 
     private record Services(WorkbenchTaskCreation creation, WorkbenchTaskStateChanges state) { }

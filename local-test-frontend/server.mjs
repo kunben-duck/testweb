@@ -106,7 +106,12 @@ function proxyHttp(req, res) {
     backendRes.pipe(res);
   });
 
+  res.once("close", () => {
+    if (!res.writableEnded) proxy.destroy();
+  });
   proxy.on("error", error => {
+    if (res.destroyed) return;
+    if (res.headersSent) return res.destroy(error);
     res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ error: "BACKEND_PROXY_FAILED", message: error.message }));
   });

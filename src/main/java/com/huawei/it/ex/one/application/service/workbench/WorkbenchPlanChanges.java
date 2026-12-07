@@ -13,11 +13,13 @@ import com.huawei.it.ex.one.domain.workbench.WorkbenchStep;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchTask;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -39,8 +41,10 @@ final class WorkbenchPlanChanges {
         }
     }
 
-    static final Set<String> STEP_FIELDS = Set.of("stepId", "groupId", "title", "sortOrder", "status", "description",
-            "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd", "executionDetails", "resultUrl");
+    private static final Set<String> STEP_FIELDS = Set.of("stepId", "groupId", "title", "sortOrder", "status",
+            "description", "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd",
+            "executionDetails", "resultUrl", "humanConfirmations");
+    private static final Set<String> HUMAN_CARD_FIELDS = Set.of("cardId", "cardType", "title", "visibleUserIds", "data");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskJson json;
 
@@ -88,6 +92,9 @@ final class WorkbenchPlanChanges {
         if (row != null && row.get("removed_at") != null) {
             throw WorkbenchTaskJson.conflict("PLAN_ITEM_REMOVED");
         }
+        if (data.has("humanConfirmations")) {
+            validateHumanConfirmations(batch, kind, row, data);
+        }
         String was = row == null ? null : (String) row.get("status");
         WorkbenchStep previousGrant = row != null && data.has("executingAgents")
                 ? WorkbenchSnapshotFields.step(row, json)
@@ -117,18 +124,58 @@ final class WorkbenchPlanChanges {
         if (grantChanged && !store.openOperations(row).isEmpty()) {
             throw WorkbenchTaskJson.conflict("STEP_HAS_OPEN_OPERATIONS");
         }
+        boolean wasWaiting = "WAITING_HUMAN".equals(was);
+        boolean waiting = "WAITING_HUMAN".equals(row.get("status"));
+        if (!batch.plan().recordWaitChange(id, wasWaiting, waiting, grantChanged, data.has("humanConfirmations"))) {
+            throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT");
+        }
         row.put("step_version", batch.plan().revision(id, WorkbenchSnapshotFields.number(row, "step_version")));
         row.put("last_update_date", batch.now());
         store.saveStep(row);
+        return stepNotice(batch, kind, data, grantChanged, waiting && !wasWaiting);
+    }
+
+    private ObjectNode stepNotice(Batch batch, WorkbenchChangeKind kind, ObjectNode data, boolean grantChanged,
+            boolean enteredWait) {
+        String id = data.path("stepId").textValue();
         ObjectNode notice = notice(kind, id, data);
         if (grantChanged) {
             batch.plan().changeGrant(id);
             notice.put("executorsChanged", true);
         }
-        if ("WAITING_HUMAN".equals(row.get("status")) && !"WAITING_HUMAN".equals(was)) {
+        if (enteredWait) {
             notice.withObject("/data").put("waitEventId", batch.event());
         }
         return notice;
+    }
+
+    private void validateHumanConfirmations(Batch batch, WorkbenchChangeKind kind, Map<String, Object> row,
+            ObjectNode data) {
+        if (kind != WorkbenchChangeKind.STEP_UPDATED) {
+            throw WorkbenchTaskJson.bad("humanConfirmations");
+        }
+        if (row == null) {
+            throw WorkbenchTaskJson.missing();
+        }
+        // Check the existing grant before the same change can replace executingAgents.
+        if (!WorkbenchSnapshotFields.step(row, json).delegatedTo(batch.sender(), batch.authority().assignment())) {
+            throw WorkbenchTaskJson.denied();
+        }
+        String was = (String) row.get("status");
+        String next = data.has("status") ? WorkbenchTaskJson.text(data, "status", 32) : was;
+        if (!"WAITING_HUMAN".equals(next) || !Set.of("RUNNING", "WAITING_HUMAN").contains(was)) {
+            throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");
+        }
+        if (!(data.get("humanConfirmations") instanceof ArrayNode cards) || cards.isEmpty()) {
+            throw WorkbenchTaskJson.bad("humanConfirmations");
+        }
+        Set<String> ids = new HashSet<>();
+        for (JsonNode card : cards) {
+            WorkbenchTaskJson.only(card, HUMAN_CARD_FIELDS);
+            if (!ids.add(WorkbenchTaskJson.id(card, "cardId"))) {
+                throw WorkbenchTaskJson.bad("cardId");
+            }
+        }
     }
 
     private Map<String, Object> newStep(Map<String, Object> key, Batch batch, JsonNode data) {
@@ -208,7 +255,8 @@ final class WorkbenchPlanChanges {
         }
         b.requireReporter(kind, row == null ? null : WorkbenchSnapshotFields.step(row, json));
         var keys = data.fieldNames();
-        Set<String> allowed = Set.of("stepId", "status", "statusDescription", "summary", "executionDetails", "resultUrl");
+        Set<String> allowed = Set.of("stepId", "status", "statusDescription", "summary", "executionDetails", "resultUrl",
+                "humanConfirmations");
         while (keys.hasNext()) {
             if (!allowed.contains(keys.next())) {
                 throw WorkbenchTaskJson.denied();

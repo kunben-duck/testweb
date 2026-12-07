@@ -660,7 +660,7 @@
         ],
         "operationId": "getWorkbenchStepProcess",
         "summary": "步骤过程与本轮等待",
-        "description": "同一快照的授权 Parts。完成回调若有可信结果链接，在每页顶层返回 resultUrl，缺省时不返回字段。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。",
+        "description": "同一快照的授权 Parts。完成回调若有可信结果链接，在每页顶层返回 resultUrl，缺省时不返回字段。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。步骤进入待人工时，受众可在步骤订阅的 runtime.card 中收到选项；打开步骤或收到刷新通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。",
         "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {

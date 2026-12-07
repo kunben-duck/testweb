@@ -12,6 +12,7 @@ import static com.huawei.it.ex.one.application.service.workbench.WorkbenchMonthl
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.interfaces.workbench.WorkbenchReactiveInternalTaskController;
@@ -71,6 +72,199 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                                 .jsonPath("$.status").isEqualTo("RUNNING").jsonPath("$.steps[0].stepId").isEqualTo("s1");
                     });
         }
+    }
+
+    @Test
+    void oneWaitCallbackPublishesPrivateCardsAndTheirOutcomeThroughTheExistingStepApi() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            new ReactiveWebApplicationContextRunner().withParent(f.app)
+                    .withPropertyValues("financeex.workbench.enabled=true").withUserConfiguration(WorkbenchHttpApi.class)
+                    .run(ctx -> {
+                        var http = WebTestClient.bindToController(ctx.getBean(WorkbenchReactiveInternalTaskController.class),
+                                ctx.getBean(WorkbenchTaskController.class)).build();
+                        String syncPath = "/v1/internal/tasks/" + task + "/sync";
+                        var wait = inlineWait();
+                        var ack = http.post().uri(syncPath).contentType(MediaType.APPLICATION_JSON).bodyValue(wait)
+                                .exchange().expectStatus().isOk().expectBody(JsonNode.class).returnResult().getResponseBody();
+                        assertThat(ack.required("eventId").asText()).isEqualTo("wait-1");
+                        assertThat(ack.required("taskVersion").asText()).isEqualTo("3");
+                        http.post().uri(syncPath).contentType(MediaType.APPLICATION_JSON).bodyValue(wait)
+                                .exchange().expectStatus().isOk().expectBody(JsonNode.class).isEqualTo(ack);
+                        head(3, 3, 0, 2);
+                        assertThat(query.process(ZHOU, task, "s1", null, 10).required("operations")).isEmpty();
+
+                        var cards = confirmations(http);
+                        assertThat(cards.required("pending").findValuesAsText("cardId"))
+                                .containsExactlyInAnyOrder("invoice-review", "voucher-review");
+                        for (var card : cards.required("pending")) {
+                            assertThat(card.required("status").asText()).isEqualTo("PENDING");
+                            assertThat(card.required("canHandle").asBoolean()).isTrue();
+                            assertThat(card.required("waitEventId").asText()).isEqualTo("wait-1");
+                            assertThat(card.required("appId").asText()).isEqualTo("finance");
+                            assertThat(card.required("cardType").asText()).isEqualTo("invoiceDecision");
+                            assertThat(card.at("/data/options")).isEqualTo(wait.at("/changes/0/data/humanConfirmations/0/data/options"));
+                        }
+                        assertThat(cards.at("/history/items")).isEmpty();
+                        checkPrivateWaitFeeds();
+
+                        var receipt = invoiceReceipt("3");
+                        var receiptAck = ingress.sync(task, receipt);
+                        assertThat(ingress.sync(task, receipt)).isEqualTo(receiptAck);
+                        var after = confirmations(http);
+                        assertThat(after.required("pending").findValuesAsText("cardId")).containsExactly("voucher-review");
+                        var handled = after.at("/history/items/0");
+                        assertThat(handled.required("status").asText()).isEqualTo("HANDLED");
+                        assertThat(handled.required("cardId").asText()).isEqualTo("invoice-review");
+                        assertThat(handled.required("canHandle").asBoolean()).isFalse();
+                        assertThat(handled.required("resultSummary").asText()).isEqualTo("Invoice approved");
+                        assertThat(handled.has("data")).isFalse();
+                        ingress.sync(task, f.request("10").put("expectedTaskVersion", "4"));
+                        var closed = confirmations(http);
+                        assertThat(closed.required("pending")).isEmpty();
+                        assertThat(closed.at("/history/items").findValuesAsText("status"))
+                                .containsExactlyInAnyOrder("HANDLED", "CLOSED_UNCONFIRMED");
+                    });
+        }
+    }
+
+    private void checkPrivateWaitFeeds() {
+        var outsider = query.stepProcess(LIN, task, "s1",
+                new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10));
+        assertThat(outsider.at("/humanConfirmations/pending")).isEmpty();
+        assertThat(outsider.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve");
+        for (var reader : List.of(LIN, ZHOU)) {
+            var event = query.events(reader, task, null, 2, 10).at("/items/0/details/event");
+            assertThat(event.at("/changes/0/data/waitEventId").asText()).isEqualTo("wait-1");
+            assertThat(event.at("/changes/0/refresh").asBoolean()).isTrue();
+            assertThat(event.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve",
+                    "invoiceDecision", "visibleUserIds", "humanConfirmations");
+        }
+        var stepEvents = query.events(ZHOU, task, "s1", 0, 10).required("items");
+        assertThat(stepEvents).hasSize(2);
+        assertThat(stepEvents.findValuesAsText("cardId")).containsExactly("invoice-review", "voucher-review");
+        assertThat(stepEvents.toString()).contains("Confidential approve").doesNotContain("visibleUserIds");
+        var hidden = query.events(LIN, task, "s1", 0, 10).required("items");
+        assertThat(hidden.findValuesAsText("offset")).isEqualTo(stepEvents.findValuesAsText("offset"));
+        assertThat(hidden.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve");
+        for (var event : hidden) assertThat(event.at("/details/event/refresh").asBoolean()).isTrue();
+    }
+
+    @Test
+    void rejectedInlineCardRollsBackStateAndStepOutputsAndTheSameEventCanBeRetried() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            f.app.getBean(WorkbenchProperties.class).setMaxFrames(2);
+            var wait = inlineWait();
+            var oversized = wait.deepCopy();
+            var secondStep = oversized.withArray("changes").addObject().put("type", "step.updated").putObject("data");
+            secondStep.put("stepId", "s2").put("status", "WAITING_HUMAN");
+            secondStep.putArray("humanConfirmations").add(wait.at("/changes/0/data/humanConfirmations/0").deepCopy());
+            assertThatThrownBy(() -> ingress.sync(task, oversized)).hasMessage("TOO_MANY_FRAMES");
+            var leavesWait = wait.deepCopy();
+            leavesWait.withArray("changes").add(f.request("10").at("/changes/0").deepCopy());
+            assertThatThrownBy(() -> ingress.sync(task, leavesWait)).hasMessage("HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT");
+            var bad = wait.deepCopy();
+            ((ObjectNode) bad.at("/changes/0/data/humanConfirmations/1")).putArray("visibleUserIds").add("non-member");
+            assertThatThrownBy(() -> ingress.sync(task, bad)).hasMessage("TASK_ACCESS_DENIED");
+            var duplicate = wait.deepCopy();
+            ((ObjectNode) duplicate.at("/changes/0/data/humanConfirmations/1")).put("cardId", "invoice-review");
+            assertThatThrownBy(() -> ingress.sync(task, duplicate)).hasMessage("INVALID_cardId");
+            var noWait = wait.deepCopy();
+            ((ObjectNode) noWait.at("/changes/0/data")).put("status", "RUNNING");
+            assertThatThrownBy(() -> ingress.sync(task, noWait)).hasMessage("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");
+            var noCards = wait.deepCopy();
+            ((ObjectNode) noCards.at("/changes/0/data")).putArray("humanConfirmations");
+            assertThatThrownBy(() -> ingress.sync(task, noCards)).hasMessage("INVALID_humanConfirmations");
+            head(2, 2, 0, 0);
+            assertThat(step(query.detail(ZHOU, task, null), "s1").required("status").asText()).isEqualTo("RUNNING");
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_wb_task_human_card_t WHERE task_id=?", Integer.class, task)).isZero();
+            assertThat(query.process(ZHOU, task, "s1", null, 10).required("operations")).isEmpty();
+            var ack = ingress.sync(task, wait);
+            assertThat(ingress.sync(task, wait)).isEqualTo(ack);
+            var conflict = wait.deepCopy();
+            ((ObjectNode) conflict.at("/changes/0/data/humanConfirmations/0")).put("title", "Different title");
+            assertThatThrownBy(() -> ingress.sync(task, conflict)).hasMessage("EVENT_CONFLICT");
+            head(3, 3, 0, 2);
+        }
+    }
+
+    @Test
+    void callbacksDuringTheSameWaitReviseTheAudienceAndOptionsWithoutReopeningHandledCards() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            ingress.sync(task, f.request("07"));
+            var add = inlineWait().put("eventId", "late-cards").put("expectedTaskVersion", "3");
+            ((ObjectNode) add.at("/changes/0/data")).remove("status");
+            ingress.sync(task, add);
+            var revision = inlineWait().put("eventId", "revise").put("expectedTaskVersion", "4");
+            var cards = ((ObjectNode) revision.at("/changes/0/data")).withArray("humanConfirmations");
+            cards.remove(1);
+            var invoice = (ObjectNode) cards.get(0);
+            invoice.putArray("visibleUserIds").add(LIN.ownerUserId());
+            invoice.withObject("/data").putArray("options").addObject().put("value", "hold").put("label", "Return to preparer");
+            var revisionAck = ingress.sync(task, revision);
+            assertThat(ingress.sync(task, revision)).isEqualTo(revisionAck);
+            head(5, 5, 0, 3);
+
+            var grant = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
+            var owner = query.stepProcess(LIN, task, "s1", grant);
+            var pending = owner.at("/humanConfirmations/pending");
+            assertThat(pending.findValuesAsText("cardId")).containsExactly("invoice-review");
+            assertThat(pending.at("/0/waitEventId").asText()).isEqualTo("wait-1");
+            assertThat(pending.at("/0/data/options")).isEqualTo(invoice.at("/data/options"));
+            assertThat(owner.toString()).doesNotContain("Confidential approve", "voucher-review");
+            var previousAudience = query.stepProcess(ZHOU, task, "s1", grant);
+            assertThat(previousAudience.at("/humanConfirmations/pending").findValuesAsText("cardId"))
+                    .containsExactly("voucher-review");
+            assertThat(previousAudience.toString()).doesNotContain("invoice-review", "Return to preparer");
+            assertThat(query.events(ZHOU, task, "s1", 0, 5).toString()).doesNotContain("invoice-review", "Return to preparer");
+            var queryRows = f.jdbc.queryForMap("""
+                    SELECT count(*) AS cards, count(DISTINCT wait_event_id) AS rounds, min(wait_event_id) AS wait_id
+                    FROM fin_ex_wb_task_human_card_t WHERE task_id=? AND step_id='s1'
+                    """, task);
+            assertThat(queryRows).containsEntry("cards", 2L).containsEntry("rounds", 1L).containsEntry("wait_id", "wait-1");
+
+            ingress.sync(task, invoiceReceipt("5"));
+            revision.put("eventId", "reopen").put("expectedTaskVersion", "6");
+            assertThatThrownBy(() -> ingress.sync(task, revision)).hasMessage("HUMAN_CARD_ALREADY_HANDLED");
+            head(6, 6, 0, 3);
+            var after = query.stepProcess(LIN, task, "s1", grant).required("humanConfirmations");
+            assertThat(after.required("pending")).isEmpty();
+            assertThat(after.at("/history/items/0/status").asText()).isEqualTo("HANDLED");
+            assertThat(after.at("/history/items/0/canHandle").asBoolean()).isFalse();
+        }
+    }
+
+    private ObjectNode invoiceReceipt(String version) {
+        var receipt = f.request("07").put("eventId", "booked").put("expectedTaskVersion", version);
+        receipt.putArray("changes").addObject().put("type", "step.card_handled").putObject("data")
+                .put("stepId", "s1").put("cardId", "invoice-review").put("waitEventId", "wait-1")
+                .put("receiptId", "r-booked").put("resultSummary", "Invoice approved");
+        return receipt;
+    }
+
+    private void prepareRunningStep(WorkbenchMonthlyCloseFixture fixture) {
+        f = fixture;
+        ingress = f.app.getBean(WorkbenchTaskIngress.class);
+        query = f.app.getBean(WorkbenchTaskQueries.class);
+        task = f.app.getBean(WorkbenchTaskCreation.class).create(f.request("01")).response().required("taskId").asText();
+        var plan = f.request("03");
+        ((ObjectNode) plan.at("/changes/3/data")).put("status", "RUNNING");
+        ingress.sync(task, plan);
+    }
+
+    private ObjectNode inlineWait() {
+        var wait = f.request("07");
+        var cards = ((ObjectNode) wait.at("/changes/0/data")).putArray("humanConfirmations");
+        for (String id : List.of("invoice-review", "voucher-review")) {
+            var card = cards.addObject().put("cardId", id).put("cardType", "invoiceDecision").put("title", "Review invoice");
+            card.putArray("visibleUserIds").add(ZHOU.ownerUserId());
+            var options = card.putObject("data").putArray("options");
+            options.addObject().put("value", "approve").put("label", "Confidential approve");
+            options.addObject().put("value", "decline").put("label", "Decline");
+        }
+        return wait;
     }
 
     @Test

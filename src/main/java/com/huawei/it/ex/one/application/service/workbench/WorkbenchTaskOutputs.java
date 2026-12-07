@@ -14,6 +14,7 @@ import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter.Key
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchTaskOperation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -80,7 +81,46 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         if (!op.ownedBy(k.scope(), k.stepId(), k.agentId(), k.assignment())) throw WorkbenchTaskJson.conflict("OPERATION_MISMATCH");
         if (!op.accepts(task.status(), step == null ? null : step.status())) throw WorkbenchTaskJson.conflict("OPERATION_CLOSED");
         if (k.firstFrame() != op.expectedFrame()) throw new WorkbenchTaskFault(409, "FRAME_GAP", op.expectedFrame());
-        return appendNew(new Pending(k, scope, cards, op, hash), frames(body));
+        return appendNew(new Pending(k, scope, cards, op, hash), frames(body), false);
+    }
+
+    /** State changes already hold the task lock and have saved this step's new state and grant. */
+    void appendHumanCards(WorkbenchPlanChanges.Batch batch, String stepId, ArrayNode descriptors, String enteredWaitEventId) {
+        requireFrameLimit(descriptors.size());
+        if (bytes(descriptors) > limits.getMaxBatchBytes()) throw new WorkbenchTaskFault(413, "BATCH_TOO_LARGE");
+        var step = writes.lockStep(batch.taskId(), stepId);
+        if (step == null || step.removedAt() != null || !"WAITING_HUMAN".equals(step.status())) {
+            throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");
+        }
+        var row = batch.task();
+        var state = batch.authority();
+        var task = new WorkbenchOutputReader.Task((String) row.get("app_id"), state.agent(), state.status().name(),
+                state.assignment(), WorkbenchSnapshotFields.number(row, "last_feed_seq"),
+                WorkbenchSnapshotFields.number(row, "last_task_output_seq"), state.owner(),
+                Math.incrementExact(state.version()), (String) row.get("tenant_id"));
+        var scope = new WorkbenchStepCards.Scope(task.tenantId(), batch.taskId(), stepId, task, step);
+        var cards = new WorkbenchStepCards(reads, json, scope);
+        if (!cards.executor(batch.sender())) throw WorkbenchTaskJson.denied();
+        String wait = enteredWaitEventId != null ? enteredWaitEventId : cards.waitEventId();
+        if (wait == null) throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");
+
+        ArrayNode frames = json.array();
+        for (JsonNode descriptor : descriptors) {
+            ObjectNode frame = frames.addObject();
+            frame.setAll(WorkbenchTaskJson.object(descriptor));
+            frame.put("type", WorkbenchStepCards.TYPE).put("purpose", "HUMAN").put("action", "UPSERT")
+                    .put("appId", task.appId()).put("waitEventId", wait);
+        }
+        var key = new Key(batch.taskId(), WorkbenchTaskJson.newId("card"), "STEP", stepId, batch.sender(),
+                state.assignment(), 1L, batch.now());
+        // The task event is the retry key. Never append to a preexisting client operation on an ID collision.
+        if (writes.reserve(key) != 1) throw new IllegalStateException("Generated card operation ID is already used");
+        var op = writes.lockOperation(key);
+        appendNew(new Pending(key, scope, cards, op, json.hash(frames)), frames, true);
+    }
+
+    void requireFrameLimit(long count) {
+        if (count > limits.getMaxFrames()) throw new WorkbenchTaskFault(413, "TOO_MANY_FRAMES");
     }
 
     private Key key(String id, ObjectNode body) {
@@ -103,14 +143,14 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
 
     private ArrayNode frames(ObjectNode body) {
         if (!(body.get("frames") instanceof ArrayNode arr) || arr.isEmpty()) throw WorkbenchTaskJson.bad("frames");
-        if (arr.size() > limits.getMaxFrames()) throw new WorkbenchTaskFault(413, "TOO_MANY_FRAMES");
+        requireFrameLimit(arr.size());
         return arr;
     }
 
     private record Pending(Key k, WorkbenchStepCards.Scope scope, WorkbenchStepCards cards, WorkbenchTaskOperation op,
                            String hash) { }
 
-    private ObjectNode appendNew(Pending p, ArrayNode frames) {
+    private ObjectNode appendNew(Pending p, ArrayNode frames, boolean inlineCards) {
         Key k = p.k();
         long input = p.op().inputBytes();
         boolean hasCard = false;
@@ -138,7 +178,9 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         Batch row = new Batch(k, last, p.hash(), visible ? start + 1 : null, visible ? end : null,
                 visible && task ? p.scope().task().feedSeq() + 1 : null, visible && task ? feed : null,
                 ack.toString(), d.events().toString(), k.now().plus(limits.getReplayRetention()));
-        changed(writes.saveOperation(new WorkbenchOutputWriter.Update(k, last, input, d.content(), d.checkpoint(), d.finished())));
+        String checkpoint = inlineCards ? WorkbenchOutputWriter.INLINE_CARD_CHECKPOINT : d.checkpoint();
+        changed(writes.saveOperation(new WorkbenchOutputWriter.Update(k, last, input, d.content(), checkpoint,
+                inlineCards || d.finished())));
         for (var part : d.parts()) writes.savePart(new WorkbenchOutputWriter.StoredPart(k, part));
         writes.insertBatch(row);
         if (visible) {
@@ -171,7 +213,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         if (count != 1) throw new IllegalStateException("Locked workbench output row missing");
     }
 
-    private static int bytes(ObjectNode obj) { return obj.toString().getBytes(StandardCharsets.UTF_8).length; }
+    private static int bytes(JsonNode obj) { return obj.toString().getBytes(StandardCharsets.UTF_8).length; }
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

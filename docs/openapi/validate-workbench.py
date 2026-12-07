@@ -114,6 +114,21 @@ def validate_edition(path):
                             {"executionDetails": [{"title": " "}]}, {"executionDetails": [{"title": "核对", "other": 1}]}]:
                 if change.is_valid({"type": kind, "data": {**data, **invalid}}):
                     raise ValueError(f"Invalid completion details accepted: {invalid}")
+        wait_example = spec["paths"][SYNC]["post"]["requestBody"]["content"]["application/json"]["examples"]["waitWithCards"]["value"]
+        wait_change = wait_example["changes"][0]
+        wait_data = wait_change["data"]
+        card = wait_data["humanConfirmations"][0]
+        assert card["data"]["options"] and card["visibleUserIds"]
+        change.validate({"type": "step.updated", "data": {k: v for k, v in wait_data.items() if k != "status"}})
+        for kind, modified in [
+                ("step.upsert", wait_data),
+                ("step.updated", {**wait_data, "status": "RUNNING"}),
+                ("step.updated", {**wait_data, "humanConfirmations": []}),
+                ("step.updated", {**wait_data, "humanConfirmations": None}),
+                ("step.updated", {**wait_data, "humanConfirmations": [{**card, "waitEventId": "client"}]}),
+                ("step.updated", {**wait_data, "humanConfirmations": [{**card, "visibleUserIds": []}]})]:
+            if change.is_valid({"type": kind, "data": modified}):
+                raise ValueError("Invalid inline human confirmation accepted")
         receipt = {"stepId": "s.1", "waitEventId": "wait-1", "cardId": "same-card", "receiptId": "r1"}
         handled = "step.card_handled"
         change.validate({"type": handled, "data": receipt})

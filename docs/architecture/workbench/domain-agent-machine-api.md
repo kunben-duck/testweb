@@ -5,7 +5,7 @@
 | 我要做什么 | 调用方式 | 成功意味着什么 |
 |---|---|---|
 | 建立任务，取得正式 taskId | `POST /v1/internal/tasks` | 首次 201；同内容重发 200。任务为待处理，可没有分组、步骤或会话。 |
-| 更新任务、分组、步骤或指派 | `POST /v1/internal/tasks/{taskId}/sync`，`kind=STATE_CHANGE` | 200，整批已提交，一批只产生一个任务版本。 |
+| 更新任务、分组、步骤或指派；进入待人工时发卡或在当前等待轮补卡 | `POST /v1/internal/tasks/{taskId}/sync`，`kind=STATE_CHANGE` | 200，整批已提交，一批只产生一个任务版本。 |
 | 追加任务或某一步的执行过程、展示卡片 | 同一 `/sync`，`kind=OUTPUT_FRAMES` | 200，已接受到某个输入帧号，不代表步骤完成、前端已收到或人工已办理。 |
 
 **使用顺序**：[接入条件](#access) → [建单字段与四种示例](#create) → [回调字段和变更类型](#sync) → [月结完整回调链](#happy) → [换组、删除等备选场景](#variants) → [错误与重试](#retry)。[可导入 Swagger UI 的 Agent OpenAPI](../../openapi/workbench-agent-v1.json) 与本手册使用相同的 HTTP 字段。
@@ -245,7 +245,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | `group.upsert` | 整单主责 | `groupId` 必填。新建还必填 `title`（非空白≤100）和 `sortOrder`（非负 32 位整数）；更新同一 ID，仅传要变的标题或顺序。分组没有独立状态。 |
 | `group.removed` | 整单主责 | 只传必填 `groupId`。批结束时必须不再有未移除步骤归属该组；可在同批把步骤移走或合法移除，不会级联删除。 |
 | `step.upsert` | 整单主责 | `stepId` 必填。新步骤还必填 `title, sortOrder, status`；初始状态仅 PENDING 或 RUNNING。已有步骤按补丁更新，字段见下表。 |
-| `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails/resultUrl`，不能改组、排序或给自己授权。 |
+| `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails/resultUrl/humanConfirmations`，不能改组、排序或给自己授权。 |
 | `step.removed` | 整单主责 | 只传必填 `stepId`。仅可移除无执行历史的 PENDING 步骤，或 COMPLETED、TERMINATED、SKIPPED 步骤。移除不等于跳过。被移除的组或步骤 ID 不能重新 upsert。 |
 | `step.card_handled` | 该步骤当前明确指派的执行方 | 必填 `stepId/waitEventId/cardId/receiptId`；可选 `handledAt/handledBy/resultSummary`。业务产品确认一张卡已办理后登记回执。每张卡独立办结，其他卡及步骤状态可继续等待。 |
 
@@ -258,6 +258,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | executingAgents | 身份对象数组 | 可省略，默认空 | 显式授予本代步骤执行资格；替换名单或更新授权代数前，先结束该步的开放操作。 |
 | description / statusDescription | string 或 null | 可省略 | 步骤说明 / 状态原因，各≤8192。 |
 | summary | string 或 null | 可省略 | 步骤独立摘要，≤65536。申请转 COMPLETED 时必须已有或同时给出非空白摘要，不能拿操作正文替代。 |
+| humanConfirmations | object 数组 | 可省略；新建不可传 | 用于 step.updated 进入或维持本轮 WAITING_HUMAN，卡片格式与完整请求见[同时发卡示例](#ex-inline-human-confirmations)。 |
 | executionDetails | object 数组 | 可省略；新建不可传 | 仅本步首次 RUNNING → COMPLETED 时可传。最多 128 项，按业务动作顺序；每项只含非空白字符串 title（必填≤100 个 Unicode 码点）和 result（可选≤1000 个码点）。未传或 [] 不显示列表。错误类型、null 或非法项返回 400，整批不提交。 |
 | resultUrl | string | 可省略；新建不可传 | 本步首次 RUNNING → COMPLETED 时可写入的可信 HTTPS 结果页链接，最多 2048 个 Unicode 码点；与 executionDetails 独立。首次完成时非法返回 400 INVALID_resultUrl，其他时机写入返回 409 RESULT_URL_NOT_AT_COMPLETION。见[带链接的原始 JSON](workbench-task-redesign.md#step-result-url)。 |
 | plannedStart / plannedEnd | string 或 null | 可省略 | 北京时间到分钟，语义同任务计划时间。 |
@@ -299,7 +300,7 @@ TASK 新操作允许在任务 PENDING/RUNNING 时开始；STEP 新操作要求�
 
 普通帧沿用领域聊天展示解析：`content` 正文、`think` 思考展示、`tool` 工具、`heartbeat` 心跳、`endFlag` 操作输出结束；并可产出运行进度、引用、业务卡等。允许的**归一化输出类型**为 `message.delta`（正文增量）、`message.snapshot`（正文快照）、`message.completed`（输出结束）、`runtime.thinking`（思考展示）、`runtime.tool`（工具）、`runtime.progress`（进度）、`runtime.card`（卡片）、`runtime.reference`（引用）、`runtime.agent`（Agent 信息）；这些不是 `changes[].type`。原始帧格式见[领域 Agent 转发协议](../../agent-runtime-forwarding.md)。不要用聊天异步受理或聊天问卷来代替工作台业务变更。
 
-### 3.4 步骤卡片：放进 frames[]，不放进 changes[]
+### 3.4 用 OUTPUT_FRAMES 独立提交步骤卡片
 
 | 帧字段 | 类型 | 必填条件 / 用途 |
 |---|---|---|
@@ -311,6 +312,77 @@ TASK 新操作允许在任务 PENDING/RUNNING 时开始；STEP 新操作要求�
 | waitEventId / cardType / data | id / id / object | HUMAN UPSERT 三项均必填：进入本步本轮 WAITING_HUMAN 的状态批 eventId、产品办理类型（无全局枚举）、产品展示数据。例如 caseRef，不是答案。data 可嵌套至深度 12；键须以 ASCII 字母开头、后接字母/数字/下划线、总长≤64，禁止凭据、脚本和 URL 等敏感键。文本叶值≤1000，仅接受字母、组合标记、数字、空格及 `_.,()-`。 |
 
 只有**本代明确列入该步 executingAgents 的 Agent**能发特殊卡，包括整单主责也须在名单内。REMOVE 只传 type、cardId、purpose、action 四个字段。人工卡可先到，只有步骤进入匹配 waitEventId 的 WAITING_HUMAN 且用户有权看时才展示；退出或换轮后旧卡不能重新生效。人工用户在产品侧办理，Agent 再用状态批报告恢复；`/sync` 没有 ANSWER 类型，也不保存表单答案。
+
+<a id="ex-inline-human-confirmations"></a>
+### 3.5 用一次 step.updated 进入待人工并发卡
+
+本例从月结规划完成后的 V2/F4 开始。s1 正在运行，close-lead 是该步骤本代执行方，u-zhou 是当前任务参与人。将以下请求一次提交到 `POST /v1/internal/tasks/{taskId}/sync`，替换路径中的 taskId。步骤状态和待办卡在同一事务提交。
+
+```json
+{
+  "kind": "STATE_CHANGE",
+  "eventId": "wait-review-1",
+  "agentId": "close-lead",
+  "assignmentVersion": "1",
+  "expectedTaskVersion": "2",
+  "changes": [{
+    "type": "step.updated",
+    "data": {
+      "stepId": "s1",
+      "status": "WAITING_HUMAN",
+      "humanConfirmations": [{
+        "cardId": "review-17",
+        "cardType": "transit-review",
+        "title": "确认在途款",
+        "visibleUserIds": ["u-zhou"],
+        "data": {
+          "caseRef": "J17",
+          "prompt": "请选择处理方式",
+          "options": [
+            {"value": "confirm", "label": "确认"},
+            {"value": "return", "label": "退回"}
+          ]
+        }
+      }]
+    }
+  }]
+}
+```
+
+HTTP 200。
+
+```json
+{"eventId":"wait-review-1","taskVersion":"3","assignmentVersion":"1","feedSeq":"5"}
+```
+
+在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType`、非空 `visibleUserIds` 和对象 `data`，可选 `title`（最多 256 个码点）。同一次更新中的 cardId 必须各不相同。接收人必须是当前任务责任人或参与人，上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
+
+服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。data 遵循人工卡既有展示数据规则，示例中的 options 由业务产品解释。
+
+如果本轮等待还未结束，要再发一张卡，使用新的状态批 eventId 和最新任务版本。下面接着上例发送补充待办，省略 status。回执中的 eventId 是本次变更号；两张卡的 waitEventId 均为最初的 `wait-review-1`。
+
+```json
+{
+  "kind": "STATE_CHANGE", "eventId": "add-review-2", "agentId": "close-lead",
+  "assignmentVersion": "1", "expectedTaskVersion": "3",
+  "changes": [{"type":"step.updated","data":{"stepId":"s1","humanConfirmations":[
+    {"cardId":"review-18","cardType":"transit-review","visibleUserIds":["u-zhou"],
+     "data":{"caseRef":"J18","prompt":"请核对第二笔在途款"}}
+  ]}}]
+}
+```
+
+HTTP 200。
+
+```json
+{"eventId":"add-review-2","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
+```
+
+同一等待轮中，新 cardId 追加一张卡；重用未办理的 cardId 会按完整卡面更新内容和受众。已办理的卡不能再改（409 `HUMAN_CARD_ALREADY_HANDLED`）。一次状态批中应让本次发卡的步骤保有明确的等待轮次与执行授权；同一批内为该步建立两次等待，或发卡后又退出等待或改变有效执行授权，返回 409 `HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT`。
+
+网络重试沿用原 eventId 及完整请求体。产品实际办理成功后，继续用 `step.card_handled` 上报逐卡回执，本例的 `waitEventId` 为 `wait-review-1`，`cardId` 为 `review-17`。现有 `OUTPUT_FRAMES(scope=STEP)` 发卡、更新和撤回接口继续可用。
+
+任务 topic 的 `STATE_CHANGE` 指出受影响的步骤并提示刷新，实际进入等待时会带上状态和 waitEventId。打开步骤的前端从 `task:{taskId}:step:{stepId}` 接收 `STEP_OUTPUT`，授权用户在 `runtime.card` 的 `payload.data` 中取得办理选项。任务成员如果不在卡片受众中，只收到该步骤相同 offset 的 `refresh:true` 提示。首次打开、重连或收到刷新提示时，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`；当前用户可办理的卡在 `humanConfirmations.pending`，逐卡回执后在 `humanConfirmations.history.items` 只读展示。每张随状态提交的卡占一个步骤输出序号，独立于任务的 feedSeq；这些卡不新增前端执行历史中的 operation。
 
 <a id="happy"></a>
 ## 4. 月结主线：从任务规划到显式完成
@@ -1309,6 +1381,8 @@ HTTP 200：
 | 409 GROUP_NOT_EMPTY / STEP_IN_USE / PLAN_ITEM_REMOVED | 删除组时仍有步骤、该步骤不可移除、复用已删除 ID | 先移走步骤或按规则收口；真实的新计划项用新 ID。 |
 | 409 INVALID_TRANSITION / STEP_NOT_SETTLED / TASK_NOT_SETTLED / TERMINAL | 非法流转、缺步骤摘要或仍有开放操作、整单收口条件不满足、终态后再提交业务变化 | 先修复前置条件，不能把控制请求或输出尾帧当作完成证明。 |
 | 409 STEP_HAS_OPEN_OPERATIONS / HANDOFF_HAS_OPEN_OPERATIONS | 操作仍在执行，试图改步骤授权 / 交接整单 | 先收尾再换指派。 |
+| 409 HUMAN_CONFIRMATIONS_NOT_IN_WAIT | 发卡时步骤未进入等待，或无法定位当前有效等待轮次 | 先核对步骤快照和状态，用 step.updated 进入或维持 WAITING_HUMAN 后发卡。 |
+| 409 HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT | 同批操作使发卡步骤出现多次等待，或发卡后又退出等待或改变有效授权 | 将不同等待轮次或授权变更拆成独立状态批。 |
 | 409 CARD_RECEIPT_CONFLICT / CARD_RECEIPT_UNAVAILABLE | 另一批重复确认同一卡或重复使用本任务的回执号 / 本轮卡未生效、已撤回或源授权已失效 | 核对一步一轮一卡的身份及当前指派。ACK 丢失时按同一 eventId 和原内容重试。 |
 | 409 HUMAN_CARD_ALREADY_HANDLED | 新的 UPSERT 尝试改写已办卡的卡面 | 下一次业务确认使用新轮次或新卡片实例。 |
 | 409 FRAME_GAP / OPERATION_MISMATCH / OPERATION_CLOSED | 输入不连续、复用其他范围/人员的操作号、已关闭或当前状态不允许输出 | 按 expectedFrameNo 补送，不跳号；新业务轮次必须新建操作。 |

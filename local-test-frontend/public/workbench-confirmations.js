@@ -41,7 +41,7 @@ function node(tag, text, className) {
 
 const fieldLabels = new Map(Object.entries({
   caseRef: "业务单号", label: "名称", description: "说明", text: "内容", summary: "摘要",
-  amount: "金额", currency: "币种", prompt: "办理提示", businessCode: "业务编码"
+  amount: "金额", currency: "币种", prompt: "办理提示", businessCode: "业务编码", options: "可选项"
 }));
 
 function displayValue(value) {
@@ -58,7 +58,16 @@ function displayValue(value) {
     const fields = node("dl", null, "confirmation-fields");
     for (const [key, item] of Object.entries(value)) {
       const description = node("dd");
-      description.append(displayValue(item));
+      const choices = key === "options" && Array.isArray(item) && item.every(option =>
+        option && typeof option.label === "string" && Object.hasOwn(option, "value") &&
+        Object.keys(option).every(field => field === "label" || field === "value"));
+      if (choices) {
+        const list = node("ul");
+        for (const option of item) list.append(node("li", option.label));
+        description.append(list);
+      } else {
+        description.append(displayValue(item));
+      }
       fields.append(node("dt", fieldLabels.get(key) || key), description);
     }
     return fields;
@@ -136,7 +145,7 @@ function bindPagination(name, onChange) {
   };
 }
 
-export function bindStepDetails(requestJson, getRoutes) {
+export function bindStepDetails(requestJson, getRoutes, openStepFeed) {
   const byId = id => document.getElementById(id);
   const dialog = byId("stepDetails");
   const form = byId("stepLookup");
@@ -155,6 +164,57 @@ export function bindStepDetails(requestJson, getRoutes) {
   let request;
   let lastRender;
   let refreshTimer;
+  let feed;
+  let refreshPending = false;
+  let retryFeedAfter = 0;
+
+  function disconnectFeed() {
+    feed?.close();
+    feed = null;
+    refreshPending = false;
+    retryFeedAfter = 0;
+  }
+
+  function invalidate() {
+    if (request) refreshPending = true;
+    else if (step && dialog.open) load();
+  }
+
+  function follow(snapshot) {
+    if (["COMPLETED", "SKIPPED", "TERMINATED"].includes(snapshot.status)) {
+      disconnectFeed();
+      return;
+    }
+    if (feed || !openStepFeed || Date.now() < retryFeedAfter || typeof snapshot.lastOutputSeq !== "string") return;
+    const params = new URLSearchParams({ scope: "STEP", stepId: step.stepId, afterSeq: snapshot.lastOutputSeq });
+    try {
+      feed = openStepFeed(`/v1/chat/tasks/${encodeURIComponent(step.taskId)}/events/stream?${params}`);
+    } catch {
+      return; // A blocked stream must not prevent the authenticated HTTP snapshot from being displayed.
+    }
+    const source = feed;
+    // Use the feed as a change signal. The authorized snapshot also covers cards handled or revoked since this offset.
+    source.addEventListener("task-event", message => {
+      if (feed !== source) return;
+      try {
+        const event = JSON.parse(message.data).details?.event;
+        if (event?.refresh || event?.type === "runtime.card") invalidate();
+      } catch {
+        invalidate();
+      }
+    });
+    source.addEventListener("refresh-required", () => {
+      if (feed !== source) return;
+      disconnectFeed();
+      invalidate();
+    });
+    source.onerror = () => {
+      if (feed !== source) return;
+      disconnectFeed();
+      retryFeedAfter = Date.now() + 5000;
+      invalidate(); // A broken stream can signal revocation. Recheck now, then reconnect on a later snapshot.
+    };
+  }
 
   function changePage(move) {
     if (request) return;
@@ -227,6 +287,7 @@ export function bindStepDetails(requestJson, getRoutes) {
       const snapshot = await readPage(controller.signal);
       if (controller.signal.aborted) return;
       render(snapshot);
+      follow(snapshot);
       if (selectedCard) {
         // Re-authorize after a user click, including partial completion within the same wait round.
         const current = snapshot.humanConfirmations.pending.find(card =>
@@ -237,10 +298,17 @@ export function bindStepDetails(requestJson, getRoutes) {
       }
     } catch (error) {
       if (controller.signal.aborted) return;
+      disconnectFeed();
       clearDetails();
       notice.textContent = `查询失败：${error.message}`;
     } finally {
-      if (request === controller) request = null;
+      if (request === controller) {
+        request = null;
+        if (refreshPending) {
+          refreshPending = false;
+          invalidate();
+        }
+      }
     }
   }
 
@@ -276,6 +344,7 @@ export function bindStepDetails(requestJson, getRoutes) {
   byId("closeStepDetails").onclick = () => dialog.close();
   dialog.addEventListener("close", () => {
     clearInterval(refreshTimer);
+    disconnectFeed();
     request?.abort();
     clearDetails();
     step = null;
@@ -283,11 +352,18 @@ export function bindStepDetails(requestJson, getRoutes) {
   });
   form.onsubmit = event => {
     event.preventDefault();
+    disconnectFeed();
     step = { taskId: form.elements.taskId.value.trim(), stepId: form.elements.stepId.value.trim() };
     clearDetails();
     notice.textContent = "正在查询…";
     load();
   };
+  window.addEventListener("auth-profile-changed", () => {
+    if (!dialog.open || !step) return;
+    disconnectFeed();
+    clearDetails();
+    load();
+  });
   window.addEventListener("focus", () => {
     if (dialog.open && step) load();
   });

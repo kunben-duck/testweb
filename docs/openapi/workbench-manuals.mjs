@@ -34,7 +34,7 @@ const walk = page('月结逐笔核对',overview,summaryTable,
   '12 交接后指派代数从 1 到 2。14 完成两步并不完成整单；15 显式上报才是 V8/F10、s1 S7、s2 S0。',branch,
   '[全量数据流](agent-task-dataflow.md) · [字段字典](monthly-close-fields.md) · [逐行机器样本](monthly-close-example.json)');
 const agent = page('产品与领域 Agent 接入手册','[Agent Swagger](../../openapi/workbench-agent-v1.json) · [总 Swagger](../../openapi/workbench-tasks-v1.json) · [月结样本](monthly-close-example.json)',
-  link(sections.write),link(sections['human-card-receipt']),link(sections['step-result-url']),link(sections.projection), '## 月结写入：每一批的原请求和回执',briefAll(tx.filter(t=>t.endpoint.startsWith('POST /v1/internal/'))),
+  link(sections.write),link(sections['human-card-receipt']),link(sections['step-result-url']),link(sections['inline-human-confirmations']),link(sections.projection), '## 月结写入：每一批的原请求和回执',briefAll(tx.filter(t=>t.endpoint.startsWith('POST /v1/internal/'))),
   '## 从真实聊天接收控制',branch,link(sections.confirm),link(sections['control-report']),brief(tx[17]),
   '下游只接受服务端构造的业务上下文，不能依赖自然语言或用户 metadata 授权。START 的目标投递报文：',
   code(tx[17].relatedChatExamples[0]),'CHAT 建单成功后回原 Run 展示的输入与公开输出：',

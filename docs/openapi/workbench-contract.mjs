@@ -57,6 +57,10 @@ const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,max
   executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, resultUrl, ...plan };
 const baseCard = { type: enums('workbench.step_card'), cardId: id };
 const audience = nonempty(id);
+const inlineConfirmation = obj({cardId:id, cardType:id, title:{...text,pattern:'\\S',maxLength:256},
+  visibleUserIds:audience, data:dict}, ['cardId','cardType','visibleUserIds','data']);
+const whileWaiting = {properties:{status:enums('WAITING_HUMAN')}};
+const completionFields = {anyOf:[{not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}},atCompletion]};
 const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
 const publicBase = {source:enums('domain-agent'),sourceType:enums('workbench.step_card'),cardId:id,outputSeq:positive};
 const publicPayload = one(ref('PublicCard'),{...dict,not:{type:'object',required:['sourceType'],properties:{sourceType:enums('workbench.step_card')}}});
@@ -76,11 +80,11 @@ const schema = {
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
   Change: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
     change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
-    change('group.removed',obj({groupId:id})), ...['step.upsert','step.updated'].map(t => change(t,{
-      ...obj(stepPatch,['stepId']), anyOf:[
-        {not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}},atCompletion
-      ]
-    })),
+    change('group.removed',obj({groupId:id})),
+    change('step.upsert',{...obj(stepPatch,['stepId']),...completionFields}),
+    change('step.updated',{...obj({...stepPatch, humanConfirmations:{...nonempty(inlineConfirmation),
+      description:'本代步骤执行者在步骤进入或维持当前等待轮次时发卡。补卡可省略 status，沿用原 waitEventId。单次更新内 cardId 唯一；整个状态批内各步骤的卡片总数受 financeex.workbench.max-frames 限制（默认 128）。'}},['stepId']),
+      allOf:[completionFields,{anyOf:[{not:{required:['humanConfirmations']}},whileWaiting]}]}),
     change('step.removed',obj({stepId:id})), change('step.card_handled',receipt)),
   StateBatch: obj({kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive,
     expectedTaskVersion:positive, changes:nonempty(ref('Change'))}),
@@ -156,6 +160,7 @@ function operation(path, method, operationId, summary, description, parameters, 
 const created = [tx[1],tx[16]], sync = tx.filter(t=>t.request.kind), createAcks = examplesFor(created,'response');
 const [invisibleTask] = blocks(sections.acceptance);
 const [completedWithResult, completedWithResultAck] = blocks(sections['step-result-url']);
+const [waitWithCards, waitWithCardsAck, addWaitCard, addWaitCardAck] = blocks(sections['inline-human-confirmations']);
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
@@ -164,9 +169,9 @@ operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT
     400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
     409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
 operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[],
-  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult}),
+  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult,waitWithCards,addWaitCard}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
-    terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,...alternativeAcks}),
+    terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,waitWithCards:waitWithCardsAck,addWaitCard:addWaitCardAck,...alternativeAcks}),
     404:response('任务或引用的资源不存在。',
       obj({code:enums('TASK_RESOURCE_NOT_FOUND')}),{invisibleTask})},[400,403,409,413]);
 function get(path,name,title,description,params,schema,example,errors=[400,401,404]) {
@@ -179,7 +184,7 @@ get('/v1/chat/tasks','listWorkbenchTasks','查询我的任务','在成员范围�
 get(task,'getWorkbenchTask','读取任务基线','任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。',
   [p('include',enums('taskProcess'))],ref('Task'),reads.detail);
 get(task+'/process','getWorkbenchTaskProcess','任务级过程','按 startedAt、operationId 稳定分页。',pagination,ref('TaskProcess'),reads.taskProcess);
-get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。完成回调若有可信结果链接，在每页顶层返回 resultUrl，缺省时不返回字段。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。',
+get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。完成回调若有可信结果链接，在每页顶层返回 resultUrl，缺省时不返回字段。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。步骤进入待人工时，受众可在步骤订阅的 runtime.card 中收到选项；打开步骤或收到刷新通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。',
   [...pagination,p('include',enums('humanConfirmations')),p('confirmationCursor',text),
     p('confirmationLimit',{type:'integer',minimum:1,maximum:200,default:50})],ref('StepProcess'),reads.stepProcess);
 paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.humanConfirmations = {

@@ -54,7 +54,11 @@ const $ = id => document.getElementById(id);
 
 window.addEventListener("DOMContentLoaded", async () => {
   bindUi();
-  bindStepDetails(requestJson, () => state.productCardRoutes);
+  bindStepDetails(requestJson, () => state.productCardRoutes, window.EventSource && (path => {
+    const url = new URL(path, location.origin);
+    url.searchParams.set("proxyProfileId", state.authProfileId);
+    return new EventSource(url);
+  }));
   loadAuthHeadersFromStorage();
   updateRunControls();
   await runSafely(loadConfig);
@@ -138,6 +142,7 @@ async function saveAuthHeaders() {
     disconnectWs();
     connectWs();
   }
+  window.dispatchEvent(new Event("auth-profile-changed"));
   log(`auth headers saved profile=${state.authProfileId}`);
 }
 
@@ -152,6 +157,7 @@ async function clearAuthHeaders() {
     disconnectWs();
     connectWs();
   }
+  window.dispatchEvent(new Event("auth-profile-changed"));
   log("auth headers cleared");
 }
 

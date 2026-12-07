@@ -61,7 +61,7 @@ public interface WorkbenchOutputMapper extends WorkbenchOutputReader, WorkbenchO
      * 争用任务级唯一操作号；若其他步骤已抢占，由调用方复核原归属。
      * @param key 已核验的操作标识、执行者、指派代数及首帧号
      */
-    void reserve(Key key);
+    int reserve(Key key);
 
     /**
      * 按输入批首帧返回原指纹和回执，不依赖可过期的回放缓存。

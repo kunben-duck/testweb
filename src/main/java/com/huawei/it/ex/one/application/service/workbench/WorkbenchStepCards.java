@@ -189,7 +189,8 @@ final class WorkbenchStepCards {
 
     String waitEventId() {
         if (scope.step() == null || !"WAITING_HUMAN".equals(scope.step().status())) return null;
-        return boundary().waitEventId();
+        CardBoundary current = boundary();
+        return current == null ? null : current.waitEventId();
     }
 
     private CardBoundary boundary() {

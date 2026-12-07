@@ -37,7 +37,7 @@ class WorkbenchTaskWorkflowTest {
     private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store,json);
     private final WorkbenchTaskAccess access = mock(WorkbenchTaskAccess.class);
     private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store,access,extensions,ledger,json);
-    private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store,ledger,extensions,new WorkbenchPlanChanges(store,json),json);
+    private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store,ledger,extensions,new WorkbenchPlanChanges(store,json),json, mock(WorkbenchTaskOutputs.class));
     private Map<String,Object> snapshot;
     private final Map<String,Map<String,Object>> events = new HashMap<>();
     private final Map<String,Map<String,Object>> steps = new HashMap<>();

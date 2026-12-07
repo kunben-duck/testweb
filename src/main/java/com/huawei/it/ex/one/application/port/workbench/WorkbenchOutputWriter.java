@@ -10,6 +10,9 @@ import java.time.Instant;
 import java.util.List;
 
 public interface WorkbenchOutputWriter {
+    /** Completed card-only writes have no domain-agent parser state or execution history entry. */
+    String INLINE_CARD_CHECKPOINT = "{\"source\":\"step.updated\"}";
+
     record Key(String taskId, String operationId, String scope, String stepId, String agentId, long assignment,
                long firstFrame, Instant now) { }
     record Receipt(String hash, String ackJson) { }
@@ -23,7 +26,7 @@ public interface WorkbenchOutputWriter {
     WorkbenchOutputReader.Task lockTask(String taskId, boolean exclusive);
     WorkbenchOutputReader.Step lockStep(String taskId, String stepId);
     WorkbenchTaskOperation lockOperation(Key key);
-    void reserve(Key key);
+    int reserve(Key key);
     Receipt receipt(Key key);
     List<String> members(String tenant, String taskId);
     int saveOperation(Update update);

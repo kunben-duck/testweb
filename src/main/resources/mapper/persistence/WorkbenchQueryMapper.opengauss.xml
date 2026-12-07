@@ -209,8 +209,9 @@
     </select>
     <!-- 以开始时刻及操作 ID 为锚点读取本范围历史。入参：taskId、stepId、afterValue、afterId、take。 -->
     <select id="operations" resultType="map">
+        <bind name="inlineCheckpoint" value="@com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter@INLINE_CARD_CHECKPOINT"/>
         SELECT operation_id, status, content, started_at, finished_at FROM fin_ex_wb_task_operation_t
-        WHERE task_id = #{taskId}
+        WHERE task_id = #{taskId} AND checkpoint_json != #{inlineCheckpoint}
         <choose>
             <when test="stepId != null">AND scope = 'STEP' AND step_id = #{stepId}</when>
             <otherwise>AND scope = 'TASK' AND step_id IS NULL</otherwise>

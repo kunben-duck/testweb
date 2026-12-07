@@ -42,7 +42,7 @@ test("an unknown product or unsafe product URL never produces a handling action"
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 // Bind the actual dialog IDs so renamed or missing controls fail the tests.
-function stepDialog(t, read) {
+function stepDialog(t, read, openFeed) {
   class Element extends EventTarget {
     children = [];
     constructor(tag) { super(); this.tagName = tag; }
@@ -60,7 +60,7 @@ function stepDialog(t, read) {
   } });
   t.after(() => { delete globalThis.window; delete globalThis.document; });
   ui.stepLookup.elements = { taskId: { value: step.taskId, focus() {} }, stepId: { value: step.stepId } };
-  bindStepDetails(read, () => routes);
+  bindStepDetails(read, () => routes, openFeed);
   ui.openStepDetails.onclick();
   ui.stepLookup.onsubmit({ preventDefault() {} });
   return ui;
@@ -174,4 +174,52 @@ test("only a completed step's explicit result opens a product page while its his
   await refresh();
   assert.equal(ui.stepResultLink.children.length, 0);
   assert.equal(ui.stepResults.hidden, true);
+});
+
+
+test("a step card notification refreshes audience-filtered options and closing the dialog releases the feed", async t => {
+  const streams = [];
+  let reads = 0;
+  let pending = [];
+  const ui = stepDialog(t, async () => {
+    reads++;
+    return { ...snapshot, lastOutputSeq: String(8 + reads), humanConfirmations: { pending, history: { items: [] } } };
+  }, path => {
+    const stream = new EventTarget();
+    stream.path = path;
+    stream.close = () => { stream.closed = true; };
+    streams.push(stream);
+    return stream;
+  });
+  const texts = el => [el.textContent, ...el.children.flatMap(texts)].filter(Boolean);
+  const deliver = (source, event) => source.dispatchEvent(Object.assign(new Event("task-event"), {
+    data: JSON.stringify({ details: { event } })
+  }));
+  await tick();
+  assert.equal(streams.length, 1);
+  const url = new URL(streams[0].path, "http://localhost");
+  assert.equal(url.pathname, "/v1/chat/tasks/task-1/events/stream");
+  assert.deepEqual(Object.fromEntries(url.searchParams), { scope: "STEP", stepId: "s1", afterSeq: "9" });
+  pending = [{ ...card, data: { prompt: "请选择", options: [{ value: "ok", label: "同意" }, { value: "no", label: "退回" }] } }];
+  deliver(streams[0], { type: "runtime.card", payload: { data: { options: [{ value: "hidden", label: "其他人的选项" }] } } });
+  await tick();
+  const labels = texts(ui.pendingConfirmations);
+  assert.ok(["请选择", "可选项", "同意", "退回"].every(label => labels.includes(label)));
+  assert.ok(!labels.includes("其他人的选项"));
+  assert.equal(streams.length, 1);
+  pending = [];
+  deliver(streams[0], { refresh: true });
+  await tick();
+  assert.equal(ui.pendingConfirmations.children.length, 1);
+  assert.ok(!texts(ui.pendingConfirmations).includes("同意"));
+  streams[0].dispatchEvent(new Event("refresh-required"));
+  await tick();
+  assert.equal(streams[0].closed, true);
+  assert.equal(streams.length, 2);
+  ui.stepDetails.dispatchEvent(new Event("close"));
+  assert.equal(streams[1].closed, true);
+  const before = reads;
+  deliver(streams[1], { refresh: true });
+  await tick();
+  assert.equal(reads, before);
 });

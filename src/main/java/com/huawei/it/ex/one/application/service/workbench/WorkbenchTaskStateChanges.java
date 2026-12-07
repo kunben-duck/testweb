@@ -34,15 +34,18 @@ public class WorkbenchTaskStateChanges {
     private final WorkbenchPlanChanges plans;
     private final WorkbenchTaskJson json;
     private final WorkbenchCardReceipts receipts;
+    private final WorkbenchTaskOutputs outputs;
 
     public WorkbenchTaskStateChanges(WorkbenchTaskRepository store, WorkbenchTaskLedger ledger,
-            WorkbenchTaskExtensions extensions, WorkbenchPlanChanges plans, WorkbenchTaskJson json) {
+            WorkbenchTaskExtensions extensions, WorkbenchPlanChanges plans, WorkbenchTaskJson json,
+            WorkbenchTaskOutputs outputs) {
         this.store = store;
         this.ledger = ledger;
         this.extensions = extensions;
         this.plans = plans;
         this.json = json;
         this.receipts = new WorkbenchCardReceipts(store, json);
+        this.outputs = outputs;
     }
 
     @Transactional
@@ -100,6 +103,7 @@ public class WorkbenchTaskStateChanges {
         }
         var result = json.array();
         b.task().put("last_update_date", b.now());
+        long cardCount = 0;
         for (int i = 0; i < input.size(); i++) {
             var change = input.get(i);
             WorkbenchTaskJson.only(change, Set.of("type", "data"));
@@ -114,10 +118,14 @@ public class WorkbenchTaskStateChanges {
             if (kind != WorkbenchChangeKind.TASK_UPDATED) {
                 requirePlacement(kind, current, i, input.size());
             }
+            if (kind == WorkbenchChangeKind.STEP_UPDATED && data.get("humanConfirmations") instanceof ArrayNode cards) {
+                cardCount += cards.size();
+                outputs.requireFrameLimit(cardCount);
+            }
             var notice = switch (kind) {
                 case STEP_CARD_HANDLED -> receipts.record(b, data);
                 case GROUP_UPSERT, GROUP_REMOVED -> plans.group(b, kind, data);
-                case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> plans.step(b, kind, data);
+                case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> stepChange(b, kind, data);
                 case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data);
             };
             if (kind == WorkbenchChangeKind.TASK_UPDATED) {
@@ -126,6 +134,16 @@ public class WorkbenchTaskStateChanges {
             result.add(notice);
         }
         return result;
+    }
+
+    private ObjectNode stepChange(WorkbenchPlanChanges.Batch batch, WorkbenchChangeKind kind, ObjectNode data) {
+        ObjectNode notice = plans.step(batch, kind, data);
+        if (data.get("humanConfirmations") instanceof ArrayNode cards) {
+            String stepId = data.path("stepId").textValue();
+            String enteredWait = batch.plan().enteredWait(stepId) ? batch.event() : null;
+            outputs.appendHumanCards(batch, stepId, cards, enteredWait);
+        }
+        return notice;
     }
 
     private void requirePlacement(WorkbenchChangeKind kind, WorkbenchStatus status, int index, int size) {
