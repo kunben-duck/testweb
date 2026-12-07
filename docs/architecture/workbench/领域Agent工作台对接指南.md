@@ -2,7 +2,7 @@
 
 本指南面向负责建单和回报任务进展的领域 Agent 开发者。第 2 节示例 A 创建任务，第 4 节沿用建单回执，依次演示分组、步骤、人工确认和整单完成。首次联调人工确认时，重点看第 4 节的 J、J2、K：发卡、更新同一张卡、记录办理结果并恢复步骤。
 
-适用版本为 `202611/fin_ex_web_v1` 分支的 `613a2336` 提交。下列接口均使用相对路径。
+适用版本为 `202611/fin_ex_web_v1` 分支的 `72ef4e1a` 实现提交。下列接口均使用相对路径。
 
 ## 1　接口与联调约定
 
@@ -129,7 +129,7 @@
 | `task.deleted` | 当前主责 | 单独提交，只传 `requestId`，引用责任人已确认且有效的删除动作。任务须已完成或终止。 |
 | `group.upsert`、`group.removed` | 主责 | 新增传 `groupId`、`title`、`sortOrder`；修改传原 ID 和要调整的名称或排序；移除只传 ID，本批结束时组内须无有效步骤。 |
 | `step.upsert` | 主责 | 新建传 `stepId`、`title`、`sortOrder`、`status`，可附 `groupId`、执行者和计划时间。修改已有步骤时沿用原 ID。 |
-| `step.updated` | 主责或该步本代执行方 | 只更新已有步骤，必须传 `stepId`。执行方可上报状态、状态说明、摘要、完成明细及人工待办。编辑计划或修改执行名单由主责负责。 |
+| `step.updated` | 主责或该步本代执行方 | 只更新已有步骤，必须传 `stepId`。执行方可上报状态、状态说明、摘要、完成明细、步骤结果页及人工待办。编辑计划或修改执行名单由主责负责。 |
 | `step.removed` | 主责 | 只传 `stepId`。可移除无操作历史的 PENDING 步骤，或已 COMPLETED、SKIPPED、TERMINATED 的步骤。 |
 | `step.card_handled` | 该步本代执行名单中的 Agent | 业务产品已完成一张人工卡的办理后，按本轮 `waitEventId` 和 `cardId` 登记逐卡回执。 |
 
@@ -144,6 +144,7 @@
 | `executingAgents` | 该步当代获准执行的业务 Agent 名单。主责在步骤上显式指派；有效授权发生变化前，须先收口该步骤的开放操作。 |
 | `plannedStart`、`plannedEnd` | 分钟级北京时间。可分开改或传 null 清空；修改后仍须满足起止顺序。 |
 | `executionDetails` | 仅在步骤首次从 RUNNING 转为 COMPLETED 时可传。最多 128 项，按业务发生顺序；每项必有非空白 `title`（最多 100 个字符），可有非空白 `result`（最多 1000 个字符）。可省略或传 `[]`。 |
+| `resultUrl` | 可选字符串。步骤首次从 RUNNING 转为 COMPLETED 时可传该步骤的 SaaS 结果页地址，最多 2048 个字符。使用含有效主机名的绝对 HTTPS 地址，避免内嵌账号、口令、令牌或重定向参数。无需展示结果页时省略整个字段。 |
 | `humanConfirmations` | 只用于 `step.updated`。从 RUNNING 进入 WAITING_HUMAN 时可随状态发卡；已处于有效等待轮时可继续补卡或更新未办卡。 |
 
 **分组进展。** 分组只有标识、名称与排序。前端进度由未移除的组内步骤计算：`progress.completed` 为 COMPLETED 的步数，`progress.total` 为有效步骤总数，SKIPPED 计入分母。空组省略 `progress`。
@@ -617,9 +618,9 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 }
 ```
 
-### L　完成步骤并提交执行摘要和执行明细
+### L　完成步骤，提交执行结果和可选的 SaaS 结果页
 
-对账助手将步骤从 `RUNNING` 更新为 `COMPLETED`，同时提交非空 `summary` 和按业务动作顺序排列的 `executionDetails`。前端在步骤详情中分别读取执行摘要和明细，此时任务仍为 `RUNNING`。
+对账助手将步骤从 `RUNNING` 更新为 `COMPLETED`，同时提交非空 `summary` 和按业务动作顺序排列的 `executionDetails`。此时整单仍为 `RUNNING`。本例还通过 `changes[].data.resultUrl` 提供该步骤的 SaaS 结果页。**联调时将 `<SAAS_STEP_RESULT_URL>` 替换为实际的 HTTPS 地址；若没有结果页，直接删除这一行。**
 
 ```json
 {
@@ -635,6 +636,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
         "stepId": "s-check",
         "status": "COMPLETED",
         "summary": "银行流水已匹配，登记号 J17，差额已核实。",
+        "resultUrl": "<SAAS_STEP_RESULT_URL>",
         "executionDetails": [
           {"title": "匹配收款流水", "result": "银行流水与总账记录已匹配"},
           {"title": "核对登记信息", "result": "在途款登记号 J17 已核实"}
@@ -655,6 +657,18 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
   "feedSeq": "12"
 }
 ```
+
+**前端如何读取。** 完成回执用于更新版本。前端查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process`，在响应顶层读取 `resultUrl`。同一次查询加上 `?include=humanConfirmations` 还可读取人工待办与历史。下面只摘录与结果页相关的响应字段。
+
+```json
+{
+  "stepId": "s-check",
+  "status": "COMPLETED",
+  "resultUrl": "<SAAS_STEP_RESULT_URL>"
+}
+```
+
+前端用该值显示独立的“查看步骤结果”卡片，与人工待办、执行摘要和历史记录并列。完成时省略 `resultUrl`，步骤详情就省略此字段，前端也不展示结果卡。
 
 ### M　主责上报整单完成
 
@@ -858,6 +872,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 400 | `INVALID_visibleUserIds`、`INVALID_OBJECT_REQUIRED`、`INVALID_data` | 检查受众数组非空、每张卡及其 `data` 均为对象。展示数据中的键、文本或嵌套深度未通过校验时返回 `INVALID_data`。 |
 | 400 | `INVALID_waitEventId`、`INVALID_receiptId`、`INVALID_handledAt`、`INVALID_handledBy`、`INVALID_resultSummary` | 检查办理回执的必填标识、时间和可选值。卡片项中多传服务端推导的 `waitEventId` 也返回 `INVALID_waitEventId`。 |
 | 400 | `INVALID_TENANT_ID`、`INVALID_SCHEMA_REQUIRED`、`INVALID_UNREGISTERED_FIELD` | 独立建单缺少可解析的租户归属或所传租户无效时，填写企业 SDK 实际使用的 `tenantId`。提交非空扩展前核对该租户、应用的字典及字段登记。 |
+| 400 | `INVALID_resultUrl` | 已传结果页字段，但值为空、超过长度限制或未通过地址校验。请替换示例占位符；没有结果页时省略整个字段。 |
 | 400 | `INVALID_status`、`INVALID_INITIAL_STATUS`、`INVALID_PLAN_TIME`、`INVALID_PLAN_INTERVAL` | 分组不接受 `status`。任务初态为 `PENDING`，步骤初态可为 `PENDING` 或 `RUNNING`。计划时间采用北京时间分钟格式，结束不得早于开始。 |
 | 400 | `INVALID_MIXED_BATCH` | 同一请求混入 `changes` 和 `frames`。业务变化用状态批，执行正文和尾帧用输出批。 |
 | 403 | `TASK_ACCESS_DENIED` | 核对 CHAT 凭据与原 Run、应用、用户、主责的绑定，或核对上报权限。主责发人工卡也须受指派执行该步。卡片受众含任务外用户同样被拒绝。 |
@@ -867,6 +882,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 409 | `STALE_TASK_VERSION`、`STALE_ASSIGNMENT` | 刷新任务版本并核实当前指派。仅在仍有授权且变更仍适用时，使用最新版本提交新的业务请求。 |
 | 409 | `HUMAN_CONFIRMATIONS_NOT_IN_WAIT`、`HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT` | 前者表示步骤未进入有效等待轮。后者表示同一批内的操作无法保持明确轮次或授权，例如发卡后又退出等待、改变该步有效执行授权。分开提交各轮和授权变更。 |
 | 409 | `HUMAN_CARD_ALREADY_HANDLED`、`CARD_RECEIPT_CONFLICT`、`CARD_RECEIPT_UNAVAILABLE` | 已办卡不能再改卡面。新事件重复确认同一卡或复用本任务回执号会冲突。卡片未形成有效等待、已撤回或来源授权失效时，核实步骤、原等待轮与卡片 ID。 |
+| 409 | `RESULT_URL_NOT_AT_COMPLETION`、`EXECUTION_DETAILS_NOT_AT_COMPLETION` | 结果页和执行明细只能在首次完成步骤时填写。步骤完成后无法补写。请求完成时，服务先检查步骤状态、摘要和开放操作。 |
 | 409 | `INVALID_TRANSITION`、`STEP_NOT_SETTLED`、`TASK_NOT_SETTLED` | 核实当前状态允许迁移。完成步骤前补齐摘要并结束开放操作。整单完成被拒时使用两组阻塞 ID 核实。 |
 | 409 | `GROUP_NOT_EMPTY`、`PLAN_ITEM_REMOVED` | 移走组内有效步骤后再移除分组。已移除的计划项 ID 不可复用。 |
 | 409 | `FRAME_GAP`、`OPERATION_MISMATCH`、`OPERATION_CLOSED` | 缺帧时按回执的 `expectedFrameNo` 补齐原批。核实操作所属步骤、上报人及指派版本，已封口的操作不可追加新帧。 |
