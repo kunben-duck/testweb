@@ -180,6 +180,10 @@ public class WorkbenchTaskQueries {
         var result = json.object().put("scope", step == null ? "TASK" : "STEP");
         if (step != null) {
             result.put("stepId", step).put("summary", (String)scope.get("summary"));
+            if ("COMPLETED".equals(scope.get("status")) && scope.get("result_url") instanceof String url
+                    && WorkbenchStepCards.trusted(url)) {
+                result.put("resultUrl", url);
+            }
             if (scope.get("execution_details_json") instanceof String details) {
                 result.set("executionDetails", json.parse(details));
             }

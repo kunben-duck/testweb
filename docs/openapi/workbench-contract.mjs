@@ -30,6 +30,9 @@ const change = (type, data) => obj({ type: enums(type), data });
 const executionDetails = { ...arr(obj({
   title:{...text,pattern:'\\S',maxLength:100}, result:{...text,pattern:'\\S',maxLength:1000}
 },['title'])), maxItems:128, description:'首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。' };
+const resultUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)',
+  description:'步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
+const atCompletion = {required:['status'],properties:{status:enums('COMPLETED')}};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000}}, ['stepId','waitEventId','cardId','receiptId']);
 const confirmationBase = {cardId:id, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
@@ -45,7 +48,7 @@ const historyConfirmation = one(
   obj({...readOnlyCard, status:enums('HANDLED'), handledAt:date, handledBy:id, resultSummary:str},requiredHistory),
   obj({...readOnlyCard, status:enums('WITHDRAWN','CLOSED_UNCONFIRMED')},requiredHistory));
 const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,maxLength:8192}), groupId:nullable(id), sortOrder:integer, status:stepStatus,
-  executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, ...plan };
+  executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, resultUrl, ...plan };
 const baseCard = { type: enums('workbench.step_card'), cardId: id };
 const audience = nonempty(id);
 const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
@@ -68,7 +71,9 @@ const schema = {
   Change: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
     change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
     change('group.removed',obj({groupId:id})), ...['step.upsert','step.updated'].map(t => change(t,{
-      ...obj(stepPatch,['stepId']), anyOf:[{not:{required:['executionDetails']}},{required:['status'],properties:{status:enums('COMPLETED')}}]
+      ...obj(stepPatch,['stepId']), anyOf:[
+        {not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}},atCompletion
+      ]
     })),
     change('step.removed',obj({stepId:id})), change('step.card_handled',receipt)),
   StateBatch: obj({kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive,
@@ -104,7 +109,7 @@ const schema = {
     finishedAt:nullable(date),parts:arr(ref('Part'))}, ['operationId','status','content','startedAt','parts']),
   TaskProcess:obj({scope:enums('TASK'),...process}),
   HumanConfirmations:obj({pending:arr(pendingConfirmation),history:page('items',historyConfirmation)}),
-  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),executionDetails,humanConfirmations:ref('HumanConfirmations'),...process},
+  StepProcess:obj({scope:enums('STEP'),stepId:id,...wait,summary:nullable(str),executionDetails,resultUrl,humanConfirmations:ref('HumanConfirmations'),...process},
     ['scope','stepId','status','stepVersion','summary',...Object.keys(process)]),
   PublicChange:{...obj({type:id,objectId:id,
     data:obj({groupId:nullable(id),title:text,sortOrder:integer,status:stepStatus,summary:nullable(str),waitEventId:id},[]),
@@ -146,6 +151,7 @@ function operation(path, method, operationId, summary, description, parameters, 
 }
 const created = [tx[1],tx[16]], sync = tx.filter(t=>t.request.kind), createAcks = examplesFor(created,'response');
 const [invalidTenantHeader, invisibleTask] = blocks(sections.acceptance);
+const [completedWithResult, completedWithResultAck] = blocks(sections['step-result-url']);
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
@@ -153,9 +159,9 @@ operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','租�
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
     400:{$ref:'#/components/responses/MachineBadRequest'}},[403,409]);
 operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','先在网关租户内定位任务，再查状态或输出批幂等键。跨租户与不存在均返回 404，不泄露旧 ACK 或水位。同租户原批可取原 ACK；新批仍核验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[tenantHeader],
-  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest}),
+  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
-    terminated:terminatedAck,deleted:deletedAck,handled:handledAck,...alternativeAcks}),
+    terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,...alternativeAcks}),
     400:{$ref:'#/components/responses/MachineBadRequest'},
     404:response('任务不存在或不属于网关租户；不返回旧 ACK 或版本。',
       obj({code:enums('TASK_RESOURCE_NOT_FOUND')}),{invisibleTask})},[403,409,413]);
@@ -169,11 +175,14 @@ get('/v1/chat/tasks','listWorkbenchTasks','查询我的任务','在成员范围�
 get(task,'getWorkbenchTask','读取任务基线','任务 feed 和步骤水位属于不同范围。include 可在同一快照带回任务级过程。',
   [p('include',enums('taskProcess'))],ref('Task'),reads.detail);
 get(task+'/process','getWorkbenchTaskProcess','任务级过程','按 startedAt、operationId 稳定分页。',pagination,ref('TaskProcess'),reads.taskProcess);
-get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。',
+get(task+'/steps/{stepId}/process','getWorkbenchStepProcess','步骤过程与本轮等待','同一快照的授权 Parts。完成回调若有可信结果链接，在每页顶层返回 resultUrl，缺省时不返回字段。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。',
   [...pagination,p('include',enums('humanConfirmations')),p('confirmationCursor',text),
     p('confirmationLimit',{type:'integer',minimum:1,maximum:200,default:50})],ref('StepProcess'),reads.stepProcess);
 paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.humanConfirmations = {
   summary:'同轮两张卡，已办卡只读，待办卡可办理',value:confirmationsPage
+};
+paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.completedWithResult = {
+  summary:'提供了结果链接的已完成步骤',value:reads.stepProcessWithResult
 };
 paths[task+'/steps/{stepId}/process'].get.responses[200].content['application/json'].examples.completedWithoutStream = {
   summary:'没有流式操作也可以有业务动作明细（独立示例）',

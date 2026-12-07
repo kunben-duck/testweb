@@ -111,6 +111,17 @@ def validate_edition(path):
         for kind in ("step.updated", "step.upsert"):
             data = {"stepId": "s1", "status": "COMPLETED", "executionDetails": [{"title": "核对"}]}
             change.validate({"type": kind, "data": data})
+            link = "https://finance.example.invalid/reviews/J17"
+            complete = {"stepId": "s1", "status": "COMPLETED", "summary": "复核完成"}
+            for fields in ({}, {"resultUrl": link}, {"resultUrl": link, "executionDetails": []}):
+                change.validate({"type": kind, "data": {**complete, **fields}})
+            for invalid_url in (None, {}, "", "/relative", "http://finance.example.invalid/",
+                                "https://reviewer@finance.example.invalid/", link + "x" * 2049):
+                if change.is_valid({"type": kind, "data": {**complete, "resultUrl": invalid_url}}):
+                    raise ValueError(f"{kind} accepts an invalid resultUrl: {invalid_url!r}")
+            for status in ({}, {"status": "RUNNING"}):
+                if change.is_valid({"type": kind, "data": {"stepId": "s1", "resultUrl": link, **status}}):
+                    raise ValueError(f"{kind} accepts resultUrl without completion")
             for invalid in [{"status": "RUNNING"}, {"executionDetails": None}, {"executionDetails": [{}]},
                             {"executionDetails": [{"title": " "}]}, {"executionDetails": [{"title": "核对", "other": 1}]}]:
                 if change.is_valid({"type": kind, "data": {**data, **invalid}}):
@@ -127,6 +138,11 @@ def validate_edition(path):
             raise ValueError("Invalid handling receipt accepted")
         if change.is_valid({"type": "step.updated", "data": {"stepId": "非机读 ID"}}):
             raise ValueError("stepId must be a machine identifier")
+    if "StepProcess" in schemas:
+        route = "/v1/chat/tasks/{taskId}/steps/{stepId}/process"
+        examples = spec["paths"][route]["get"]["responses"]["200"]["content"]["application/json"]["examples"]
+        assert examples["completedWithResult"]["value"]["resultUrl"] == "https://finance.example.invalid/reviews/J17"
+        assert "resultUrl" not in examples["completedWithoutStream"]["value"]
     if "HumanConfirmations" in schemas:
         validate_confirmations(spec, schemas)
     if "x-workbench-websocket" in spec:
@@ -143,7 +159,9 @@ def validate_edition(path):
         notice.validate({"type":"task.updated","objectId":"t","data":{"title":"新标题"},"refresh":True})
         receipt_notice = {"type": "step.card_handled", "objectId": "s", "refresh": True}
         notice.validate(receipt_notice)
-        for bad in [{**receipt_notice, "data": {"summary": "private"}},
+        for bad in [{"type": "step.updated", "objectId": "s", "refresh": True,
+                     "data": {"status": "COMPLETED", "resultUrl": "https://finance.example.invalid/reviews/J17"}},
+                    {**receipt_notice, "data": {"summary": "private"}},
                     {"type": "step.card_handled", "objectId": "s"},
                     {"type":"task.updated","objectId":"t","executorsChanged":True},
                     {"type":"step.updated","objectId":"s","data":{"executingAgents":[]}}]:

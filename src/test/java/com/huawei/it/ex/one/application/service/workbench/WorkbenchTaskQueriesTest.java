@@ -103,6 +103,41 @@ class WorkbenchTaskQueriesTest {
     }
 
     @Test
+    void completedStepResultUrlIsIndependentOfOperationsAndConfirmationOptions() {
+        String url = "https://finance.example.invalid/results/42";
+        var completed = args("status", "COMPLETED", "result_url", url, "step_version", 4L, "last_output_seq", 0L);
+        when(db.step(anyMap())).thenReturn(completed);
+        when(db.feedHead(anyMap())).thenReturn(12L);
+
+        var process = queries.process(u, "T", "s", null, 1);
+        assertThat(process.path("operations")).isEmpty();
+        assertThat(process.path("resultUrl").textValue()).isEqualTo(url);
+        assertThat(queries.stepProcess(u, "T", "s", page(null)).path("resultUrl").textValue()).isEqualTo(url);
+
+        properties.setSigningKey("s".repeat(32));
+        var a = args("operation_id", "o1", "status", "COMPLETED", "started_at", t0);
+        var b = args("operation_id", "o2", "status", "COMPLETED", "started_at", t0.plusSeconds(1));
+        when(db.operations(anyMap())).thenReturn(List.of(a, b), List.of(b));
+        String cursor = queries.process(u, "T", "s", null, 1).required("nextCursor").textValue();
+        assertThat(queries.process(u, "T", "s", cursor, 1).required("resultUrl").textValue()).isEqualTo(url);
+    }
+
+    @Test
+    void incompleteLegacyOrUntrustedResultsAreOmittedAndTaskMembershipIsRequired() {
+        when(db.feedHead(anyMap())).thenReturn(12L);
+        for (var row : List.of(args("status", "RUNNING", "result_url", "https://finance.example.invalid/result"),
+                args("status", "COMPLETED"), args("status", "COMPLETED", "result_url", " "),
+                args("status", "COMPLETED", "result_url", "http://finance.example.invalid/result"))) {
+            when(db.step(anyMap())).thenReturn(row);
+            assertThat(queries.process(u, "T", "s", null, 50).has("resultUrl")).isFalse();
+        }
+        clearInvocations(db);
+        when(db.feedHead(anyMap())).thenReturn(null);
+        assertThatThrownBy(() -> queries.process(u, "T", "s", null, 50)).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        verify(db, never()).step(anyMap());
+    }
+
+    @Test
     void confirmationHistoryHasItsOwnAuthorizedCursorAndReadOnlyCardProjection() {
         properties.setSigningKey("s".repeat(32));
         when(db.feedHead(anyMap())).thenReturn(21L);

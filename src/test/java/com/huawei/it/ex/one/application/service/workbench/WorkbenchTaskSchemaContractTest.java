@@ -14,6 +14,7 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.core.Parser;
 
 import java.io.IOException;
@@ -107,12 +108,46 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     @Test
+    void stepResultUrlUpgradeOnlyAddsANullableColumn() throws Exception {
+        String column = "fin_ex_wb_task_step_t.result_url";
+        String comment = statements(Files.readString(INSTALL)).stream()
+                .filter(sql -> sql.startsWith("COMMENT ON COLUMN " + column + " IS ")).findFirst().orElseThrow();
+        assertThat(statements(Files.readString(DB.resolve("incremental-20261207-workbench-step-result-url.sql"))))
+                .containsExactly("BEGIN", "ALTER TABLE fin_ex_wb_task_step_t ADD COLUMN IF NOT EXISTS result_url TEXT",
+                        comment, "COMMIT");
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
+    void resultUrlUpgradePreservesExistingStepsAndCanBeReapplied() throws Exception {
+        String upgrade = Files.readString(DB.resolve("incremental-20261207-workbench-step-result-url.sql"));
+        try (var db = new WorkbenchMonthlyClosePostgresFixture();
+                var connection = db.dataSource.getConnection(); var sql = connection.createStatement()) {
+            sql.execute("CREATE TEMPORARY TABLE fin_ex_wb_task_step_t (step_id VARCHAR(128) PRIMARY KEY)");
+            sql.execute("INSERT INTO fin_ex_wb_task_step_t VALUES ('old'),('linked')");
+            sql.execute(upgrade);
+            sql.execute("UPDATE fin_ex_wb_task_step_t SET result_url='https://example.org/report' WHERE step_id='linked'");
+            sql.execute(upgrade);
+            try (var rows = sql.executeQuery("SELECT step_id,result_url FROM fin_ex_wb_task_step_t ORDER BY step_id")) {
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getString(1)).isEqualTo("linked");
+                assertThat(rows.getString(2)).isEqualTo("https://example.org/report");
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getString(1)).isEqualTo("old");
+                assertThat(rows.getString(2)).isNull();
+                assertThat(rows.next()).isFalse();
+            }
+        }
+    }
+
+    @Test
     void everyColumnMatchesThePhysicalDictionaryIncludingAuditNullabilityAndDefaults() throws IOException {
         var expected = dictionary();
         var tables = definitions(Files.readString(INSTALL));
         assertThat(tables.keySet()).hasSize(13).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
-        assertThat(expected.get(WB + "_step_t")).hasSize(21).containsEntry("execution_details_json", "TEXT");
+        assertThat(expected.get(WB + "_step_t")).hasSize(22)
+                .containsEntry("execution_details_json", "TEXT").containsEntry("result_url", "TEXT");
         assertThat(expected.get(WB + "_event_t")).hasSize(9);
         String sql = Files.readString(INSTALL);
         for (var table : tables.entrySet()) {

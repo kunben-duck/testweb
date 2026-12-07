@@ -40,7 +40,7 @@ final class WorkbenchPlanChanges {
     }
 
     static final Set<String> STEP_FIELDS = Set.of("stepId", "groupId", "title", "sortOrder", "status", "description",
-            "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd", "executionDetails");
+            "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd", "executionDetails", "resultUrl");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskJson json;
 
@@ -162,17 +162,33 @@ final class WorkbenchPlanChanges {
                 throw WorkbenchTaskJson.conflict("STEP_NOT_SETTLED");
             }
         }
-        captureExecutionDetails(row, data);
+        captureCompletionResult(row, data);
         WorkbenchSnapshotFields.transition(row, data, true, batch.now());
     }
 
-    private static void captureExecutionDetails(Map<String, Object> row, JsonNode data) {
-        if (!data.has("executionDetails")) {
+    private static void captureCompletionResult(Map<String, Object> row, JsonNode data) {
+        boolean hasDetails = data.has("executionDetails");
+        boolean hasUrl = data.has("resultUrl");
+        if (!hasDetails && !hasUrl) {
             return;
         }
         if (!"RUNNING".equals(row.get("status")) || !"COMPLETED".equals(data.path("status").textValue())) {
-            throw WorkbenchTaskJson.conflict("EXECUTION_DETAILS_NOT_AT_COMPLETION");
+            String reason = hasDetails ? "EXECUTION_DETAILS_NOT_AT_COMPLETION" : "RESULT_URL_NOT_AT_COMPLETION";
+            throw WorkbenchTaskJson.conflict(reason);
         }
+        if (hasUrl) {
+            String url = WorkbenchTaskJson.text(data, "resultUrl", 2048);
+            if (!WorkbenchStepCards.trusted(url)) {
+                throw WorkbenchTaskJson.bad("resultUrl");
+            }
+            row.put("result_url", url);
+        }
+        if (hasDetails) {
+            captureExecutionDetails(row, data);
+        }
+    }
+
+    private static void captureExecutionDetails(Map<String, Object> row, JsonNode data) {
         var details = WorkbenchTaskJson.items(data, "executionDetails", 128);
         for (var action : details) {
             WorkbenchTaskJson.only(action, Set.of("title", "result"));
@@ -192,7 +208,7 @@ final class WorkbenchPlanChanges {
         }
         b.requireReporter(kind, row == null ? null : WorkbenchSnapshotFields.step(row, json));
         var keys = data.fieldNames();
-        Set<String> allowed = Set.of("stepId", "status", "statusDescription", "summary", "executionDetails");
+        Set<String> allowed = Set.of("stepId", "status", "statusDescription", "summary", "executionDetails", "resultUrl");
         while (keys.hasNext()) {
             if (!allowed.contains(keys.next())) {
                 throw WorkbenchTaskJson.denied();

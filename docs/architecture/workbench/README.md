@@ -13,13 +13,15 @@
 | 对照完整请求、回执和订阅 | [Markdown 数据流](agent-task-dataflow.md) · [离线 HTML](agent-task-dataflow.html) |
 | 对照普通聊天 | [前端集成](../../frontend-integration.md) · [Agent 转发](../../agent-runtime-forwarding.md) |
 
-主表 39 列、步骤表 21 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。机器身份只取网关注入的单个 `X-Tenant-Id`，值须匹配 `^[A-Za-z0-9_.-]{1,128}$`；非法返回 `400 INVALID_TENANT_HEADER`。不需要 MachineGrant 或调用方的应用、用户、Agent 委托名单。租户隔离先于旧 ACK 查询，跨租户任务与不存在均为 404。业务指派、版本和 CHAT 原 Run 凭据仍须核验。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
+主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。机器身份只取网关注入的单个 `X-Tenant-Id`，值须匹配 `^[A-Za-z0-9_.-]{1,128}$`；非法返回 `400 INVALID_TENANT_HEADER`。不需要 MachineGrant 或调用方的应用、用户、Agent 委托名单。租户隔离先于旧 ACK 查询，跨租户任务与不存在均为 404。业务指派、版本和 CHAT 原 Run 凭据仍须核验。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 
 已部署旧工作台的环境，先由 DBA 在维护窗口执行[步骤执行明细增量 DDL](../../../src/main/resources/db/incremental-20261203-workbench-step-execution-details.sql)，再部署服务。新建环境直接用最新建表脚本。等所有实例支持后，Agent 再启用 executionDetails。
 
 已有工作台的环境先执行[人工确认卡增量 DDL 与回填](../../../src/main/resources/db/incremental-20261207-workbench-human-cards.sql)，再发布服务。滚动升级结束后重跑该脚本，补齐旧实例在切换期间收到的卡片。全部实例支持新协议后再启用 Agent 逐卡回执和前端人工确认卡列表。旧卡可从卡面和等待事件还原；已结束的卡缺少业务回执时显示“办理结果未确认”。
+
+已有环境发布步骤结果链接前，先执行[结果链接增量 DDL](../../../src/main/resources/db/incremental-20261207-workbench-step-result-url.sql) 添加可空列 `fin_ex_wb_task_step_t.result_url`。脚本可重复执行。历史步骤保持空值，无需回填。待所有实例升级后，再启用 Agent 回调中的 `resultUrl`。
 
 ## 修改与验证
 

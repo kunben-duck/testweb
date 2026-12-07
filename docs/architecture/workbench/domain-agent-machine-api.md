@@ -237,7 +237,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | `group.upsert` | 整单主责 | `groupId` 必填。新建还必填 `title`（非空白≤100）和 `sortOrder`（非负 32 位整数）；更新同一 ID，仅传要变的标题或顺序。分组没有独立状态。 |
 | `group.removed` | 整单主责 | 只传必填 `groupId`。批结束时必须不再有未移除步骤归属该组；可在同批把步骤移走或合法移除，不会级联删除。 |
 | `step.upsert` | 整单主责 | `stepId` 必填。新步骤还必填 `title, sortOrder, status`；初始状态仅 PENDING 或 RUNNING。已有步骤按补丁更新，字段见下表。 |
-| `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails`，不能改组、排序或给自己授权。 |
+| `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails/resultUrl`，不能改组、排序或给自己授权。 |
 | `step.removed` | 整单主责 | 只传必填 `stepId`。仅可移除无执行历史的 PENDING 步骤，或 COMPLETED、TERMINATED、SKIPPED 步骤。移除不等于跳过。被移除的组或步骤 ID 不能重新 upsert。 |
 | `step.card_handled` | 该步骤当前明确指派的执行方 | 必填 `stepId/waitEventId/cardId/receiptId`；可选 `handledAt/handledBy/resultSummary`。业务产品确认一张卡已办理后登记回执。每张卡独立办结，其他卡及步骤状态可继续等待。 |
 
@@ -251,6 +251,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | description / statusDescription | string 或 null | 可省略 | 步骤说明 / 状态原因，各≤8192。 |
 | summary | string 或 null | 可省略 | 步骤独立摘要，≤65536。申请转 COMPLETED 时必须已有或同时给出非空白摘要，不能拿操作正文替代。 |
 | executionDetails | object 数组 | 可省略；新建不可传 | 仅本步首次 RUNNING → COMPLETED 时可传。最多 128 项，按业务动作顺序；每项只含非空白字符串 title（必填≤100 个 Unicode 码点）和 result（可选≤1000 个码点）。未传或 [] 不显示列表。错误类型、null 或非法项返回 400，整批不提交。 |
+| resultUrl | string | 可省略；新建不可传 | 本步首次 RUNNING → COMPLETED 时可写入的可信 HTTPS 结果页链接，最多 2048 个 Unicode 码点；与 executionDetails 独立。首次完成时非法返回 400 INVALID_resultUrl，其他时机写入返回 409 RESULT_URL_NOT_AT_COMPLETION。见[带链接的原始 JSON](workbench-task-redesign.md#step-result-url)。 |
 | plannedStart / plannedEnd | string 或 null | 可省略 | 北京时间到分钟，语义同任务计划时间。 |
 
 ### 3.2 状态枚举和流转限制

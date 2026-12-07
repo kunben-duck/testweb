@@ -137,6 +137,10 @@
     </form>
     <p id="stepNotice" role="status" class="hint"></p>
     <div id="stepResults" hidden>
+      <section id="stepResultCard" class="list-item step-result" hidden>
+        <h3>步骤完成结果</h3>
+        <div id="stepResultLink"></div>
+      </section>
       <section>
         <h3>当前待办</h3>
         <div id="pendingConfirmations" class="list"></div>
@@ -146,7 +150,25 @@
         <div id="confirmationHistory" class="list"></div>
         <nav class="button-row" aria-label="历史记录翻页">
           <button id="previousConfirmationPage" type="button" disabled>上一页</button>
+          <span id="confirmationPageNumber" class="item-meta"></span>
           <button id="nextConfirmationPage" type="button" disabled>下一页</button>
+        </nav>
+      </section>
+      <section>
+        <h3>执行摘要</h3>
+        <p id="stepSummary" class="process-text"></p>
+      </section>
+      <section id="executionDetailsSection" hidden>
+        <h3>执行动作</h3>
+        <ol id="executionDetails"></ol>
+      </section>
+      <section>
+        <h3>历史执行操作</h3>
+        <div id="stepOperations" class="list"></div>
+        <nav class="button-row" aria-label="执行操作翻页">
+          <button id="previousOperationPage" type="button" disabled>上一页</button>
+          <span id="operationPageNumber" class="item-meta"></span>
+          <button id="nextOperationPage" type="button" disabled>下一页</button>
         </nav>
       </section>
     </div>

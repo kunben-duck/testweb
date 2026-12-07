@@ -365,18 +365,31 @@ class WorkbenchWriteTransactionTest {
         String id = runningStep();
         String finish = """
                 {"type":"step.upsert","data":{"stepId":"s1","status":"COMPLETED","summary":"Done",
-                 "executionDetails":[{"title":"Check"},{"title":"Post","result":"J17"}]}}""";
+                 "resultUrl":"https://finance.example/reports/J17","executionDetails":[{"title":"Check"},{"title":"Post","result":"J17"}]}}""";
         String query = "SELECT execution_details_json FROM fin_ex_wb_task_step_t WHERE task_id=?";
+        String linkQuery = "SELECT result_url FROM fin_ex_wb_task_step_t WHERE task_id=?";
         String invalid = "{\"type\":\"group.removed\",\"data\":{\"groupId\":\"missing\"}}";
         assertThatThrownBy(() -> sync(id, batch("finish", 2, finish, invalid))).hasMessage("TASK_RESOURCE_NOT_FOUND");
         assertThat(value(query, id)).isNull();
+        assertThat(value(linkQuery, id)).isNull();
         assertThat(value("SELECT status FROM fin_ex_wb_task_step_t WHERE task_id=?", id)).isEqualTo("RUNNING");
         sync(id, batch("finish", 2, finish));
         sync(id, batch("finish", 2, finish));
+        assertThatThrownBy(() -> sync(id, batch("finish", 2, finish.replace("/reports/J17", "/reports/other"))))
+                .hasMessage("EVENT_CONFLICT");
         assertThatThrownBy(() -> sync(id, batch("amend", 3, finish.replace("J17", "J18"))))
                 .hasMessage("EXECUTION_DETAILS_NOT_AT_COMPLETION");
         sync(id, batch("rename", 3, "{\"type\":\"step.updated\",\"data\":{\"stepId\":\"s1\",\"title\":\"Archived\"}}"));
         assertThat(json.parse(value(query, id))).isEqualTo(json.read(finish).at("/data/executionDetails"));
+        assertThat(value(linkQuery, id)).isEqualTo("https://finance.example/reports/J17");
+        String legacy = runningStep();
+        sync(legacy, batch("legacy", 2, """
+                {"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"Done"}}"""));
+        assertThat(value(linkQuery, legacy)).isNull();
+        String addedLater = """
+                {"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","resultUrl":"https://finance.example/later"}}""";
+        assertThatThrownBy(() -> sync(legacy, batch("amend", 3, addedLater))).hasMessage("RESULT_URL_NOT_AT_COMPLETION");
+        assertThat(value(linkQuery, legacy)).isNull();
     }
 
     @Test

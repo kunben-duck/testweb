@@ -717,6 +717,26 @@
                       }
                     ]
                   }
+                },
+                "completedWithResult": {
+                  "value": {
+                    "kind": "STATE_CHANGE",
+                    "eventId": "complete-review",
+                    "agentId": "close-lead",
+                    "assignmentVersion": "1",
+                    "expectedTaskVersion": "3",
+                    "changes": [
+                      {
+                        "type": "step.updated",
+                        "data": {
+                          "stepId": "s-review",
+                          "status": "COMPLETED",
+                          "summary": "凭证已复核",
+                          "resultUrl": "https://finance.example.invalid/reviews/J17"
+                        }
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -844,6 +864,14 @@
                   "handled": {
                     "value": {
                       "eventId": "confirm-card-a",
+                      "taskVersion": "4",
+                      "assignmentVersion": "1",
+                      "feedSeq": "6"
+                    }
+                  },
+                  "completedWithResult": {
+                    "value": {
+                      "eventId": "complete-review",
                       "taskVersion": "4",
                       "assignmentVersion": "1",
                       "feedSeq": "6"
@@ -2045,6 +2073,14 @@
                     "maxItems": 128,
                     "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
                   },
+                  "resultUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                    "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+                  },
                   "plannedStart": {
                     "type": "string",
                     "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -2065,8 +2101,17 @@
                 "anyOf": [
                   {
                     "not": {
-                      "required": [
-                        "executionDetails"
+                      "anyOf": [
+                        {
+                          "required": [
+                            "executionDetails"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "resultUrl"
+                          ]
+                        }
                       ]
                     }
                   },
@@ -2203,6 +2248,14 @@
                     "maxItems": 128,
                     "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
                   },
+                  "resultUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                    "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+                  },
                   "plannedStart": {
                     "type": "string",
                     "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -2223,8 +2276,17 @@
                 "anyOf": [
                   {
                     "not": {
-                      "required": [
-                        "executionDetails"
+                      "anyOf": [
+                        {
+                          "required": [
+                            "executionDetails"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "resultUrl"
+                          ]
+                        }
                       ]
                     }
                   },

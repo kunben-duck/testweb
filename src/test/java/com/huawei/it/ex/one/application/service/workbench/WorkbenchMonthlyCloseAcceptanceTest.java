@@ -137,6 +137,45 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     @Test
+    void completedStepResultLinkCoexistsWithExecutionAndConfirmationHistory() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            f = fixture;
+            ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            caller = f.caller("demo");
+            task = f.app.getBean(WorkbenchTaskCreation.class).create(caller, f.request("01")).response().required("taskId").asText();
+            ingress.sync(caller, task, f.request("03"));
+            submitCards("wait-1", "invoice");
+            for (String tx : List.of("07", "10", "11")) ingress.sync(caller, task, f.request(tx));
+            var link = "https://finance.example.invalid/vouchers/J17";
+            var finish = f.request("12");
+            ((ObjectNode) finish.at("/changes/0/data")).put("resultUrl", link);
+            var ack = ingress.sync(caller, task, finish);
+            assertThat(ingress.sync(caller, task, finish)).isEqualTo(ack);
+            var member = new AtomicReference<>(ZHOU);
+            var http = WebTestClient.bindToController(new WorkbenchTaskController(
+                    f.app.getBean(WorkbenchTaskQueries.class), f.app.getBean(WorkbenchTaskSessions.class),
+                    new WorkbenchIdentityTrust(member::get), f.app.getBean(WorkbenchTaskLive.class))).build();
+            String steps = "/v1/chat/tasks/" + task + "/steps/";
+            http.get().uri(steps + "s1/process?include=humanConfirmations&limit=1").exchange().expectStatus().isOk()
+                    .expectBody().jsonPath("$.resultUrl").isEqualTo(link).jsonPath("$.summary").isNotEmpty()
+                    .jsonPath("$.executionDetails[0].title").isNotEmpty().jsonPath("$.operations[0].operationId").isNotEmpty()
+                    .jsonPath("$.humanConfirmations.history.items[0].cardId").isEqualTo("invoice");
+
+            ingress.sync(caller, task, f.request("13"));
+            var noLink = f.request("14");
+            ((ObjectNode) noLink.at("/changes/0/data")).remove("resultUrl");
+            ingress.sync(caller, task, noLink);
+            ingress.sync(caller, task, f.request("15"));
+            member.set(LIN);
+            http.get().uri(steps + "s1/process").exchange().expectStatus().isOk().expectBody().jsonPath("$.resultUrl").isEqualTo(link);
+            http.get().uri(steps + "s2/process").exchange().expectStatus().isOk().expectBody()
+                    .jsonPath("$.status").isEqualTo("COMPLETED").jsonPath("$.resultUrl").doesNotHaveJsonPath();
+            member.set(new UserContext("demo", "guest", "Guest"));
+            http.get().uri(steps + "s1/process").exchange().expectStatus().isNotFound();
+        }
+    }
+
+    @Test
     void monthlyCloseThroughCommittedCommandsSnapshotsAndPerUserSubscriptions() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             f = fixture;

@@ -497,3 +497,9 @@ section + section {
 #stepDetails .confirmation-fields dt { color: var(--muted); }
 #stepDetails .confirmation-fields dd { margin: 0; }
 #stepDetails .confirmation-fields ul { margin: 0; padding-inline-start: 18px; }
+#stepDetails .step-result { border-inline-start: 3px solid var(--accent); }
+#stepDetails .step-result h3 { margin: 0 0 8px; }
+#stepDetails .step-result a { color: var(--accent-dark); }
+#stepDetails .process-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+#stepDetails ol { padding-inline-start: 24px; }
+#stepDetails li + li { margin-top: 6px; }

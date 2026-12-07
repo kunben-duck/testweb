@@ -145,6 +145,24 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 
 最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 
+### 2.5 步骤完成后的结果链接
+
+Agent 可在步骤首次从 RUNNING 变为 COMPLETED 的状态批中添加 `changes[].data.resultUrl`，指向本步骤的业务结果页。该字段与 `executionDetails` 独立可选。原有完成条件仍适用，包括非空白 `summary` 和本步无开放操作。主责可用 `step.updated` 或 `step.upsert`，该步骤当前受指派的执行者可用 `step.updated`。
+
+例如在 `POST /v1/internal/tasks/{taskId}/sync` 完成一个正在复核的步骤。此例提供结果链接，省略动作明细。
+
+```json
+{"kind":"STATE_CHANGE","eventId":"complete-review","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"3","changes":[{"type":"step.updated","data":{"stepId":"s-review","status":"COMPLETED","summary":"凭证已复核","resultUrl":"https://finance.example.invalid/reviews/J17"}}]}
+```
+
+HTTP 200 的水位回执：
+
+```json
+{"eventId":"complete-review","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
+```
+
+没有结果页时直接省略 `resultUrl`，见[不带链接的完成回调](workbench-task-redesign.md#tx12)。链接最多 2048 个 Unicode 码点，须使用可信的绝对 HTTPS URL。相对路径、URL 内的用户凭据、令牌或跳转参数、显式 null 等非法输入在首次完成时返回 400 `INVALID_resultUrl`。结果链接可供当前任务成员查看，产品页在打开时校验其业务权限。新事件在其他时机补录、改写或清空链接返回 409 `RESULT_URL_NOT_AT_COMPLETION`。原事件原样重发返回原 ACK。WS/SSE 只提示刷新，前端重取步骤过程来读取链接。
+
 ### 4.1 变化通知中的刷新与执行授权
 
 事务 13 提交后，`GET /v1/chat/tasks/{taskId}/events?afterFeedSeq=7&limit=1` 的一页如下。两个变化都要重读，但只有既有 s2 真正换了执行授权。判断依据是执行者 ID 集合或授权代数变化，不是数组顺序或显示名。不能把普通 refresh 当成授权变化，也不能从通知得到执行者名单。

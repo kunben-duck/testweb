@@ -286,6 +286,41 @@ class WorkbenchTaskWorkflowTest {
     }
 
     @Test
+    void resultLinkIsOptionalAndCanOnlyBeReportedByAnAuthorizedAgentAtCompletion() {
+        String id = create.create(caller, createBody()).response().required("taskId").textValue();
+        var plan = batch("plan", "1", """
+                [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"RUNNING",
+                "executingAgents":[{"id":"helper","name":"Helper"}]}}]""");
+        String url = "https://finance.example/reports?caseId=J17";
+        var createWithLink = plan.deepCopy();
+        ((ObjectNode) createWithLink.at("/changes/0/data")).put("resultUrl", url);
+        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(caller, id, createWithLink));
+        sync.sync(caller, id, plan);
+        var done = batch("done", "2", """
+                [{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","summary":"Balanced"}}]""")
+                .put("agentId", "helper");
+        var payload = (ObjectNode) done.at("/changes/0/data");
+        for (String invalid : List.of("http://finance.example/result", "https://user@finance.example/result",
+                "https://finance.example/report?access_token=hidden", "/reports/123", " ", url + "a".repeat(2048))) {
+            payload.put("resultUrl", invalid);
+            assertFault(400, "INVALID_resultUrl", () -> sync.sync(caller, id, done));
+        }
+        payload.putNull("resultUrl");
+        assertFault(400, "INVALID_resultUrl", () -> sync.sync(caller, id, done));
+        payload.put("resultUrl", 123);
+        assertFault(400, "INVALID_resultUrl", () -> sync.sync(caller, id, done));
+        payload.put("resultUrl", url);
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(caller, id, done.deepCopy().put("agentId", "other")));
+        sync.sync(caller, id, done);
+        assertThat(steps.get("s1")).containsEntry("result_url", url);
+        assertThat((String) events.get("done").get("changes_json")).contains("refresh").doesNotContain("resultUrl", url);
+        var late = done.deepCopy().put("eventId", "late").put("expectedTaskVersion", "3");
+        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(caller, id, late));
+        ((ObjectNode) late.at("/changes/0/data")).putNull("resultUrl");
+        assertFault(409, "RESULT_URL_NOT_AT_COMPLETION", () -> sync.sync(caller, id, late));
+    }
+
+    @Test
     void invalidBusinessActionsNeverCompleteTheStepOrConsumeTheEventId() {
         var id = create.create(caller, createBody()).response().required("taskId").textValue();
         sync.sync(caller, id, batch("plan", "1", """

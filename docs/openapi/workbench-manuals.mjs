@@ -34,7 +34,7 @@ const walk = page('月结逐笔核对',overview,summaryTable,
   '12 交接后指派代数从 1 到 2。14 完成两步并不完成整单；15 显式上报才是 V8/F10、s1 S7、s2 S0。',branch,
   '[全量数据流](agent-task-dataflow.md) · [字段字典](monthly-close-fields.md) · [逐行机器样本](monthly-close-example.json)');
 const agent = page('产品与领域 Agent 接入手册','[Agent Swagger](../../openapi/workbench-agent-v1.json) · [总 Swagger](../../openapi/workbench-tasks-v1.json) · [月结样本](monthly-close-example.json)',
-  link(sections.write),link(sections['human-card-receipt']),link(sections.projection), '## 月结写入：每一批的原请求和回执',briefAll(tx.filter(t=>t.endpoint.startsWith('POST /v1/internal/'))),
+  link(sections.write),link(sections['human-card-receipt']),link(sections['step-result-url']),link(sections.projection), '## 月结写入：每一批的原请求和回执',briefAll(tx.filter(t=>t.endpoint.startsWith('POST /v1/internal/'))),
   '## 从真实聊天接收控制',branch,link(sections.confirm),link(sections['control-report']),brief(tx[17]),
   '下游只接受服务端构造的业务上下文，不能依赖自然语言或用户 metadata 授权。START 的目标投递报文：',
   code(tx[17].relatedChatExamples[0]),'CHAT 建单成功后回原 Run 展示的输入与公开输出：',
@@ -43,7 +43,7 @@ const frontend = page('工作台前端：HTTP、WS、SSE 与任务私聊','[前�
   link(sections.read),link(sections['human-confirmations']),link(sections.confirm),'### 来源会话中点击启动',brief(tx[17]),link(sections.live),link(sections.projection),link(sections.retraction),
   '## 展开 s1 后看到的完整授权流','以下为周复核的步骤事件；同一 offset 的无内容刷新示例见前节。跨操作继续上一个步骤序号，不按 operationId 重置。',
   ...tx.slice(0,16).flatMap(t=>t.events).filter(e=>e.details.event.kind==='STEP_OUTPUT').map(code));
-const fields = page('月结字段字典：13 张工作台表','主表 39 列，步骤 21 列。逐表给出键、列、可空性、默认行为和写入时点。新增的人工确认卡表保存按等待轮次归档的卡实例。',
+const fields = page('月结字段字典：13 张工作台表','主表 39 列，步骤 22 列。逐表给出键、列、可空性、默认行为和写入时点。新增的人工确认卡表保存按等待轮次归档的卡实例。',
   link(sections.tables),'[原始 67 项字段说明](workbench-task-fields.md) · [需求逐项映射]('+design+'#mapping)');
 const lifecycle = page('工作台任务生命周期',link(sections.model),'## 同一笔账里的三种结束',
   '06 的 message.completed 只结束 op-check，s1 仍 RUNNING。12 的 step.updated 才结束 s1。14 已有两个 COMPLETED 步骤，整单仍 RUNNING；15 的 task.updated 才结束整单。终止必须经过责任人确认的 Run，Agent 回报后封存开放操作，不能伪造正常尾帧。',
@@ -60,7 +60,7 @@ function htmlTx(t) {
 }
 const html = '<!doctype html>\n<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月结逐笔数据流</title>'+
   '<style>body{font:16px/1.65 system-ui,sans-serif;color:#202a31;max-width:68rem;margin:auto;padding:1.2rem}h1,h2,h3{line-height:1.35}article{border-top:1px solid #aebcb8;padding:1rem 0}a,summary{color:#005a68}summary{cursor:pointer}pre{overflow:auto;background:#f3f6f5;padding:1rem;font-size:.88rem}code{overflow-wrap:anywhere}nav a{display:inline-block;padding:.2rem .45rem}</style><body>'+
-  '<h1>月结账差 1,200 元：逐笔数据流</h1><p>'+esc(overview)+'</p><p>主线用步骤状态回调推进。工作台共 13 表，主表 39 列、步骤 21 列。主线收于 V8/F10，s1 S7、s2 S0。</p>'+
+  '<h1>月结账差 1,200 元：逐笔数据流</h1><p>'+esc(overview)+'</p><p>主线用步骤状态回调推进。工作台共 13 表，主表 39 列、步骤 22 列。主线收于 V8/F10，s1 S7、s2 S0。</p>'+
   '<p><a href="monthly-close-example.json">机器样本</a> · <a href="workbench-task-redesign.md">完整设计</a></p><nav aria-label="事务">'+tx.map(t=>'<a href="#tx'+t.id+'">'+t.id+'</a>').join('')+'</nav>'+
   '<h2>月结主线</h2>'+tx.slice(0,16).map(htmlTx).join('')+'<h2>独立 CHAT 分支</h2><p>'+esc(branch)+'</p>'+tx.slice(16).map(htmlTx).join('')+
   '<h2>读快照与订阅</h2>'+Object.entries(reads).map(([name,data])=>'<details><summary>'+esc(name)+'</summary>'+pre(data)+'</details>').join('')+

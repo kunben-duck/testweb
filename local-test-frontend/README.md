@@ -131,7 +131,12 @@ Referer: http://localhost:8080/fin/ex/
 ## 工作台步骤详情
 
 在联调台顶部打开「工作台步骤详情」，填入用户可见的任务 ID 和步骤 ID。页面使用当前代理登录身份请求
-`GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，同时展示当前待办和可翻页的历史记录。
+`GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。步骤详情展示以下内容。
+
+- 当前待办和只读的历史人工处理卡。历史卡每页最多 20 张，用 `confirmationCursor` 翻页。
+- 执行摘要 `summary`、完成时上报的执行动作 `executionDetails` 和历史执行操作 `operations`。每页最多 20 条操作，用 `cursor` 独立翻页。展开操作可见过程记录，执行动作保留在每一页。
+- 步骤为 `COMPLETED` 且当前用户的响应含有效 HTTPS `resultUrl` 时，显示「查看步骤结果」。点击后在新标签页打开业务结果页，保持原有查询位置。缺少该字段的步骤仍可查看执行记录和人工处理历史。
+
 窗口打开时每 5 秒重查，返回窗口和点击「去办理」时立即复核；权限变化、另一位用户办结或者等待轮次变化后，操作入口会随服务端结果更新。
 
 通过启动参数 `WORKBENCH_CARD_ROUTES` 配置各应用和卡片类型对应的产品 HTTPS 办理页。将示例域名换为实际产品地址：
@@ -142,6 +147,6 @@ WORKBENCH_CARD_ROUTES='{"finance":{"transit-review":"https://finance.example.inv
 
 联调台为该地址添加 `taskId`、`stepId`、`waitEventId`、`cardId` 四个查询参数。产品办理页需按这四个标识定位本人可办的工作项，再用产品自己的登录态核验用户、轮次及卡片，加载表单、办理业务并由 Agent 上报办理回执。
 业务单号 `caseRef` 可以随卡片展示；办理页应通过上述标识在产品侧取得单号，联调台不会把卡片内的业务数据拼进 URL。
-路由配置会发送给浏览器，只填写公开页面地址。未配置的待办保留展示；历史卡始终只读。页面不读取卡片提供的跳转地址，也不向产品转发代理保存的请求头。
+路由配置会发送给浏览器，只填写公开页面地址。未配置的待办保留展示，历史卡始终只读。人工办理入口取自路由配置，步骤结果入口取自响应顶层 `resultUrl`。业务结果页使用产品自身的登录身份。
 
-在此前端目录执行 `node --test` 可校验步骤查询和办理路由。
+在此前端目录执行 `node --test` 可校验步骤结果展示、操作与人工历史翻页、办理路由及权限变化后的刷新。

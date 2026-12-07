@@ -131,7 +131,7 @@
     </select>
     <!-- 读取指定步骤的历史基线，允许回顾移出步骤。入参：taskId、stepId。 -->
     <select id="step" resultType="map">
-        SELECT step_id, summary, status, step_version, last_output_seq, execution_details_json FROM fin_ex_wb_task_step_t
+        SELECT step_id, summary, status, step_version, last_output_seq, execution_details_json, result_url FROM fin_ex_wb_task_step_t
         WHERE task_id = #{taskId} AND step_id = #{stepId}
     </select>
     <sql id="confirmationFields">

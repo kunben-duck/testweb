@@ -898,6 +898,26 @@
                       }
                     ]
                   }
+                },
+                "completedWithResult": {
+                  "value": {
+                    "kind": "STATE_CHANGE",
+                    "eventId": "complete-review",
+                    "agentId": "close-lead",
+                    "assignmentVersion": "1",
+                    "expectedTaskVersion": "3",
+                    "changes": [
+                      {
+                        "type": "step.updated",
+                        "data": {
+                          "stepId": "s-review",
+                          "status": "COMPLETED",
+                          "summary": "凭证已复核",
+                          "resultUrl": "https://finance.example.invalid/reviews/J17"
+                        }
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -1025,6 +1045,14 @@
                   "handled": {
                     "value": {
                       "eventId": "confirm-card-a",
+                      "taskVersion": "4",
+                      "assignmentVersion": "1",
+                      "feedSeq": "6"
+                    }
+                  },
+                  "completedWithResult": {
+                    "value": {
+                      "eventId": "complete-review",
                       "taskVersion": "4",
                       "assignmentVersion": "1",
                       "feedSeq": "6"
@@ -1569,7 +1597,7 @@
         ],
         "operationId": "getWorkbenchStepProcess",
         "summary": "步骤过程与本轮等待",
-        "description": "同一快照的授权 Parts。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。",
+        "description": "同一快照的授权 Parts。完成回调若有可信结果链接，在每页顶层返回 resultUrl，缺省时不返回字段。有完成明细时每页返回同一顶层 executionDetails，按序展示一次；无明细不返回字段。状态通知后重读本接口。展示过程的卡片跨页按数值 outputSeq 应用 UPSERT/REMOVE。办理入口以 humanConfirmations.pending 为准。include=humanConfirmations 返回全部当前可办卡及单独分页的授权历史。confirmationCursor 和 confirmationLimit 仅在该 include 下使用。",
         "x-enterprise-authentication": "复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。",
         "parameters": [
           {
@@ -1815,6 +1843,20 @@
                           "nextCursor": null
                         }
                       }
+                    }
+                  },
+                  "completedWithResult": {
+                    "summary": "提供了结果链接的已完成步骤",
+                    "value": {
+                      "scope": "STEP",
+                      "stepId": "s-review",
+                      "status": "COMPLETED",
+                      "stepVersion": "2",
+                      "summary": "凭证已复核",
+                      "resultUrl": "https://finance.example.invalid/reviews/J17",
+                      "operations": [],
+                      "lastOutputSeq": "0",
+                      "nextCursor": null
                     }
                   },
                   "completedWithoutStream": {
@@ -3579,6 +3621,14 @@
                     "maxItems": 128,
                     "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
                   },
+                  "resultUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                    "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+                  },
                   "plannedStart": {
                     "type": "string",
                     "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -3599,8 +3649,17 @@
                 "anyOf": [
                   {
                     "not": {
-                      "required": [
-                        "executionDetails"
+                      "anyOf": [
+                        {
+                          "required": [
+                            "executionDetails"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "resultUrl"
+                          ]
+                        }
                       ]
                     }
                   },
@@ -3737,6 +3796,14 @@
                     "maxItems": 128,
                     "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
                   },
+                  "resultUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                    "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+                  },
                   "plannedStart": {
                     "type": "string",
                     "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -3757,8 +3824,17 @@
                 "anyOf": [
                   {
                     "not": {
-                      "required": [
-                        "executionDetails"
+                      "anyOf": [
+                        {
+                          "required": [
+                            "executionDetails"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "resultUrl"
+                          ]
+                        }
                       ]
                     }
                   },
@@ -5752,6 +5828,14 @@
             },
             "maxItems": 128,
             "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
+          },
+          "resultUrl": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+            "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
           },
           "humanConfirmations": {
             "$ref": "#/components/schemas/HumanConfirmations"

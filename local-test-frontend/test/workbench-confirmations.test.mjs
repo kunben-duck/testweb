@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { confirmationPath, productActionUrl } from "../public/workbench-confirmations.js";
+import { readFileSync } from "node:fs";
+import { bindStepDetails, confirmationPath, productActionUrl } from "../public/workbench-confirmations.js";
 
 const routes = { finance: { review: "https://finance.example.invalid/check" } };
 const step = { taskId: "task-1", stepId: "s1" };
@@ -8,12 +9,14 @@ const card = { appId: "finance", cardType: "review", cardId: "a", waitEventId: "
   data: { caseRef: "private-17", url: "https://elsewhere.invalid" } };
 const snapshot = { status: "WAITING_HUMAN", waitEventId: "w1" };
 
-test("step detail uses the separate history cursor including when the token has special characters", () => {
-  const url = new URL(confirmationPath(step, "a+b/c="), "http://localhost");
+test("step detail requests separate pages for operations and confirmations", () => {
+  const url = new URL(confirmationPath(step, "a+b/c=", "op/1+"), "http://localhost");
   assert.equal(url.pathname, "/v1/chat/tasks/task-1/steps/s1/process");
   assert.equal(url.searchParams.get("include"), "humanConfirmations");
   assert.equal(url.searchParams.get("confirmationCursor"), "a+b/c=");
-  assert.equal(url.searchParams.has("cursor"), false);
+  assert.equal(url.searchParams.get("cursor"), "op/1+");
+  assert.equal(url.searchParams.get("limit"), "20");
+  assert.equal(url.searchParams.get("confirmationLimit"), "20");
 });
 
 test("a pending card opens its configured product with only the card instance identity", () => {
@@ -36,42 +39,48 @@ test("an unknown product or unsafe product URL never produces a handling action"
   }
 });
 
-// Exercise the controls against user-scoped responses without browser or DOM package dependencies.
-test("step detail keeps the latest pending set, paginates history and drops cards on loss of access", async t => {
-  const { bindStepDetails } = await import("../public/workbench-confirmations.js");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+// Bind the actual dialog IDs so renamed or missing controls fail the tests.
+function stepDialog(t, read) {
   class Element extends EventTarget {
     children = [];
+    constructor(tag) { super(); this.tagName = tag; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     showModal() { this.open = true; }
     focus() {}
   }
-  const dialogIds = ["openStepDetails", "closeStepDetails", "stepDetails", "stepLookup", "stepNotice", "stepResults",
-    "pendingConfirmations", "confirmationHistory", "previousConfirmationPage", "nextConfirmationPage"];
-  const ui = Object.fromEntries(dialogIds.map(id => [id, new Element()]));
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const ui = Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(([, id]) => [id, new Element()]));
   const events = new EventTarget();
-  globalThis.document = { getElementById: id => ui[id], createElement: () => new Element() };
+  globalThis.document = { getElementById: id => ui[id], createElement: tag => new Element(tag) };
   globalThis.window = Object.assign(events, { setInterval: () => undefined, location: {
     assign: () => assert.fail("opening a card that was just handled")
   } });
   t.after(() => { delete globalThis.window; delete globalThis.document; });
   ui.stepLookup.elements = { taskId: { value: step.taskId, focus() {} }, stepId: { value: step.stepId } };
+  bindStepDetails(read, () => routes);
+  ui.openStepDetails.onclick();
+  ui.stepLookup.onsubmit({ preventDefault() {} });
+  return ui;
+}
 
+test("a confirmation change on older pages preserves the operation page and revocation clears the detail", async t => {
   const otherCard = { ...card, cardId: "b" };
   let pending = [card, otherCard], staleCursor = false, revoked = false;
   const handled = { ...card, status: "HANDLED", canHandle: false, resultSummary: "J17" };
-  bindStepDetails(async path => {
+  const ui = stepDialog(t, async path => {
     if (revoked) throw Object.assign(new Error("TASK_RESOURCE_NOT_FOUND"), { status: 404 });
-    const after = new URL(path, "http://localhost").searchParams.get("confirmationCursor");
+    const params = new URL(path, "http://localhost").searchParams;
+    const after = params.get("confirmationCursor");
+    const op = params.get("cursor");
     if (after && staleCursor) throw Object.assign(new Error("expired"), { code: "INVALID_cursor" });
-    return { ...snapshot, humanConfirmations: { pending, history: {
+    return { ...snapshot, operations: [{ operationId: op ? "op-2" : "op-1" }], nextCursor: op ? null : "op-token",
+      humanConfirmations: { pending, history: {
       items: [{ ...handled, title: after ? "older" : "newer" }], nextCursor: after ? null : "token"
     } } };
-  }, () => routes);
-  const tick = () => new Promise(resolve => setImmediate(resolve));
-
-  ui.openStepDetails.onclick();
-  ui.stepLookup.onsubmit({ preventDefault() {} });
+  });
   await tick();
   assert.equal(ui.stepResults.hidden, false);
   assert.equal(ui.pendingConfirmations.children.length, 2);
@@ -81,17 +90,88 @@ test("step detail keeps the latest pending set, paginates history and drops card
   ui.nextConfirmationPage.onclick();
   await tick();
   assert.equal(ui.confirmationHistory.children[0].children[0].textContent, "older");
+  assert.equal(ui.stepOperations.children[0].children[0].textContent, "op-1");
+  ui.nextOperationPage.onclick();
+  await tick();
+  assert.equal(ui.confirmationHistory.children[0].children[0].textContent, "older");
+  assert.equal(ui.stepOperations.children[0].children[0].textContent, "op-2");
   pending = [otherCard];
   staleCursor = true;
   await ui.pendingConfirmations.children[0].children.at(-1).onclick();
   assert.equal(ui.previousConfirmationPage.disabled, true);
   assert.equal(ui.pendingConfirmations.children.length, 1);
   assert.equal(ui.confirmationHistory.children[0].children[0].textContent, "newer");
+  assert.equal(ui.stepOperations.children[0].children[0].textContent, "op-2");
+  assert.equal(ui.operationPageNumber.textContent, "第 2 页");
   assert.equal(ui.stepNotice.textContent, "该待办已变更，请查看最新步骤详情");
-
+  ui.previousOperationPage.onclick();
+  await tick();
+  assert.equal(ui.stepOperations.children[0].children[0].textContent, "op-1");
   revoked = true;
-  events.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("focus"));
   await tick();
   assert.equal(ui.stepResults.hidden, true);
   assert.equal(ui.pendingConfirmations.children.length + ui.confirmationHistory.children.length, 0);
+  assert.equal(ui.stepOperations.children.length, 0);
+});
+
+test("only a completed step's explicit result opens a product page while its history and actions stay read-only", async t => {
+  const url = "https://finance.example.invalid/cases/17?view=final#receipt";
+  const payload = {
+    status: "COMPLETED", summary: "凭证已复核", resultUrl: url,
+    executionDetails: [{ title: "复核", result: "账实相符" }],
+    operations: [{ operationId: "op-1", content: "已查账", parts: [
+      { title: "核对凭证", contentText: "凭证已登记", visible: true },
+      { title: "仅内部显示", visible: false },
+      { title: "业务过程卡", payload: { url }, visible: true }
+    ] }],
+    humanConfirmations: { pending: [], history: { items: [
+      { ...card, status: "HANDLED", canHandle: false, resultSummary: "J17" }
+    ] } }
+  };
+  let revoke = false;
+  const ui = stepDialog(t, async () => {
+    if (revoke) throw new Error("TASK_RESOURCE_NOT_FOUND");
+    return payload;
+  });
+  const refresh = async () => { window.dispatchEvent(new Event("focus")); await tick(); };
+  const descendants = element => element.children.flatMap(child => [child, ...descendants(child)]);
+  await tick();
+  const [link] = ui.stepResultLink.children;
+  assert.equal(ui.stepResultCard.hidden, false);
+  assert.equal(link.tagName, "a");
+  assert.equal(link.href, url);
+  assert.equal(link.target, "_blank");
+  assert.equal(link.rel, "noopener noreferrer");
+  assert.equal(ui.stepSummary.textContent, payload.summary);
+  assert.equal(ui.executionDetailsSection.hidden, false);
+  assert.equal(ui.executionDetails.children[0].children[1].textContent, "账实相符");
+  assert.ok(descendants(ui.stepOperations).some(el => el.textContent === "凭证已登记"));
+  assert.ok(descendants(ui.stepOperations).every(el => el.textContent !== "仅内部显示"));
+  assert.ok(descendants(ui.confirmationHistory).some(el => el.textContent === "J17"));
+  assert.ok([ui.stepOperations, ui.executionDetails, ui.confirmationHistory]
+    .flatMap(descendants).every(el => !el.href && !el.onclick));
+
+  payload.status = "RUNNING";
+  await refresh();
+  assert.equal(ui.stepResultCard.hidden, true);
+  assert.equal(ui.stepResultLink.children.length, 0);
+  payload.status = "COMPLETED";
+  for (const unsafe of [undefined, null, "", "javascript:alert(1)", "http://host.invalid/", "//host.invalid/",
+    "https://user:pw@host.invalid/", "https:/host.invalid", "https://host.invalid:0/"]) {
+    payload.resultUrl = unsafe;
+    await refresh();
+    assert.equal(ui.stepResultCard.hidden, true);
+    assert.equal(ui.stepResultLink.children.length, 0);
+    assert.equal(ui.stepSummary.textContent, payload.summary);
+  }
+  delete payload.executionDetails;
+  payload.resultUrl = url;
+  await refresh();
+  assert.equal(ui.executionDetailsSection.hidden, true);
+  assert.equal(ui.stepResultCard.hidden, false);
+  revoke = true;
+  await refresh();
+  assert.equal(ui.stepResultLink.children.length, 0);
+  assert.equal(ui.stepResults.hidden, true);
 });

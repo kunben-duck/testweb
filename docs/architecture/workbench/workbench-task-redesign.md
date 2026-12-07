@@ -184,6 +184,25 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 
 最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 
+<a id="step-result-url"></a>
+### 2.5 步骤完成后的结果链接
+
+Agent 可在步骤首次从 RUNNING 变为 COMPLETED 的状态批中添加 `changes[].data.resultUrl`，指向本步骤的业务结果页。该字段与 `executionDetails` 独立可选。原有完成条件仍适用，包括非空白 `summary` 和本步无开放操作。主责可用 `step.updated` 或 `step.upsert`，该步骤当前受指派的执行者可用 `step.updated`。
+
+例如在 `POST /v1/internal/tasks/{taskId}/sync` 完成一个正在复核的步骤。此例提供结果链接，省略动作明细。
+
+```json
+{"kind":"STATE_CHANGE","eventId":"complete-review","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"3","changes":[{"type":"step.updated","data":{"stepId":"s-review","status":"COMPLETED","summary":"凭证已复核","resultUrl":"https://finance.example.invalid/reviews/J17"}}]}
+```
+
+HTTP 200 的水位回执：
+
+```json
+{"eventId":"complete-review","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
+```
+
+没有结果页时直接省略 `resultUrl`，见[不带链接的完成回调](#tx12)。链接最多 2048 个 Unicode 码点，须使用可信的绝对 HTTPS URL。相对路径、URL 内的用户凭据、令牌或跳转参数、显式 null 等非法输入在首次完成时返回 400 `INVALID_resultUrl`。结果链接可供当前任务成员查看，产品页在打开时校验其业务权限。新事件在其他时机补录、改写或清空链接返回 409 `RESULT_URL_NOT_AT_COMPLETION`。原事件原样重发返回原 ACK。WS/SSE 只提示刷新，前端重取步骤过程来读取链接。
+
 <a id="read"></a>
 ## 3. 用户接口：查什么、能看到什么
 
@@ -194,7 +213,7 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 | GET /v1/chat/tasks | relation=ALL（默认）/OWNER/PARTICIPANT，可选 status、appId（字符串，精确匹配）、登记的扩展 filter/search/sort，cursor，limit 默认 50、1..200 | items 和 nextCursor；在当前租户“我负责或参与”的范围内再按条件筛选，ALL 下去重。默认创建时间倒序、taskId 打破平局；未登记字段/排序报 400 |
 | GET /v1/chat/tasks/{taskId} | 可选 include=taskProcess，一致读任务、分组、有效步骤及业务版本 | 基线含 feedSeq、lastTaskOutputSeq、各步状态及 lastOutputSeq；不取步骤卡片或操作正文。需要任务级历史时可同一快照包含 taskProcess |
 | GET /v1/chat/tasks/{taskId}/process | cursor、limit 同上；按操作 startedAt、operationId 排序 | 本任务 TASK 操作、正文、Parts、lastOutputSeq、nextCursor；同一范围操作互不合并 |
-| GET /v1/chat/tasks/{taskId}/steps/{stepId}/process | cursor、limit；限定步骤归属 | 同一快照返回状态、stepVersion、当前等待轮次 waitEventId、摘要、分页操作及按用户授权过滤的 Parts、lastOutputSeq。同一步骤首次完成时有业务明细，则返回顶层 executionDetails，每页相同，不随 operations 分页；缺失时前端隐藏动作列表，不从正文推断。收到任务级完成通知后重读本接口，不从 WS/SSE 获得数组。即使无卡，执行过程仍可查看 |
+| GET /v1/chat/tasks/{taskId}/steps/{stepId}/process | cursor、limit；限定步骤归属 | 同一快照返回状态、stepVersion、当前等待轮次 waitEventId、摘要、分页操作及按用户授权过滤的 Parts、lastOutputSeq。同一步骤首次完成时有业务明细，则返回顶层 executionDetails，每页相同，不随 operations 分页；缺失时前端隐藏动作列表，不从正文推断。首次完成时提供的 `resultUrl` 同样在每页的步骤顶层返回，省略时隐藏结果链接。收到任务级完成通知后重读本接口，不从 WS/SSE 获得数组。即使无卡，执行过程仍可查看 |
 | GET /v1/chat/tasks/{taskId}/events | afterFeedSeq 必传（不含该条），limit 同上 | 返回统一任务 feed（不是只返回状态），nextAfterFeedSeq/hasMore；范围缺失 410，取新基线，不绕过缺口 |
 | GET /v1/chat/tasks/{taskId}/logs | cursor、limit 同上 | 可公开审计记录倒序分页；不返回私聊正文、凭据或未授权卡片业务参数 |
 | GET /v1/chat/tasks/{taskId}/sessions | cursor、limit 同上 | 当前用户自己的有效会话数组，绝不列出其他参与人的私聊 |
@@ -233,6 +252,14 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 ```json
 {"scope":"STEP","stepId":"s-review","status":"COMPLETED","stepVersion":"2","summary":"凭证已复核","executionDetails":[{"title":"查询凭证"},{"title":"复核","result":"账实相符"}],"operations":[],"lastOutputSeq":"0","nextCursor":null}
 ```
+
+上例没有结果链接。对于[提供结果链接的完成回调](#step-result-url)，同一 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process` 返回下面的 JSON，无须额外的查询参数。
+
+```json
+{"scope":"STEP","stepId":"s-review","status":"COMPLETED","stepVersion":"2","summary":"凭证已复核","resultUrl":"https://finance.example.invalid/reviews/J17","operations":[],"lastOutputSeq":"0","nextCursor":null}
+```
+
+`resultUrl` 和 `summary`、`executionDetails`、按需查询的 `humanConfirmations` 同属步骤顶层，跨操作分页只展示一次。有链接时显示“查看步骤结果”，缺少该字段时隐藏入口。
 
 **如何从执行过程得到当前页签：**
 
@@ -615,7 +642,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 
 ### 5.4 fin_ex_wb_task_step_t · 步骤
 
-步骤快照，共 **21 列**。计划创建、指派、状态或摘要同步时改业务字段；本步输出仅更新输出水位和审计时间，不在步骤行保存页签或卡片。
+步骤快照，共 **22 列**。计划创建、指派、状态或摘要同步时改业务字段；本步输出仅更新输出水位和审计时间，不在步骤行保存页签或卡片。
 
 **键与读取索引**：PK (task_id,step_id)；FK task_id → 主表，(task_id,group_id) → 同任务组（可空）；索引 (task_id,group_id,sort_order,step_id)、(task_id,status)。
 
@@ -642,6 +669,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 | `creation_date` | TIMESTAMPTZ | 否 | 必供 | 服务端首次插入采样，更新不覆盖 |
 | `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 本行最后一次有效写入采样，无写入不刷新 |
 | `execution_details_json` | TEXT（结构化 JSON） | 是 | NULL | 步骤首次完成时同事务保存的有序业务动作，不可补录或覆盖 |
+| `result_url` | TEXT | 是 | NULL | 步骤首次完成时冻结的 HTTPS 结果页链接，省略时保留 NULL |
 
 **一行完整数据**（事务 [03](#tx03) 首次写入）：
 
@@ -672,7 +700,8 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:03:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -1741,7 +1770,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:03:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -1776,7 +1806,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:03:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2041,7 +2072,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:03:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2074,7 +2106,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 1,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:04:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2244,7 +2277,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 1,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:04:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2277,7 +2311,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 4,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:05:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2578,7 +2613,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 4,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:05:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2611,7 +2647,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:06:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2795,7 +2832,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:06:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -2828,7 +2866,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:07:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3157,7 +3196,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:07:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3190,7 +3230,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:10:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3433,7 +3474,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 5,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:10:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3466,7 +3508,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 7,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:11:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3632,7 +3675,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 7,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:11:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3677,7 +3721,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
     {
       "title": "归档复核记录"
     }
-  ]
+  ],
+  "result_url": null
 }
 ```
 
@@ -3922,7 +3967,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:03:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -3955,7 +4001,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:13:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -4197,7 +4244,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:13:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 
@@ -4230,7 +4278,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "last_output_seq": 0,
   "creation_date": "2026-11-30T01:03:00Z",
   "last_update_date": "2026-11-30T01:14:00Z",
-  "execution_details_json": null
+  "execution_details_json": null,
+  "result_url": null
 }
 ```
 

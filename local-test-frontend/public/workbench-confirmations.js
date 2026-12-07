@@ -1,8 +1,18 @@
 // The product owns the handling page. ChatService supplies visibility and the current wait round.
-export function confirmationPath({ taskId, stepId }, cursor = null) {
-  const query = new URLSearchParams({ include: "humanConfirmations", confirmationLimit: "20", limit: "1" });
-  if (cursor) query.set("confirmationCursor", cursor);
+export function confirmationPath({ taskId, stepId }, confirmationCursor = null, operationCursor = null) {
+  const query = new URLSearchParams({ include: "humanConfirmations", confirmationLimit: "20", limit: "20" });
+  if (confirmationCursor) query.set("confirmationCursor", confirmationCursor);
+  if (operationCursor) query.set("cursor", operationCursor);
   return `/v1/chat/tasks/${encodeURIComponent(taskId)}/steps/${encodeURIComponent(stepId)}/process?${query}`;
+}
+
+function completedResultUrl({ status, resultUrl }) {
+  if (status !== "COMPLETED" || typeof resultUrl !== "string") return null;
+  // Disallow ambiguous inputs that the browser URL parser would repair or reinterpret.
+  if (!/^https:\/\/[^/\\?#@\s]+(?:[/?#]|$)/i.test(resultUrl) || /[\\\s\u0000-\u001f\u007f]/u.test(resultUrl)) return null;
+  if (!URL.canParse(resultUrl)) return null;
+  const url = new URL(resultUrl);
+  return url.hostname && !url.username && !url.password && url.port !== "0" ? url.href : null;
 }
 
 export function productActionUrl(routes, step, snapshot, card) {
@@ -80,6 +90,52 @@ function renderCard(card, pending, onHandle) {
   return row;
 }
 
+function renderOperation(operation) {
+  const row = node("article", null, "list-item");
+  row.append(node("strong", operation.operationId));
+  const times = [operation.startedAt, operation.finishedAt].filter(Boolean).map(value => new Date(value).toLocaleString());
+  row.append(node("div", [operation.status, times.join(" — ")].filter(Boolean).join(" · "), "item-meta"));
+  if (operation.content) row.append(node("p", operation.content, "process-text"));
+  const parts = (operation.parts || []).filter(part => part.visible !== false && part.displayHint !== "hidden");
+  if (parts.length) {
+    const details = node("details");
+    details.append(node("summary", `查看过程记录（${parts.length}）`));
+    const list = node("ol");
+    for (const part of parts) {
+      const item = node("li", part.title || part.partType);
+      if (part.contentText && part.contentText !== part.title) item.append(node("p", part.contentText, "process-text"));
+      list.append(item);
+    }
+    details.append(list);
+    row.append(details);
+  }
+  return row;
+}
+
+function bindPagination(name, onChange) {
+  const previous = document.getElementById(`previous${name}Page`);
+  const next = document.getElementById(`next${name}Page`);
+  const number = document.getElementById(`${name.toLowerCase()}PageNumber`);
+  let cursors = [null];
+  let nextCursor;
+  next.onclick = () => {
+    if (nextCursor) onChange(() => cursors.push(nextCursor));
+  };
+  previous.onclick = () => {
+    if (cursors.length > 1) onChange(() => cursors.pop());
+  };
+  return {
+    get cursor() { return cursors.at(-1); },
+    reset() { cursors = [null]; nextCursor = null; },
+    render(after) {
+      nextCursor = after;
+      previous.disabled = cursors.length === 1;
+      next.disabled = !nextCursor;
+      number.textContent = `第 ${cursors.length} 页`;
+    }
+  };
+}
+
 export function bindStepDetails(requestJson, getRoutes) {
   const byId = id => document.getElementById(id);
   const dialog = byId("stepDetails");
@@ -88,19 +144,34 @@ export function bindStepDetails(requestJson, getRoutes) {
   const results = byId("stepResults");
   const pendingList = byId("pendingConfirmations");
   const historyList = byId("confirmationHistory");
-  const previous = byId("previousConfirmationPage");
-  const next = byId("nextConfirmationPage");
+  const summary = byId("stepSummary");
+  const actions = byId("executionDetails");
+  const operations = byId("stepOperations");
+  const resultCard = byId("stepResultCard");
+  const resultLink = byId("stepResultLink");
+  const confirmationPages = bindPagination("Confirmation", changePage);
+  const operationPages = bindPagination("Operation", changePage);
   let step;
-  let cursors = [null];
-  let nextCursor;
   let request;
   let lastRender;
   let refreshTimer;
 
-  function clearCards() {
+  function changePage(move) {
+    if (request) return;
+    move();
+    load();
+  }
+
+  function clearDetails() {
+    confirmationPages.reset();
+    operationPages.reset();
     lastRender = null;
     results.hidden = true;
-    nextCursor = null;
+    resultCard.hidden = true;
+    resultLink.replaceChildren();
+    summary.textContent = "";
+    actions.replaceChildren();
+    operations.replaceChildren();
     pendingList.replaceChildren();
     historyList.replaceChildren();
   }
@@ -110,11 +181,31 @@ export function bindStepDetails(requestJson, getRoutes) {
     if (!Array.isArray(confirmations?.pending) || !Array.isArray(confirmations.history?.items)) {
       throw new Error("当前后端未返回人工确认卡详情");
     }
-    nextCursor = confirmations.history.nextCursor;
-    previous.disabled = cursors.length === 1;
-    next.disabled = !nextCursor;
-    const fingerprint = JSON.stringify([snapshot.status, snapshot.waitEventId, confirmations, getRoutes()]);
+    confirmationPages.render(confirmations.history.nextCursor);
+    operationPages.render(snapshot.nextCursor);
+    const fingerprint = JSON.stringify([snapshot, getRoutes()]);
     if (lastRender !== fingerprint) {
+      const url = completedResultUrl(snapshot);
+      resultCard.hidden = !url;
+      resultLink.replaceChildren();
+      if (url) {
+        const link = node("a", "查看步骤结果");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        resultLink.append(link);
+      }
+      summary.textContent = snapshot.summary || "暂无执行摘要";
+      const details = (snapshot.executionDetails || []).map(action => {
+        const item = node("li");
+        item.append(node("strong", action.title));
+        if (action.result) item.append(node("p", action.result, "process-text"));
+        return item;
+      });
+      byId("executionDetailsSection").hidden = !details.length;
+      actions.replaceChildren(...details);
+      const rows = (snapshot.operations || []).map(renderOperation);
+      operations.replaceChildren(...(rows.length ? rows : [node("span", "暂无执行操作", "item-meta")]));
       const pending = confirmations.pending.map(card => {
         const url = productActionUrl(getRoutes(), step, snapshot, card);
         return renderCard(card, true, url && (() => load(card)));
@@ -125,7 +216,7 @@ export function bindStepDetails(requestJson, getRoutes) {
       lastRender = fingerprint;
     }
     results.hidden = false;
-    notice.textContent = `${step.taskId} / ${step.stepId} · ${snapshot.status} · 历史第 ${cursors.length} 页`;
+    notice.textContent = `${step.taskId} / ${step.stepId} · ${snapshot.status}`;
   }
 
   async function load(selectedCard = null) {
@@ -133,19 +224,7 @@ export function bindStepDetails(requestJson, getRoutes) {
     const controller = new AbortController();
     request = controller;
     try {
-      const read = () => requestJson(confirmationPath(step, cursors.at(-1)), {
-        cache: "no-store", signal: controller.signal
-      });
-      let snapshot;
-      try {
-        snapshot = await read();
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error.code !== "INVALID_cursor" || cursors.length === 1) throw error;
-        cursors = [null];
-        clearCards();
-        snapshot = await read();
-      }
+      const snapshot = await readPage(controller.signal);
       if (controller.signal.aborted) return;
       render(snapshot);
       if (selectedCard) {
@@ -158,11 +237,32 @@ export function bindStepDetails(requestJson, getRoutes) {
       }
     } catch (error) {
       if (controller.signal.aborted) return;
-      clearCards();
-      cursors = [null];
+      clearDetails();
       notice.textContent = `查询失败：${error.message}`;
     } finally {
       if (request === controller) request = null;
+    }
+  }
+
+  async function readPage(signal) {
+    const history = confirmationPages.cursor;
+    const process = operationPages.cursor;
+    const read = (h, p) => requestJson(confirmationPath(step, h, p), { cache: "no-store", signal });
+    // The API uses the same error code for either cursor. Retain the other page if it is still valid.
+    const pages = [[history, process]];
+    if (history && process) pages.push([null, process], [history, null]);
+    if (history || process) pages.push([null, null]);
+    for (const [h, p] of pages) {
+      try {
+        const snapshot = await read(h, p);
+        if (!signal.aborted) {
+          if (history !== h) confirmationPages.reset();
+          if (process !== p) operationPages.reset();
+        }
+        return snapshot;
+      } catch (error) {
+        if (signal.aborted || error.code !== "INVALID_cursor" || (!h && !p)) throw error;
+      }
     }
   }
 
@@ -177,27 +277,15 @@ export function bindStepDetails(requestJson, getRoutes) {
   dialog.addEventListener("close", () => {
     clearInterval(refreshTimer);
     request?.abort();
-    clearCards();
-    cursors = [null];
+    clearDetails();
     step = null;
     notice.textContent = "";
   });
   form.onsubmit = event => {
     event.preventDefault();
     step = { taskId: form.elements.taskId.value.trim(), stepId: form.elements.stepId.value.trim() };
-    cursors = [null];
-    clearCards();
+    clearDetails();
     notice.textContent = "正在查询…";
-    load();
-  };
-  next.onclick = () => {
-    if (!nextCursor || request) return;
-    cursors.push(nextCursor);
-    load();
-  };
-  previous.onclick = () => {
-    if (cursors.length === 1 || request) return;
-    cursors.pop();
     load();
   };
   window.addEventListener("focus", () => {
