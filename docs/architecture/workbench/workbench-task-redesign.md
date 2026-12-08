@@ -104,7 +104,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 缺失键表示不修改；可空字段显式 null 表示清空，数组整体替换而非按下标合并。只接受登记字段。默认模式下，新批的 expectedTaskVersion 过期则拒绝**整批**，回读后以新事件号提交修订意图。状态 topic 只给公开变化或“需重读”的标记，绝不把原始 data 无过滤地广播。
 
-**联调模式。** 服务部署配置 `financeex.workbench.relaxed-workflow-validation=true` 后，普通状态推进可省略 `expectedTaskVersion` 或使用旧的正整数字符串，回执仍返回实际递增的版本。步骤可直接完成，任务可先于步骤完成。完成后可补报已有步骤的终态、摘要和完成结果。发卡、交接、成员或执行者变更、移除、终止、删除及办理回执均须提交当前版本。服务仍验证上报权限、指派代数与事件幂等；建单、读取和输出批行为保持原约定。具体适用字段与同批限制见《领域 Agent 工作台对接指南》第 3 节。以下状态机和错误示例按默认严格模式说明。
+**联调模式。** 服务部署配置 `financeex.workbench.relaxed-workflow-validation=true` 后，普通状态推进可省略 `expectedTaskVersion` 或使用旧的正整数字符串，回执仍返回实际递增的版本。步骤可直接完成，任务可先于步骤完成。完成后可补报已有步骤的终态、摘要和完成结果。发卡、交接、成员或执行者变更、移除、终止、删除及办理回执均须提交当前版本。服务仍验证上报权限、指派代数与事件幂等；建单和读取不变。两种人工卡写入均容忍接收人缺失或无效；输出批的其余规则不变。具体适用字段与同批限制见《领域 Agent 工作台对接指南》第 3 节。以下状态机和错误示例按默认严格模式说明。
 
 步骤首次从 RUNNING 转为 COMPLETED 时，主责可用 step.upsert 或 step.updated、当代该步执行方可用 step.updated，在 data 中附 executionDetails。它是按业务动作顺序排列的数组（最多 128 项），每项仅含非空白 title（必填，最多 100 个 Unicode 码点）和非空白 result（可省略，最多 1000 个码点）。省略或 [] 不留明细；显式 null、错误类型或非法项返回 400，整批不提交。仍须有非空白摘要且本步无开放操作。仅接受首次完成时写入，新事件不得补录、覆盖或清空（409）；原事件原样重发仍返回原 ACK。只报所有当前任务成员都可查看的内容，不传受限答案或凭据。
 
@@ -118,7 +118,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 |---|---|
 | type、cardId、purpose、action | 固定类型 `workbench.step_card`；cardId 在本步骤内稳定，purpose 为 SAAS 或 HUMAN 且不可更换。UPSERT 为完整描述（不是补丁），REMOVE 只携带这四个字段。 |
 | appId、url / cardType、data | UPSERT 必传所属应用。SAAS 只允许该应用的可信 HTTPS 页面；HUMAN 携带业务类型和数据，可选填顶层 cardUrl 指定 HTTPS 渲染地址，由产品前端解释；ChatService 不管理组件注册，不接受脚本、任意跳转或登录凭据。 |
-| visibleUserIds、waitEventId | 人工卡必传非空接收人列表和本轮进入待人工的状态批 eventId，由 Agent 预先生成；SaaS 可限定接收人，省略时面向当前任务的授权成员。校验接收人范围，不能借卡片扩权。 |
+| visibleUserIds、waitEventId | 人工卡关联本轮进入待人工的状态批 eventId，由 Agent 预先生成。严格模式必传非空成员列表；联调模式只保留数组中匹配当前责任人或参与人的 ID，缺失、非数组或无匹配按无人可见处理；SaaS 可限定接收人，省略时面向当前任务的授权成员。校验接收人范围，不能借卡片扩权。 |
 
 正文和两类卡片同批上报的完整示例见[月结事务 05](#tx05)。撤回示例（独立备选：事务 05 后、尾批前，占用输入号 6；不接入主线）：
 
@@ -246,7 +246,7 @@ HTTP 200。
 {"eventId":"wait-review-1","taskVersion":"3","assignmentVersion":"1","feedSeq":"5"}
 ```
 
-在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType`、非空 `visibleUserIds` 和对象 `data`，可选 `title`（最多 256 个码点）和 `cardUrl`。将人工确认项的 HTTPS 渲染地址放在与 `cardId` 同层的 `cardUrl`，最长 2048 个字符。省略时按 `cardType` 默认渲染；完整替换已有待办时若需沿用地址，请再次传入。同一次更新中的 cardId 必须各不相同。接收人必须是当前任务责任人或参与人，上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
+在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType` 和对象 `data`，严格模式还必须提供非空 `visibleUserIds`，可选 `title`（最多 256 个码点）和 `cardUrl`。将人工确认项的 HTTPS 渲染地址放在与 `cardId` 同层的 `cardUrl`，最长 2048 个字符。省略时按 `cardType` 默认渲染；完整替换已有待办时若需沿用地址，请再次传入。同一次更新中的 cardId 必须各不相同。联调时无效接收人不阻塞同步，但也不会获得权限；无人匹配时不会生成任何人的可见待办。上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
 
 服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。data 遵循人工卡既有展示数据规则，示例中的 options 由业务产品解释。
 

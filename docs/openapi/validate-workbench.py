@@ -140,6 +140,21 @@ def validate_edition(path):
         wait_data = wait_change["data"]
         card = wait_data["humanConfirmations"][0]
         assert card["data"]["options"] and card["visibleUserIds"]
+        raw_strict = OAS30WriteValidator(local_schema(spec, schemas["OutputBatch"]))
+        raw_relaxed = OAS30WriteValidator(local_schema(spec, schemas["RelaxedStepOutputBatch"]))
+        for audience in [{}, {"visibleUserIds": []}, {"visibleUserIds": None}, {"visibleUserIds": "u1"},
+                         {"visibleUserIds": [7, "u1"]}]:
+            new_card = {k: v for k, v in card.items() if k != "visibleUserIds"} | audience
+            event = {**wait_change, "data": {**wait_data, "humanConfirmations": [new_card]}}
+            req = {**wait_example, "changes": [event]}
+            assert not strict.is_valid(req)
+            relaxed.validate(req)
+            output = {"kind": "OUTPUT_FRAMES", "scope": "STEP", "stepId": "s1", "agentId": "lead",
+                      "assignmentVersion": "1", "firstFrameNo": "1", "operationId": "op1",
+                      "frames": [{**new_card, "type": "workbench.step_card", "purpose": "HUMAN",
+                                  "action": "UPSERT", "waitEventId": "wait-1", "appId": "finance"}]}
+            assert not raw_strict.is_valid(output)
+            raw_relaxed.validate(output)
         change.validate({"type": "step.updated", "data": {k: v for k, v in wait_data.items() if k != "status"}})
         renderer_card = {**card, "cardUrl": "https://127.0.0.1/render/review"}
         change.validate({"type": "step.updated", "data": {**wait_data, "humanConfirmations": [renderer_card]}})

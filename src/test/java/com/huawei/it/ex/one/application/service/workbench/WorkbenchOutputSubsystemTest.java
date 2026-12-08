@@ -350,6 +350,28 @@ class WorkbenchOutputSubsystemTest {
     }
 
     @Test
+    void relaxedHumanAudienceAcceptsBadListsWithoutOpeningSaasOrGrantingReadAccess() {
+        var scope = new WorkbenchStepCards.Scope("tenant", "T", "S", task, step);
+        var cards = new WorkbenchStepCards(read, j, scope, true);
+        var members = Set.of("viewer");
+        when(read.cardBoundary("T", "S")).thenReturn(new CardBoundary("wait", 0));
+        for (String invalid : List.of("null", "[]", "\"viewer\"", "[null,7]")) {
+            var frame = human();
+            frame.set("visibleUserIds", j.parse(invalid));
+            var p = cards.accept(frame, 1, "op", "A", members);
+            assertThat(p.required("visibleUserIds")).isEqualTo(j.array());
+            assertThat(cards.project("op", p, "viewer")).isNull();
+        }
+        var saas = j.read("""
+                {"type":"workbench.step_card","purpose":"SAAS","action":"UPSERT","appId":"app",
+                 "cardId":"page","url":"https://finance.example/","visibleUserIds":["outsider"]}
+                """);
+        assertThatThrownBy(() -> cards.accept(saas, 2, "op", "A", members)).hasMessage("TASK_ACCESS_DENIED");
+        saas.remove("visibleUserIds");
+        assertThat(cards.accept(saas, 2, "op", "A", members).has("visibleUserIds")).isFalse();
+    }
+
+    @Test
     void withdrawalInheritsOldAudienceAndOnlyAuthorizedStepExecutorCanPublish() {
         var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step));
         assertThatThrownBy(() -> cards.accept(human(), 1, "op", "B", Set.of("viewer"))).hasMessage("TASK_ACCESS_DENIED");

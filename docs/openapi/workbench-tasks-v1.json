@@ -430,7 +430,14 @@
                     ]
                   },
                   {
-                    "$ref": "#/components/schemas/OutputBatch"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/OutputBatch"
+                      },
+                      {
+                        "$ref": "#/components/schemas/RelaxedStepOutputBatch"
+                      }
+                    ]
                   }
                 ]
               },
@@ -3270,6 +3277,29 @@
           {
             "properties": {
               "data": {
+                "properties": {
+                  "humanConfirmations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "visibleUserIds"
+                      ],
+                      "properties": {
+                        "visibleUserIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                          },
+                          "minItems": 1
+                        }
+                      }
+                    }
+                  }
+                },
                 "anyOf": [
                   {
                     "not": {
@@ -3994,14 +4024,8 @@
                           "maxLength": 256
                         },
                         "visibleUserIds": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 128,
-                            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
-                          },
-                          "minItems": 1
+                          "nullable": true,
+                          "description": "仅联调模式容忍缺失或无效名单；只保留数组中属于本任务当前成员的字符串 ID，无匹配则无人可见。"
                         },
                         "data": {
                           "type": "object",
@@ -4011,7 +4035,6 @@
                       "required": [
                         "cardId",
                         "cardType",
-                        "visibleUserIds",
                         "data"
                       ],
                       "additionalProperties": false
@@ -4926,6 +4949,171 @@
             "additionalProperties": false
           }
         ]
+      },
+      "RelaxedStepOutputBatch": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "OUTPUT_FRAMES"
+            ]
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "assignmentVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "firstFrameNo": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StepCard"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "not": {
+                        "type": "object",
+                        "required": [
+                          "type"
+                        ],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "workbench.step_card"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "workbench.step_card"
+                      ]
+                    },
+                    "cardId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "UPSERT"
+                      ]
+                    },
+                    "appId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                    },
+                    "purpose": {
+                      "type": "string",
+                      "enum": [
+                        "HUMAN"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "cardUrl": {
+                      "type": "string",
+                      "minLength": 1,
+                      "format": "uri",
+                      "maxLength": 2048,
+                      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                      "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                    },
+                    "cardType": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "waitEventId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                    },
+                    "visibleUserIds": {
+                      "nullable": true,
+                      "description": "仅联调模式容忍缺失或无效名单；只保留数组中属于本任务当前成员的字符串 ID，无匹配则无人可见。"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "cardId",
+                    "action",
+                    "appId",
+                    "purpose",
+                    "cardType",
+                    "data",
+                    "waitEventId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "STEP"
+            ]
+          },
+          "stepId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          }
+        },
+        "required": [
+          "kind",
+          "agentId",
+          "assignmentVersion",
+          "operationId",
+          "firstFrameNo",
+          "frames",
+          "scope",
+          "stepId"
+        ],
+        "additionalProperties": false
       },
       "OutputAck": {
         "type": "object",

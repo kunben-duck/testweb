@@ -29,13 +29,19 @@ final class WorkbenchStepCards {
     private final WorkbenchOutputReader reader;
     private final WorkbenchTaskJson json;
     private final Scope scope;
+    private final boolean relaxedHumanAudience;
     private final Map<String, Revision> latest = new HashMap<>();
     private CardBoundary boundary;
 
     WorkbenchStepCards(WorkbenchOutputReader reader, WorkbenchTaskJson json, Scope scope) {
+        this(reader, json, scope, false);
+    }
+
+    WorkbenchStepCards(WorkbenchOutputReader reader, WorkbenchTaskJson json, Scope scope, boolean relaxedHumanAudience) {
         this.reader = reader;
         this.json = json;
         this.scope = scope;
+        this.relaxedHumanAudience = relaxedHumanAudience;
     }
 
     boolean executor(String agent) {
@@ -92,7 +98,7 @@ final class WorkbenchStepCards {
         });
         if (!scope.task().appId().equals(WorkbenchTaskJson.id(frame, "appId"))) throw WorkbenchTaskJson.denied();
         if (frame.has("title")) WorkbenchTaskJson.text(frame, "title", 256);
-        if (human || frame.has("visibleUserIds")) checkAudience(frame, members);
+        if (human || frame.has("visibleUserIds")) setAudience(frame, p, members, human && relaxedHumanAudience);
         if (human) {
             WorkbenchTaskJson.id(frame, "waitEventId");
             WorkbenchTaskJson.id(frame, "cardType");
@@ -103,14 +109,22 @@ final class WorkbenchStepCards {
         } else {
             if (!trusted(WorkbenchTaskJson.text(frame, "url", 2048))) throw WorkbenchTaskJson.bad("url");
         }
-        copy(p, frame, "title", "appId", "visibleUserIds", "waitEventId", "cardType", "cardUrl", "data", "url");
+        copy(p, frame, "title", "appId", "waitEventId", "cardType", "cardUrl", "data", "url");
     }
 
-    private static void checkAudience(ObjectNode frame, Set<String> members) {
+    private static void setAudience(ObjectNode frame, ObjectNode payload, Set<String> members, boolean relaxed) {
         var users = frame.path("visibleUserIds");
-        if (!users.isArray() || users.isEmpty()) throw WorkbenchTaskJson.bad("visibleUserIds");
+        var recipients = payload.putArray("visibleUserIds");
+        if (!users.isArray() || users.isEmpty()) {
+            if (!relaxed) throw WorkbenchTaskJson.bad("visibleUserIds");
+            return;
+        }
         for (var user : users) {
-            if (!user.isTextual() || !members.contains(user.textValue())) throw WorkbenchTaskJson.denied();
+            if (user.isTextual() && members.contains(user.textValue())) {
+                recipients.add(user.textValue());
+            } else if (!relaxed) {
+                throw WorkbenchTaskJson.denied();
+            }
         }
     }
 

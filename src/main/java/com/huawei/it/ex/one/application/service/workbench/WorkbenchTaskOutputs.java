@@ -59,7 +59,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         var step = taskScope ? null : writes.lockStep(taskId, k.stepId());
         if (!taskScope && step == null) throw WorkbenchTaskJson.missing();
         var scope = new WorkbenchStepCards.Scope(task.tenantId(), taskId, k.stepId(), task, step);
-        var cards = new WorkbenchStepCards(reads, json, scope);
+        var cards = new WorkbenchStepCards(reads, json, scope, limits.isRelaxedWorkflowValidation());
         var op = writes.lockOperation(k);
         String hash = json.hash(body);
         if (op != null && op.ownedBy(k.scope(), k.stepId(), k.agentId(), k.assignment())) {
@@ -99,7 +99,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
                 WorkbenchSnapshotFields.number(row, "last_task_output_seq"), state.owner(),
                 Math.incrementExact(state.version()), (String) row.get("tenant_id"));
         var scope = new WorkbenchStepCards.Scope(task.tenantId(), batch.taskId(), stepId, task, step);
-        var cards = new WorkbenchStepCards(reads, json, scope);
+        var cards = new WorkbenchStepCards(reads, json, scope, batch.relaxedWorkflow());
         if (!cards.executor(batch.sender())) throw WorkbenchTaskJson.denied();
         String wait = enteredWaitEventId != null ? enteredWaitEventId : cards.waitEventId();
         if (wait == null) throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");

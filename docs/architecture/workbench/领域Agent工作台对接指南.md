@@ -122,11 +122,12 @@
 
 ### 联调环境跳过流程前置条件
 
-工作台服务的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 后重启即可启用。默认值为 `false`。开关作用于该部署的 `STATE_CHANGE` 回调，沿用原接口和回执格式，正文无需添加开关字段。下文示例均兼容默认模式。
+工作台服务的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 后重启即可启用。默认值为 `false`。开关作用于该部署的 `STATE_CHANGE` 回调，以及步骤 `OUTPUT_FRAMES` 中人工卡接收人的校验，沿用原接口和回执格式，正文无需添加开关字段。下文示例均兼容默认模式。
 
 - **普通进度。** 整批仅含 `task.updated`、`step.updated`、`step.upsert`、`group.upsert` 时，可省略 `expectedTaskVersion`，也可传不高于当前版本的正整数字符串。若涉及 `owner`、`participants`、`executingAgents`、`collaboratingAgents`、`humanConfirmations`，或显式上报 `TERMINATED`，整批仍须传当前版本。交接、删除、移除和逐卡回执也须传当前版本。所有新批均须传当前 `assignmentVersion`。
 - **步骤与任务完成。** 可从非终态直接上报合法目标状态，例如步骤从 `PENDING` 直接转为 `COMPLETED`，可省略 `summary`。任务可先于仍在运行的步骤完成。服务将相应范围内尚在运行的输出操作记为 `INTERRUPTED`，保留子步骤各自上报的状态。用新的 `eventId` 补报实际结果，重复原意图则使用原事件号和原请求。
-- **完成后补报。** 已完成任务可通过 `task.updated` 补名称、描述、进展摘要或状态说明。同批后续项或后续批可用 `step.updated` 补已有步骤的摘要、状态说明、终态或完成结果。只有更新后状态为 `COMPLETED` 的步骤可写 `resultUrl` 和 `executionDetails`。终态不能重开。发卡仍须进入或维持真实的 `WAITING_HUMAN` 轮次。授权、幂等、卡片受众和数据格式照常校验；建单与 `OUTPUT_FRAMES` 沿用原规则。
+- **完成后补报。** 已完成任务可通过 `task.updated` 补名称、描述、进展摘要或状态说明。同批后续项或后续批可用 `step.updated` 补已有步骤的摘要、状态说明、终态或完成结果。只有更新后状态为 `COMPLETED` 的步骤可写 `resultUrl` 和 `executionDetails`。终态不能重开。发卡仍须进入或维持真实的 `WAITING_HUMAN` 轮次。上报授权、幂等及建单规则不变。
+- **人工卡接收人。** 对 `step.updated.humanConfirmations` 和步骤输出帧 `HUMAN/UPSERT`，`visibleUserIds` 缺失、为 null、非数组或为空数组均按无人可见保存。混合名单只保留当前责任人和参与人的字符串 ID，不会因为某个无效值回滚整批。未授权成员仍只能收到刷新提示。需要展示时，在本轮等待内用新事件号或新输出批重新上报同一未办理卡的完整内容和正确名单。SaaS 卡、发卡 Agent 与等待轮次校验不变。
 
 ### 可更新对象与字段
 
@@ -176,7 +177,7 @@
 | 卡片字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `cardId`、`cardType` | 是 | 前者标识同一步的业务卡，后者标识产品办理类型。同一次步骤更新中 `cardId` 不可重复。 |
-| `visibleUserIds` | 是 | 非空接收人 ID 数组，只能包含当前责任人或任务参与人。本例为 `["u-lin"]`。 |
+| `visibleUserIds` | 严格模式必填；联调可省略 | 非空接收人 ID 数组。严格模式只接受当前责任人或参与人；联调模式忽略无效项，未匹配到成员时无人可见。本例为 `["u-lin"]`。 |
 | `data` | 是 | 产品定义的展示对象，可含 `caseRef`、`prompt` 和 `options`。例如选项元素可用 `{"value":"confirm","label":"确认"}`。具体选项由业务产品解释。字段名以 ASCII 字母开头，后接字母、数字或下划线，最长 64。最多嵌套 12 层，文本值最多 1000 个字符，可使用文字、数字、组合标记、空格及 `_.,()-`。凭据与脚本类字段会被拒绝。 |
 | `title` | 否 | 卡片展示标题，非空白，最多 256 个字符。 |
 | `cardUrl` | 否 | 人工确认项的 HTTPS 渲染地址，与 `cardId` 同层，最长 2048 个字符。省略时前端按 `cardType` 使用默认样式。 |
@@ -205,7 +206,7 @@
 
 HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含 `lastFeedSeq`。心跳占输入帧号但可不产生展示事件。步骤输出使用该步骤自己的序号；输出操作结束后，步骤或整单的完成仍须单独用状态批上报。输出批不传 `eventId`、`expectedTaskVersion` 或 `changes`。
 
-已有输出帧方式可继续独立发人工卡。用 `scope="STEP"`，在 `frames[]` 填 `type="workbench.step_card"`、`purpose="HUMAN"`、`action="UPSERT"`，并提供 `appId`、`waitEventId`、`cardId`、`cardType`、`visibleUserIds`、`data`，可选 `title`、`cardUrl`。使用状态批随步骤发卡时无需另发同一张输出帧。任务订阅通知步骤状态或刷新，授权受众可从 `task:{taskId}:step:{stepId}` 收到 `STEP_OUTPUT` 类型的 `runtime.card`，在事件信封的 `details.event.payload.data.options` 读取选项，并在 `details.event.payload.cardUrl` 读取可选的渲染地址，未获该卡授权的成员仅收到刷新提示。
+已有输出帧方式可继续独立发人工卡。用 `scope="STEP"`，在 `frames[]` 填 `type="workbench.step_card"`、`purpose="HUMAN"`、`action="UPSERT"`，并提供 `appId`、`waitEventId`、`cardId`、`cardType`、`data` 和接收名单 `visibleUserIds`（联调可省略），可选 `title`、`cardUrl`。使用状态批随步骤发卡时无需另发同一张输出帧。任务订阅通知步骤状态或刷新，授权受众可从 `task:{taskId}:step:{stepId}` 收到 `STEP_OUTPUT` 类型的 `runtime.card`，在事件信封的 `details.event.payload.data.options` 读取选项，并在 `details.event.payload.cardUrl` 读取可选的渲染地址，未获该卡授权的成员仅收到刷新提示。
 
 ## 4　月结复核联调示例
 
@@ -869,7 +870,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | `step.updated.data.humanConfirmations` | 可省略。传入时是非空数组，同一次步骤更新的卡片 ID 各不相同。同一个状态批里所有步骤的内联卡总数受服务端帧数上限约束，默认 128。 |
 | 每张卡的标识与标题 | `cardId`、`cardType` 必填，均为 1 至 128 位，可用英文字母、数字、下划线、连字符和点。`title` 可省略，传入时须非空白，最多 256 个 Unicode 码点。 |
 | 每张卡的渲染地址 | `cardUrl` 可省略，传入时须为可信 HTTPS 地址。该字段与 `cardId` 同层；若放入 `data`，会触发展示数据校验。 |
-| 每张卡的受众与内容 | `visibleUserIds` 必填，至少一人，每项均须是当前任务责任人或参与人的用户 ID。`data` 必填，传业务展示对象。产品可在 `data.options` 中用 `value` 和 `label` 表示选项。 |
+| 每张卡的受众与内容 | 严格模式下 `visibleUserIds` 必填，至少一人且均为当前责任人或参与人。联调模式只保留匹配的成员，无匹配不展示。`data` 必填，传业务展示对象。产品可在 `data.options` 中用 `value` 和 `label` 表示选项。 |
 | 等待轮 | 服务端在步骤从 `RUNNING` 进入 `WAITING_HUMAN` 时使用该状态批的 `eventId` 作为 `waitEventId`。当前轮补发或更新卡片时沿用原等待轮。 |
 | `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。省略 `handledAt` 时办理时间留空。 |
 
@@ -880,7 +881,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | HTTP | code | 原因与处理 |
 | --- | --- | --- |
 | 400 | `INVALID_humanConfirmations`、`INVALID_cardId`、`INVALID_cardType`、`INVALID_title` | 检查数组非空、每卡 ID 及类型有效、标题长度正确。同一次步骤更新出现重复 `cardId` 返回 `INVALID_cardId`。`step.upsert` 携带内联卡返回 `INVALID_humanConfirmations`。 |
-| 400 | `INVALID_visibleUserIds`、`INVALID_OBJECT_REQUIRED`、`INVALID_data` | 检查受众数组非空、每张卡及其 `data` 均为对象。展示数据中的键、文本或嵌套深度未通过校验时返回 `INVALID_data`。 |
+| 400 | `INVALID_visibleUserIds`、`INVALID_OBJECT_REQUIRED`、`INVALID_data` | 严格模式下检查受众数组非空；两种模式都要求每张卡及其 `data` 均为对象。展示数据中的键、文本或嵌套深度未通过校验时返回 `INVALID_data`。 |
 | 400 | `INVALID_waitEventId`、`INVALID_receiptId`、`INVALID_handledAt`、`INVALID_handledBy`、`INVALID_resultSummary` | 检查办理回执的必填标识、时间和可选值。卡片项中多传服务端推导的 `waitEventId` 也返回 `INVALID_waitEventId`。 |
 | 400 | `INVALID_TENANT_ID`、`INVALID_SCHEMA_REQUIRED`、`INVALID_UNREGISTERED_FIELD` | 独立建单缺少可解析的租户归属或所传租户无效时，填写企业 SDK 实际使用的 `tenantId`。提交非空扩展前核对该租户、应用的字典及字段登记。 |
 | 400 | `INVALID_cardUrl` | 检查人工卡渲染地址是否为有效 HTTPS 地址、长度是否超过 2048、是否含用户信息、凭据或重定向参数。没有指定渲染地址时省略字段。 |

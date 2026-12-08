@@ -206,6 +206,36 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         }
     }
 
+    @Test
+    void relaxedHumanAudienceDoesNotBlockSyncOrGrantVisibilityToUnlistedUsers() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            var wait = inlineWait();
+            ((ObjectNode) wait.at("/changes/0/data/humanConfirmations/0")).remove("visibleUserIds");
+            ((ObjectNode) wait.at("/changes/0/data/humanConfirmations/1")).putArray("visibleUserIds")
+                    .add("not-a-member").add(7).add(ZHOU.ownerUserId());
+            assertThatThrownBy(() -> ingress.sync(task, wait)).hasMessage("INVALID_visibleUserIds");
+            f.app.getBean(WorkbenchProperties.class).setRelaxedWorkflowValidation(true);
+            var ack = ingress.sync(task, wait);
+            assertThat(ingress.sync(task, wait)).isEqualTo(ack);
+            var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
+            assertThat(query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/pending")
+                    .findValuesAsText("cardId")).containsExactly("voucher-review");
+            assertThat(query.stepProcess(LIN, task, "s1", options).at("/humanConfirmations/pending")).isEmpty();
+            assertThat(query.events(ZHOU, task, "s1", 0, 10).toString()).doesNotContain("invoice-review", INVOICE_CARD_URL);
+            assertThat(query.events(LIN, task, "s1", 0, 10).toString()).doesNotContain("invoice-review", "voucher-review");
+            var raw = f.request("05").put("stepId", "s2").put("firstFrameNo", "1");
+            var card = (ObjectNode) raw.at("/frames/2").deepCopy();
+            card.putArray("visibleUserIds").add("not-a-member");
+            raw.putArray("frames").add(card);
+            var frameAck = ingress.sync(task, raw);
+            assertThat(ingress.sync(task, raw)).isEqualTo(frameAck);
+            var rows = f.jdbc.queryForList("SELECT visible_users_json FROM fin_ex_wb_task_human_card_t WHERE task_id=? ORDER BY card_id",
+                    String.class, task);
+            assertThat(rows).containsExactly("[]", "[]", "[\"" + ZHOU.ownerUserId() + "\"]");
+        }
+    }
+
     private void checkPrivateWaitFeeds() {
         var outsider = query.stepProcess(LIN, task, "s1",
                 new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10));

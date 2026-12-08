@@ -58,8 +58,11 @@ const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,max
   executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, resultUrl, ...plan };
 const baseCard = { type: enums('workbench.step_card'), cardId: id };
 const audience = nonempty(id);
+const relaxedAudience = {nullable:true,description:'仅联调模式容忍缺失或无效名单；只保留数组中属于本任务当前成员的字符串 ID，无匹配则无人可见。'};
+const strictInlineAudience = {properties:{humanConfirmations:{type:'array',items:{
+  type:'object',required:['visibleUserIds'],properties:{visibleUserIds:audience}}}}};
 const inlineConfirmation = obj({cardId:id, cardUrl, cardType:id, title:{...text,pattern:'\\S',maxLength:256},
-  visibleUserIds:audience, data:dict}, ['cardId','cardType','visibleUserIds','data']);
+  visibleUserIds:relaxedAudience, data:dict}, ['cardId','cardType','data']);
 const whileWaiting = {properties:{status:enums('WAITING_HUMAN')}};
 const noCompletionFields = {not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}};
 const effectiveCompletion = {anyOf:[noCompletionFields,completedStatus]};
@@ -72,6 +75,8 @@ const ordinaryProgress = {properties:{
 }};
 const stateHeader = {kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive, expectedTaskVersion:positive};
 const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
+const humanFrame = (strict) => obj({...upsert,purpose:enums('HUMAN'),title:str,cardUrl,cardType:id,data:dict,waitEventId:id,
+  visibleUserIds:strict ? audience : relaxedAudience}, [...Object.keys(upsert),'purpose','cardType','data','waitEventId',...(strict ? ['visibleUserIds'] : [])]);
 const publicBase = {source:enums('domain-agent'),sourceType:enums('workbench.step_card'),cardId:id,outputSeq:positive};
 const publicPayload = one(ref('PublicCard'),{...dict,not:{type:'object',required:['sourceType'],properties:{sourceType:enums('workbench.step_card')}}});
 const frame = one(ref('StepCard'),
@@ -88,7 +93,7 @@ const schema = {
     obj({ ...create, channel: enums('CHAT'), taskCreationContext:{...text,maxLength:4096} }, [...createRequired, 'taskCreationContext'])),
   CreateAck: obj({taskId:id, status:enums('PENDING'), taskVersion:positive, assignmentVersion:positive, feedSeq:positive, referenceToken:text},
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
-  Change: {allOf:[ref('RelaxedChange'), {properties:{data:{anyOf:[noCompletionFields,{...completedStatus,required:['status']}]}}}]},
+  Change: {allOf:[ref('RelaxedChange'), {properties:{data:{...strictInlineAudience,anyOf:[noCompletionFields,{...completedStatus,required:['status']}]}}}]},
   RelaxedChange: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
     change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
     change('group.removed',obj({groupId:id})),
@@ -106,8 +111,7 @@ const schema = {
   StepCard: one(obj({...baseCard,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
     obj({...upsert,purpose:enums('SAAS'),title:str,url:{...str,format:'uri',pattern:'^https://'},visibleUserIds:audience},
       [...Object.keys(upsert),'purpose','url']),
-    obj({...upsert,purpose:enums('HUMAN'),title:str,cardUrl,cardType:id,data:dict,waitEventId:id,visibleUserIds:audience},
-      [...Object.keys(upsert),'purpose','cardType','data','waitEventId','visibleUserIds'])),
+    humanFrame(true)),
   PublicCard:one(obj({...publicBase,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
     obj({...publicBase,action:enums('UPSERT'),purpose:enums('SAAS'),appId:id,url:{...str,format:'uri'},title:str},
       ['source','sourceType','cardId','action','purpose','appId','url']),
@@ -115,6 +119,8 @@ const schema = {
       ['source','sourceType','cardId','action','purpose','appId','cardType','data','waitEventId'])),
   OutputBatch: one(obj({...batch,scope:enums('TASK'),frames:{...nonempty(frame.oneOf[1]),maxItems:128}}),
     obj({...batch,scope:enums('STEP'),stepId:id})),
+  RelaxedStepOutputBatch: obj({...batch,scope:enums('STEP'),stepId:id,
+    frames:{...nonempty({anyOf:[frame,humanFrame(false)]}),maxItems:128}}),
   OutputAck: obj({lastAcceptedFrameNo:positive,lastOutputSeq:seq,lastFeedSeq:seq},['lastAcceptedFrameNo','lastOutputSeq']),
   TaskSummary:obj(publicTask),
   Task:obj({...publicTask, locale:str, creator, participants:arr(named), collaboratingAgents:arr(display), executingAgents:arr(display),
@@ -183,7 +189,7 @@ operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT
     400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
     409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
 operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派和 assignmentVersion。默认按 StateBatch 校验 expectedTaskVersion；仅开启服务端联调配置的部署接受 RelaxedStateBatch。',[],
-  body(one({anyOf:[ref('StateBatch'),ref('RelaxedStateBatch')]},ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult,waitWithCards,addWaitCard}),
+  body(one({anyOf:[ref('StateBatch'),ref('RelaxedStateBatch')]},{anyOf:[ref('OutputBatch'),ref('RelaxedStepOutputBatch')]}),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult,waitWithCards,addWaitCard}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
     terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,waitWithCards:waitWithCardsAck,addWaitCard:addWaitCardAck,...alternativeAcks}),
     404:response('任务或引用的资源不存在。',
