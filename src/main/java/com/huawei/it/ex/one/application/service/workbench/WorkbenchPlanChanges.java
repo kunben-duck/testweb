@@ -44,7 +44,7 @@ final class WorkbenchPlanChanges {
     private static final Set<String> STEP_FIELDS = Set.of("stepId", "groupId", "title", "sortOrder", "status",
             "description", "summary", "statusDescription", "executingAgents", "plannedStart", "plannedEnd",
             "executionDetails", "resultUrl", "humanConfirmations");
-    private static final Set<String> HUMAN_CARD_FIELDS = Set.of("cardId", "cardType", "title", "visibleUserIds", "data");
+    private static final Set<String> HUMAN_CARD_FIELDS = Set.of("cardId", "cardType", "cardUrl", "title", "visibleUserIds", "data");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskJson json;
 

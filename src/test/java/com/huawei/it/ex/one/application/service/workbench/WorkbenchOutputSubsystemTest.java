@@ -376,4 +376,18 @@ class WorkbenchOutputSubsystemTest {
         f.withObject("/data").put("script", "code");
         assertThatThrownBy(() -> cards.accept(f, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
     }
+
+    @Test
+    void humanCardRenderUrlMustBeAnOptionalTopLevelHttpsAddress() {
+        var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step));
+        for (String invalid : List.of("http://finance.example/render", "https://finance.example/render?token=private", "")) {
+            var frame = human().put("cardUrl", invalid);
+            assertThatThrownBy(() -> cards.accept(frame, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_cardUrl");
+        }
+        var nullUrl = human().putNull("cardUrl");
+        assertThatThrownBy(() -> cards.accept(nullUrl, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_cardUrl");
+        var nested = human();
+        nested.withObject("/data").put("cardUrl", "https://finance.example/render");
+        assertThatThrownBy(() -> cards.accept(nested, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
+    }
 }

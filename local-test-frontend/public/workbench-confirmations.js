@@ -6,12 +6,12 @@ export function confirmationPath({ taskId, stepId }, confirmationCursor = null, 
   return `/v1/chat/tasks/${encodeURIComponent(taskId)}/steps/${encodeURIComponent(stepId)}/process?${query}`;
 }
 
-function completedResultUrl({ status, resultUrl }) {
-  if (status !== "COMPLETED" || typeof resultUrl !== "string") return null;
+function httpsUrl(value) {
+  if (typeof value !== "string") return null;
   // Disallow ambiguous inputs that the browser URL parser would repair or reinterpret.
-  if (!/^https:\/\/[^/\\?#@\s]+(?:[/?#]|$)/i.test(resultUrl) || /[\\\s\u0000-\u001f\u007f]/u.test(resultUrl)) return null;
-  if (!URL.canParse(resultUrl)) return null;
-  const url = new URL(resultUrl);
+  if (!/^https:\/\/[^/\\?#@\s]+(?:[/?#]|$)/i.test(value) || /[\\\s\u0000-\u001f\u007f]/u.test(value)) return null;
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
   return url.hostname && !url.username && !url.password && url.port !== "0" ? url.href : null;
 }
 
@@ -77,13 +77,41 @@ function displayValue(value) {
   return node("span", value == null ? "—" : String(value));
 }
 
-function renderCard(card, pending, onHandle) {
+async function applyCardRenderer(container, renderer, input) {
+  try {
+    const readOnly = input.readOnly;
+    const view = await renderer(input);
+    if (!(view instanceof Element)) return;
+    if (readOnly) {
+      // Keep the built-in historical description available to assistive technology.
+      container.firstElementChild?.classList.add("visually-hidden");
+      const preview = node("div");
+      preview.inert = true;
+      preview.append(view);
+      container.append(preview);
+    } else {
+      container.replaceChildren(view);
+    }
+  } catch {
+    // The built-in fields stay visible if the host cannot render this card.
+  }
+}
+
+function renderCard(card, pending, onHandle, renderer) {
   const row = node("article", null, "list-item confirmation");
   row.append(node("strong", card.title || card.cardType || card.cardId));
   const status = pending ? "待办理" : (labels[card.status] || "只读");
   row.append(node("span", `${status} · ${card.waitEventId} / ${card.cardId}`, "item-meta"));
   const display = pending ? card.data : card.displayData;
-  if (display && Object.keys(display).length) row.append(displayValue(display));
+  const fields = display && Object.keys(display).length ? displayValue(display) : null;
+  if (typeof renderer === "function" && httpsUrl(card.cardUrl)) {
+    const content = node("div");
+    if (fields) content.append(fields);
+    row.append(content);
+    applyCardRenderer(content, renderer, { cardUrl: card.cardUrl, data: display ?? {}, readOnly: !pending });
+  } else if (fields) {
+    row.append(fields);
+  }
   if (!pending) {
     if (card.resultSummary) row.append(node("span", card.resultSummary));
     const handled = [card.handledBy, card.handledAt && new Date(card.handledAt).toLocaleString()].filter(Boolean);
@@ -145,7 +173,7 @@ function bindPagination(name, onChange) {
   };
 }
 
-export function bindStepDetails(requestJson, getRoutes, openStepFeed) {
+export function bindStepDetails(requestJson, getRoutes, openStepFeed, renderConfirmation) {
   const byId = id => document.getElementById(id);
   const dialog = byId("stepDetails");
   const form = byId("stepLookup");
@@ -245,7 +273,7 @@ export function bindStepDetails(requestJson, getRoutes, openStepFeed) {
     operationPages.render(snapshot.nextCursor);
     const fingerprint = JSON.stringify([snapshot, getRoutes()]);
     if (lastRender !== fingerprint) {
-      const url = completedResultUrl(snapshot);
+      const url = snapshot.status === "COMPLETED" && httpsUrl(snapshot.resultUrl);
       resultCard.hidden = !url;
       resultLink.replaceChildren();
       if (url) {
@@ -268,9 +296,9 @@ export function bindStepDetails(requestJson, getRoutes, openStepFeed) {
       operations.replaceChildren(...(rows.length ? rows : [node("span", "暂无执行操作", "item-meta")]));
       const pending = confirmations.pending.map(card => {
         const url = productActionUrl(getRoutes(), step, snapshot, card);
-        return renderCard(card, true, url && (() => load(card)));
+        return renderCard(card, true, url && (() => load(card)), renderConfirmation);
       });
-      const history = confirmations.history.items.map(card => renderCard(card, false));
+      const history = confirmations.history.items.map(card => renderCard(card, false, null, renderConfirmation));
       pendingList.replaceChildren(...(pending.length ? pending : [node("span", "当前没有待办", "item-meta")]));
       historyList.replaceChildren(...(history.length ? history : [node("span", "暂无历史记录", "item-meta")]));
       lastRender = fingerprint;

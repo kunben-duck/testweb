@@ -3925,6 +3925,14 @@
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_.-]{1,128}$"
                         },
+                        "cardUrl": {
+                          "type": "string",
+                          "minLength": 1,
+                          "format": "uri",
+                          "maxLength": 2048,
+                          "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                          "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                        },
                         "cardType": {
                           "type": "string",
                           "minLength": 1,
@@ -4348,6 +4356,14 @@
               "title": {
                 "type": "string"
               },
+              "cardUrl": {
+                "type": "string",
+                "minLength": 1,
+                "format": "uri",
+                "maxLength": 2048,
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+              },
               "cardType": {
                 "type": "string",
                 "minLength": 1,
@@ -4545,6 +4561,14 @@
                 "minLength": 1,
                 "maxLength": 128,
                 "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "cardUrl": {
+                "type": "string",
+                "minLength": 1,
+                "format": "uri",
+                "maxLength": 2048,
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
               },
               "cardType": {
                 "type": "string",
@@ -5500,6 +5524,14 @@
                   "maxLength": 128,
                   "pattern": "^[A-Za-z0-9_.-]{1,128}$"
                 },
+                "cardUrl": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "uri",
+                  "maxLength": 2048,
+                  "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                  "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                },
                 "waitEventId": {
                   "type": "string",
                   "minLength": 1,
@@ -5570,6 +5602,14 @@
                           "minLength": 1,
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "cardUrl": {
+                          "type": "string",
+                          "minLength": 1,
+                          "format": "uri",
+                          "maxLength": 2048,
+                          "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                          "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
                         },
                         "waitEventId": {
                           "type": "string",
@@ -5752,6 +5792,14 @@
                           "minLength": 1,
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "cardUrl": {
+                          "type": "string",
+                          "minLength": 1,
+                          "format": "uri",
+                          "maxLength": 2048,
+                          "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+                          "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
                         },
                         "waitEventId": {
                           "type": "string",

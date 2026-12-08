@@ -84,8 +84,9 @@ final class WorkbenchStepCards {
     private void describe(ObjectNode frame, ObjectNode p, Set<String> members) {
         boolean human = "HUMAN".equals(p.path("purpose").asText());
         Set<String> common = Set.of("type", "cardId", "purpose", "action", "appId", "visibleUserIds", "title");
+        Set<String> details = human ? Set.of("waitEventId", "cardType", "cardUrl", "data") : Set.of("url");
         frame.fieldNames().forEachRemaining(key -> {
-            if (!common.contains(key) && !(human ? Set.of("waitEventId", "cardType", "data").contains(key) : "url".equals(key))) {
+            if (!common.contains(key) && !details.contains(key)) {
                 throw WorkbenchTaskJson.bad("CARD_FIELD");
             }
         });
@@ -95,11 +96,14 @@ final class WorkbenchStepCards {
         if (human) {
             WorkbenchTaskJson.id(frame, "waitEventId");
             WorkbenchTaskJson.id(frame, "cardType");
+            if (frame.has("cardUrl") && !trusted(WorkbenchTaskJson.text(frame, "cardUrl", 2048))) {
+                throw WorkbenchTaskJson.bad("cardUrl");
+            }
             safeData(WorkbenchTaskJson.object(frame.get("data")), 0);
         } else {
             if (!trusted(WorkbenchTaskJson.text(frame, "url", 2048))) throw WorkbenchTaskJson.bad("url");
         }
-        copy(p, frame, "title", "appId", "visibleUserIds", "waitEventId", "cardType", "data", "url");
+        copy(p, frame, "title", "appId", "visibleUserIds", "waitEventId", "cardType", "cardUrl", "data", "url");
     }
 
     private static void checkAudience(ObjectNode frame, Set<String> members) {
@@ -177,8 +181,13 @@ final class WorkbenchStepCards {
             if (!scope.task().appId().equals(p.path("appId").textValue())) return null;
             if ("SAAS".equals(p.path("purpose").textValue()) && !trusted(p.path("url").textValue())) return null;
             copy(result, p, "title", "appId", "url", "cardType", "data", "waitEventId");
+            copyCardUrl(result, p.path("cardUrl").textValue());
         }
         return result;
+    }
+
+    static void copyCardUrl(ObjectNode target, String url) {
+        if (trusted(url)) target.put("cardUrl", url);
     }
 
     private boolean actionable(ObjectNode p) {

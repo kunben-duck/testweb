@@ -487,6 +487,13 @@ section + section {
 #stepDetails nav { margin-top: 12px; }
 #stepDetails .confirmation { display: grid; gap: 5px; overflow-wrap: anywhere; }
 #stepDetails .confirmation button { justify-self: start; }
+#stepDetails .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 #stepDetails .confirmation-fields {
   display: grid;
   grid-template-columns: minmax(4em, max-content) minmax(0, 1fr);

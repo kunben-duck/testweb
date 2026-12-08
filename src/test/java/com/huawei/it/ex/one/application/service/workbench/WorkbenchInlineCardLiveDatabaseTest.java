@@ -39,15 +39,23 @@ class WorkbenchInlineCardLiveDatabaseTest {
                 card.putArray("visibleUserIds").add(ZHOU.ownerUserId());
                 card.putObject("data").putArray("options").addObject().put("value", id).put("label", "Approve " + id);
             }
+            String invoiceCardUrl = "https://finance.example/render/invoice";
+            ((ObjectNode) cards.get(0)).put("cardUrl", invoiceCardUrl);
 
             StepVerifier.create(live.follow(ZHOU, topic, baseline))
                     .expectNextMatches(WorkbenchTaskLive.Delivery::idle)
                     .then(() -> ingress.sync(task, wait))
-                    .assertNext(delivery -> assertCard(delivery, topic, baseline + 1, "invoice"))
+                    .assertNext(delivery -> {
+                        assertCard(delivery, topic, baseline + 1, "invoice");
+                        assertThat(delivery.envelope().at("/details/event/payload/cardUrl").textValue()).isEqualTo(invoiceCardUrl);
+                    })
                     .thenCancel().verify(Duration.ofSeconds(10));
 
             StepVerifier.create(live.follow(ZHOU, topic, baseline + 1))
-                    .assertNext(delivery -> assertCard(delivery, topic, baseline + 2, "voucher"))
+                    .assertNext(delivery -> {
+                        assertCard(delivery, topic, baseline + 2, "voucher");
+                        assertThat(delivery.envelope().at("/details/event/payload/cardUrl").isMissingNode()).isTrue();
+                    })
                     .thenCancel().verify(Duration.ofSeconds(10));
         }
     }

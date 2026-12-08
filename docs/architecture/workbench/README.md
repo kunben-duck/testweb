@@ -29,6 +29,7 @@
 | 2026-12-07 | [人工确认卡与回填](../../../src/main/resources/db/workbench/incremental-20261207-workbench-human-cards.sql) | 从已有卡面恢复历史记录。滚动升级结束后重跑该脚本，补齐切换期间旧实例写入的卡片，再启用逐卡回执和前端列表。缺少回执的旧卡显示“办理结果未确认”。 |
 | 2026-12-07 | [步骤结果链接](../../../src/main/resources/db/workbench/incremental-20261207-workbench-step-result-url.sql) | 添加可空列 `fin_ex_wb_task_step_t.result_url`。脚本可重复执行，历史步骤保持 NULL。全部实例升级后再启用 `resultUrl`。 |
 | 2026-12-07 | [可选扩展字典](../../../src/main/resources/db/workbench/incremental-20261207-workbench-optional-schema.sql) | 升级服务前，允许任务主表 `schema_version` 为空。历史已绑定的版本继续有效。全部实例升级后，普通建单方可直接提交租户，无需为每个应用执行登记 SQL。 |
+| 2026-12-08 | [人工确认卡渲染地址](../../../src/main/resources/db/workbench/incremental-20261208-workbench-human-card-url.sql) | 发布服务前执行，增加可空列 `fin_ex_wb_task_human_card_t.card_url`。已有卡片沿用默认渲染。全部实例升级后可启用 `cardUrl`。 |
 
 [11 月 28 日的 15 表脚本](../../../src/main/resources/db/workbench/legacy/incremental-20261128-workbench.sql)归档早期模型。[11 月 30 日的 12 表基线](../../../src/main/resources/db/workbench/incremental-20261130-workbench-domain.sql)用于追溯重构版本及验证后续增量。两份历史基线保留各自提交时的原始 SQL。仍使用 15 表模型的环境需要单独制定数据迁移方案。
 

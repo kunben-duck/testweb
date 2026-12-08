@@ -63,6 +63,7 @@ final class WorkbenchConfirmationHistory {
         var result = json.object();
         text(result, row, "card_id", "cardId", "wait_event_id", "waitEventId", "card_status", "status",
                 "title", "title", "card_type", "cardType", "app_id", "appId");
+        WorkbenchStepCards.copyCardUrl(result, (String) row.get("card_url"));
         result.put("createdAt", instant(row.get("creation_date")).toString());
         var data = json.read((String) row.get("data_json"));
         boolean pending = "PENDING".equals(row.get("card_status"));

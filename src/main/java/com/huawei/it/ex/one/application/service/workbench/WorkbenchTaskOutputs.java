@@ -199,7 +199,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
         String action = card.path("action").textValue();
         var row = new HumanCard(k, wait, id, seq, p.scope().task().taskVersion(), action,
                 card.path("visibleUserIds").toString(), card.path("appId").textValue(), card.path("cardType").textValue(),
-                card.path("title").textValue(), card.path("data").toString());
+                card.path("title").textValue(), card.path("cardUrl").textValue(), card.path("data").toString());
         if ("REMOVE".equals(action)) {
             writes.withdrawHumanCard(row);
         } else {

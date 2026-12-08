@@ -308,6 +308,7 @@ TASK 新操作允许在任务 PENDING/RUNNING 时开始；STEP 新操作要求�
 | purpose / action | string 枚举 | 都必填。`SAAS` 展示应用页、`HUMAN` 人工办理；用途不能切换。`UPSERT` 创建或完整替换描述、`REMOVE` 撤回已有卡。 |
 | appId / title | id / string | UPSERT 必填 appId，须等于任务 appId；title 可选，≤256。 |
 | url | string | 仅 SAAS UPSERT 必填，安全的 HTTPS 地址，不放凭据。 |
+| cardUrl | string | HUMAN UPSERT 可选。与 cardId 同层，指定人工确认项的 HTTPS 渲染地址，最长 2048。 |
 | visibleUserIds | id 数组 | HUMAN UPSERT 必填，SAAS UPSERT 可选；指定时为非空名单，只能含当前责任人或成员。 |
 | waitEventId / cardType / data | id / id / object | HUMAN UPSERT 三项均必填：进入本步本轮 WAITING_HUMAN 的状态批 eventId、产品办理类型（无全局枚举）、产品展示数据。例如 caseRef，不是答案。data 可嵌套至深度 12；键须以 ASCII 字母开头、后接字母/数字/下划线、总长≤64，禁止凭据、脚本和 URL 等敏感键。文本叶值≤1000，仅接受字母、组合标记、数字、空格及 `_.,()-`。 |
 
@@ -355,7 +356,7 @@ HTTP 200。
 {"eventId":"wait-review-1","taskVersion":"3","assignmentVersion":"1","feedSeq":"5"}
 ```
 
-在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType`、非空 `visibleUserIds` 和对象 `data`，可选 `title`（最多 256 个码点）。同一次更新中的 cardId 必须各不相同。接收人必须是当前任务责任人或参与人，上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
+在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType`、非空 `visibleUserIds` 和对象 `data`，可选 `title`（最多 256 个码点）和 `cardUrl`。将人工确认项的 HTTPS 渲染地址放在与 `cardId` 同层的 `cardUrl`，最长 2048 个字符。省略时按 `cardType` 默认渲染；完整替换已有待办时若需沿用地址，请再次传入。同一次更新中的 cardId 必须各不相同。接收人必须是当前任务责任人或参与人，上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
 
 服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。data 遵循人工卡既有展示数据规则，示例中的 options 由业务产品解释。
 
@@ -382,7 +383,7 @@ HTTP 200。
 
 网络重试沿用原 eventId 及完整请求体。产品实际办理成功后，继续用 `step.card_handled` 上报逐卡回执，本例的 `waitEventId` 为 `wait-review-1`，`cardId` 为 `review-17`。现有 `OUTPUT_FRAMES(scope=STEP)` 发卡、更新和撤回接口继续可用。
 
-任务 topic 的 `STATE_CHANGE` 指出受影响的步骤并提示刷新，实际进入等待时会带上状态和 waitEventId。打开步骤的前端从 `task:{taskId}:step:{stepId}` 接收 `STEP_OUTPUT`，授权用户在 `runtime.card` 的 `payload.data` 中取得办理选项。任务成员如果不在卡片受众中，只收到该步骤相同 offset 的 `refresh:true` 提示。首次打开、重连或收到刷新提示时，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`；当前用户可办理的卡在 `humanConfirmations.pending`，逐卡回执后在 `humanConfirmations.history.items` 只读展示。每张随状态提交的卡占一个步骤输出序号，独立于任务的 feedSeq；这些卡不新增前端执行历史中的 operation。
+任务 topic 的 `STATE_CHANGE` 指出受影响的步骤并提示刷新，实际进入等待时会带上状态和 waitEventId。打开步骤的前端从 `task:{taskId}:step:{stepId}` 接收 `STEP_OUTPUT`，授权用户在 `runtime.card` 的 `payload.data` 中取得办理选项，在 `payload.cardUrl` 中取得可选的渲染地址。步骤详情中的 `humanConfirmations.pending[]` 和 `humanConfirmations.history.items[]` 也在卡片顶层返回已提供的 `cardUrl`。任务成员如果不在卡片受众中，只收到该步骤相同 offset 的 `refresh:true` 提示。首次打开、重连或收到刷新提示时，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`；当前用户可办理的卡在 `humanConfirmations.pending`，逐卡回执后在 `humanConfirmations.history.items` 只读展示。每张随状态提交的卡占一个步骤输出序号，独立于任务的 feedSeq；这些卡不新增前端执行历史中的 operation。
 
 <a id="happy"></a>
 ## 4. 月结主线：从任务规划到显式完成

@@ -147,6 +147,6 @@ WORKBENCH_CARD_ROUTES='{"finance":{"transit-review":"https://finance.example.inv
 
 联调台为该地址添加 `taskId`、`stepId`、`waitEventId`、`cardId` 四个查询参数。产品办理页需按这四个标识定位本人可办的工作项，再用产品自己的登录态核验用户、轮次及卡片，加载表单、办理业务并由 Agent 上报办理回执。
 业务单号 `caseRef` 可以随卡片展示；办理页应通过上述标识在产品侧取得单号，联调台不会把卡片内的业务数据拼进 URL。
-路由配置会发送给浏览器，只填写公开页面地址。未配置的待办保留展示，历史卡始终只读。人工办理入口取自路由配置，步骤结果入口取自响应顶层 `resultUrl`。业务结果页使用产品自身的登录身份。
+路由配置会发送给浏览器，只填写公开页面地址。未配置的待办保留展示，历史卡始终只读。待办卡可通过与 `cardId` 同层的 `cardUrl` 指定 HTTPS 渲染资源，由宿主渲染器展示。缺省或宿主无法渲染时展示默认卡面。宿主可实现 `window.renderWorkbenchConfirmation({ cardUrl, data, readOnly })`，返回 DOM 元素或解析为 DOM 元素的 Promise。待办使用卡片 `data`；历史只向渲染器提供 `displayData` 并以只读模式展示。「去办理」入口取自路由配置，步骤结果入口取自步骤顶层 `resultUrl`。业务结果页使用产品自身的登录身份。
 
 在此前端目录执行 `node --test` 可校验步骤结果展示、操作与人工历史翻页、办理路由及权限变化后的刷新。

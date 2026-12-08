@@ -273,6 +273,7 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_task_human_card_t (
     result_summary NVARCHAR2(1000),
     creation_date TIMESTAMPTZ NOT NULL,
     last_update_date TIMESTAMPTZ NOT NULL,
+    card_url TEXT,
     CONSTRAINT wb_hcard_pk PRIMARY KEY (task_id, step_id, wait_event_id, card_id),
     CONSTRAINT wb_hcard_receipt_uk UNIQUE (task_id, receipt_id),
     CONSTRAINT wb_hcard_fk_step FOREIGN KEY (task_id, step_id) REFERENCES fin_ex_wb_task_step_t (task_id, step_id),
@@ -498,6 +499,7 @@ COMMENT ON COLUMN fin_ex_wb_task_human_card_t.handled_at IS '业务方核实的�
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.result_summary IS '业务方提供的只读结果摘要';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.creation_date IS '该卡实例首次写入时刻';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.last_update_date IS '最近卡面修订或办理回执的写入时刻';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.card_url IS '最近完整卡面的可选 HTTPS 渲染地址';
 
 COMMENT ON TABLE fin_ex_wb_task_schema_t IS '语义字典';
 COMMENT ON COLUMN fin_ex_wb_task_schema_t.tenant_id IS '授权租户';

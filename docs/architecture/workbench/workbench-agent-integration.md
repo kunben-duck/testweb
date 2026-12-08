@@ -77,7 +77,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | 原始帧字段 | 约定 |
 |---|---|
 | type、cardId、purpose、action | 固定类型 `workbench.step_card`；cardId 在本步骤内稳定，purpose 为 SAAS 或 HUMAN 且不可更换。UPSERT 为完整描述（不是补丁），REMOVE 只携带这四个字段。 |
-| appId、url / cardType、data | UPSERT 必传所属应用。SAAS 只允许该应用的可信 HTTPS 页面；HUMAN 携带业务类型和数据，由产品前端解释；ChatService 不管理组件注册，不接受脚本、任意跳转或登录凭据。 |
+| appId、url / cardType、data | UPSERT 必传所属应用。SAAS 只允许该应用的可信 HTTPS 页面；HUMAN 携带业务类型和数据，可选填顶层 cardUrl 指定 HTTPS 渲染地址，由产品前端解释；ChatService 不管理组件注册，不接受脚本、任意跳转或登录凭据。 |
 | visibleUserIds、waitEventId | 人工卡必传非空接收人列表和本轮进入待人工的状态批 eventId，由 Agent 预先生成；SaaS 可限定接收人，省略时面向当前任务的授权成员。校验接收人范围，不能借卡片扩权。 |
 
 正文和两类卡片同批上报的完整示例见[月结事务 05](workbench-task-redesign.md#tx05)。撤回示例（独立备选：事务 05 后、尾批前，占用输入号 6；不接入主线）：
@@ -203,7 +203,7 @@ HTTP 200。
 {"eventId":"wait-review-1","taskVersion":"3","assignmentVersion":"1","feedSeq":"5"}
 ```
 
-在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType`、非空 `visibleUserIds` 和对象 `data`，可选 `title`（最多 256 个码点）。同一次更新中的 cardId 必须各不相同。接收人必须是当前任务责任人或参与人，上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
+在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType`、非空 `visibleUserIds` 和对象 `data`，可选 `title`（最多 256 个码点）和 `cardUrl`。将人工确认项的 HTTPS 渲染地址放在与 `cardId` 同层的 `cardUrl`，最长 2048 个字符。省略时按 `cardType` 默认渲染；完整替换已有待办时若需沿用地址，请再次传入。同一次更新中的 cardId 必须各不相同。接收人必须是当前任务责任人或参与人，上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
 
 服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。data 遵循人工卡既有展示数据规则，示例中的 options 由业务产品解释。
 

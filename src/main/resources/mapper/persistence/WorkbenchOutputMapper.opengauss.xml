@@ -73,15 +73,16 @@
     <!-- 在步骤锁内写入人工卡当前轮次的最新完整描述；保持首次位置及办理回执。入参：row。 -->
     <insert id="saveHumanCard">
         INSERT INTO fin_ex_wb_task_human_card_t (task_id,step_id,wait_event_id,card_id,first_output_seq,first_task_version,last_output_seq,
-            assignment_version,agent_id,task_version,action,visible_users_json,app_id,card_type,title,data_json,
+            assignment_version,agent_id,task_version,action,visible_users_json,app_id,card_type,title,card_url,data_json,
             creation_date,last_update_date)
         VALUES (#{key.taskId},#{key.stepId},#{waitEventId},#{cardId},#{outputSeq},#{taskVersion},#{outputSeq},
-            #{key.assignment},#{key.agentId},#{taskVersion},#{action},#{audience},#{appId},#{cardType},#{title},#{dataJson},
-            #{key.now},#{key.now})
+            #{key.assignment},#{key.agentId},#{taskVersion},#{action},#{audience},#{appId},#{cardType},#{title},
+            #{cardUrl,jdbcType=VARCHAR},#{dataJson},#{key.now},#{key.now})
         ON DUPLICATE KEY UPDATE last_output_seq=EXCLUDED.last_output_seq,assignment_version=EXCLUDED.assignment_version,
             agent_id=EXCLUDED.agent_id,task_version=EXCLUDED.task_version,action=EXCLUDED.action,
             visible_users_json=EXCLUDED.visible_users_json,app_id=EXCLUDED.app_id,card_type=EXCLUDED.card_type,
-            title=EXCLUDED.title,data_json=EXCLUDED.data_json,last_update_date=EXCLUDED.last_update_date
+            title=EXCLUDED.title,card_url=EXCLUDED.card_url,data_json=EXCLUDED.data_json,
+            last_update_date=EXCLUDED.last_update_date
     </insert>
     <!-- 撤回本轮入口，保留办理结果、受众和最近完整卡面。入参：row。 -->
     <update id="withdrawHumanCard">

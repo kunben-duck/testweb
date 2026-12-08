@@ -42,9 +42,11 @@ test("an unknown product or unsafe product URL never produces a handling action"
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 // Bind the actual dialog IDs so renamed or missing controls fail the tests.
-function stepDialog(t, read, openFeed) {
+function stepDialog(t, read, openFeed, renderConfirmation) {
   class Element extends EventTarget {
     children = [];
+    classList = { add: name => { this.className = [this.className, name].filter(Boolean).join(" "); } };
+    get firstElementChild() { return this.children[0]; }
     constructor(tag) { super(); this.tagName = tag; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
@@ -54,17 +56,66 @@ function stepDialog(t, read, openFeed) {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const ui = Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(([, id]) => [id, new Element()]));
   const events = new EventTarget();
+  globalThis.Element = Element;
   globalThis.document = { getElementById: id => ui[id], createElement: tag => new Element(tag) };
   globalThis.window = Object.assign(events, { setInterval: () => undefined, location: {
     assign: () => assert.fail("opening a card that was just handled")
   } });
-  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.Element; });
   ui.stepLookup.elements = { taskId: { value: step.taskId, focus() {} }, stepId: { value: step.stepId } };
-  bindStepDetails(read, () => routes, openFeed);
+  bindStepDetails(read, () => routes, openFeed, renderConfirmation);
   ui.openStepDetails.onclick();
   ui.stepLookup.onsubmit({ preventDefault() {} });
   return ui;
 }
+
+test("a host can render pending and read-only cards using their selected templates", async t => {
+  const cardUrl = "https://cards.example.invalid/transit/index.js";
+  const shown = [];
+  const historyData = { caseRef: "J17" };
+  const ui = stepDialog(t, async () => ({ ...snapshot, humanConfirmations: {
+    pending: [{ ...card, cardUrl }], history: { items: [
+      { ...card, status: "HANDLED", canHandle: false, cardUrl, displayData: historyData }
+    ] }
+  } }), undefined, async input => {
+    shown.push(input);
+    return document.createElement("custom-review");
+  });
+  await tick();
+  assert.deepEqual(shown, [
+    { cardUrl, data: card.data, readOnly: false },
+    { cardUrl, data: historyData, readOnly: true }
+  ]);
+  const pending = ui.pendingConfirmations.children[0];
+  assert.equal(pending.children[2].firstElementChild.tagName, "custom-review");
+  const historical = ui.confirmationHistory.children[0].children[2];
+  assert.match(historical.firstElementChild.className, /visually-hidden/);
+  assert.equal(historical.children[1].inert, true);
+  assert.equal(historical.children[1].firstElementChild.tagName, "custom-review");
+  let opened;
+  window.location.assign = url => { opened = url; };
+  await pending.children.at(-1).onclick();
+  assert.equal(opened, productActionUrl(routes, step, snapshot, card));
+});
+
+test("built-in confirmation fields remain available without a usable card template", async t => {
+  const attempted = [];
+  const cards = [undefined, "/relative", "https://cards.example.invalid/unavailable.js"].map(
+    (cardUrl, index) => ({ ...card, cardId: String(index), cardUrl })
+  );
+  const ui = stepDialog(t, async () => ({ ...snapshot, humanConfirmations: {
+    pending: cards, history: { items: [] }
+  } }), undefined, async ({ cardUrl }) => {
+    attempted.push(cardUrl);
+    throw new Error("Unknown template");
+  });
+  await tick();
+  assert.deepEqual(attempted, [cards[2].cardUrl]);
+  const rows = ui.pendingConfirmations.children;
+  const texts = el => [el.textContent, ...el.children.flatMap(texts)];
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every(row => texts(row).includes(card.data.caseRef)));
+});
 
 test("a confirmation change on older pages preserves the operation page and revocation clears the detail", async t => {
   const otherCard = { ...card, cardId: "b" };

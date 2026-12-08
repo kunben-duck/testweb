@@ -59,11 +59,14 @@ def validate_confirmations(spec, schemas):
     validator = OAS30ReadValidator(local_schema(spec, schemas["HumanConfirmations"]))
     validator.validate(data)
     pending, handled = data["pending"][0], data["history"]["items"][0]
+    renderer = "https://127.0.0.1/render/review"
+    validator.validate({**data, "pending": [{**pending, "cardUrl": renderer}],
+                        "history": {"items": [{**handled, "cardUrl": renderer}], "nextCursor": None}})
     assert pending["waitEventId"] == handled["waitEventId"] and pending["cardId"] != handled["cardId"]
     closed = {k: v for k, v in handled.items() if k not in ("handledAt", "handledBy", "resultSummary")}
     for status in ("WITHDRAWN", "CLOSED_UNCONFIRMED"):
         validator.validate({**data, "history": {"items": [{**closed, "status": status}], "nextCursor": None}})
-    for bad in ({**handled, "data": {}}, {**handled, "canHandle": True},
+    for bad in ({**handled, "cardUrl": "/relative"}, {**handled, "data": {}}, {**handled, "canHandle": True},
                 {**handled, "displayData": {"actionUrl": "https://example.invalid"}},
                 {**handled, "displayData": {"label": {"token": "secret"}}},
                 {**closed, "status": "CLOSED_UNCONFIRMED", "handledBy": "user"}):
@@ -120,8 +123,11 @@ def validate_edition(path):
         card = wait_data["humanConfirmations"][0]
         assert card["data"]["options"] and card["visibleUserIds"]
         change.validate({"type": "step.updated", "data": {k: v for k, v in wait_data.items() if k != "status"}})
+        renderer_card = {**card, "cardUrl": "https://127.0.0.1/render/review"}
+        change.validate({"type": "step.updated", "data": {**wait_data, "humanConfirmations": [renderer_card]}})
         for kind, modified in [
                 ("step.upsert", wait_data),
+                ("step.updated", {**wait_data, "humanConfirmations": [{**card, "cardUrl": "/relative"}]}),
                 ("step.updated", {**wait_data, "status": "RUNNING"}),
                 ("step.updated", {**wait_data, "humanConfirmations": []}),
                 ("step.updated", {**wait_data, "humanConfirmations": None}),

@@ -58,7 +58,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     const url = new URL(path, location.origin);
     url.searchParams.set("proxyProfileId", state.authProfileId);
     return new EventSource(url);
-  }));
+  }), window.renderWorkbenchConfirmation);
   loadAuthHeadersFromStorage();
   updateRunControls();
   await runSafely(loadConfig);

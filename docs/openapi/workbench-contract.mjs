@@ -36,12 +36,13 @@ const change = (type, data) => obj({ type: enums(type), data });
 const executionDetails = { ...arr(obj({
   title:{...text,pattern:'\\S',maxLength:100}, result:{...text,pattern:'\\S',maxLength:1000}
 },['title'])), maxItems:128, description:'首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。' };
-const resultUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)',
-  description:'步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
+const trustedHttpsUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)'};
+const cardUrl = {...trustedHttpsUrl, description:'选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。'};
+const resultUrl = {...trustedHttpsUrl, description:'步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
 const atCompletion = {required:['status'],properties:{status:enums('COMPLETED')}};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000}}, ['stepId','waitEventId','cardId','receiptId']);
-const confirmationBase = {cardId:id, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
+const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
 const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
 const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
   data:dict}, [...confirmationRequired,'data']);
@@ -57,7 +58,7 @@ const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,max
   executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, resultUrl, ...plan };
 const baseCard = { type: enums('workbench.step_card'), cardId: id };
 const audience = nonempty(id);
-const inlineConfirmation = obj({cardId:id, cardType:id, title:{...text,pattern:'\\S',maxLength:256},
+const inlineConfirmation = obj({cardId:id, cardUrl, cardType:id, title:{...text,pattern:'\\S',maxLength:256},
   visibleUserIds:audience, data:dict}, ['cardId','cardType','visibleUserIds','data']);
 const whileWaiting = {properties:{status:enums('WAITING_HUMAN')}};
 const completionFields = {anyOf:[{not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}},atCompletion]};
@@ -92,12 +93,12 @@ const schema = {
   StepCard: one(obj({...baseCard,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
     obj({...upsert,purpose:enums('SAAS'),title:str,url:{...str,format:'uri',pattern:'^https://'},visibleUserIds:audience},
       [...Object.keys(upsert),'purpose','url']),
-    obj({...upsert,purpose:enums('HUMAN'),title:str,cardType:id,data:dict,waitEventId:id,visibleUserIds:audience},
+    obj({...upsert,purpose:enums('HUMAN'),title:str,cardUrl,cardType:id,data:dict,waitEventId:id,visibleUserIds:audience},
       [...Object.keys(upsert),'purpose','cardType','data','waitEventId','visibleUserIds'])),
   PublicCard:one(obj({...publicBase,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
     obj({...publicBase,action:enums('UPSERT'),purpose:enums('SAAS'),appId:id,url:{...str,format:'uri'},title:str},
       ['source','sourceType','cardId','action','purpose','appId','url']),
-    obj({...publicBase,action:enums('UPSERT'),purpose:enums('HUMAN'),appId:id,cardType:id,data:dict,waitEventId:id,title:str},
+    obj({...publicBase,action:enums('UPSERT'),purpose:enums('HUMAN'),appId:id,cardUrl,cardType:id,data:dict,waitEventId:id,title:str},
       ['source','sourceType','cardId','action','purpose','appId','cardType','data','waitEventId'])),
   OutputBatch: one(obj({...batch,scope:enums('TASK'),frames:{...nonempty(frame.oneOf[1]),maxItems:128}}),
     obj({...batch,scope:enums('STEP'),stepId:id})),

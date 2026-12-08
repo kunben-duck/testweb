@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Opt in with -Dworkbench.monthly.postgres=true; no existing JDBC URL or running database can be selected. */
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
 class WorkbenchMonthlyCloseAcceptanceTest {
+    private static final String INVOICE_CARD_URL = "https://finance.example/render/invoice";
     private WorkbenchMonthlyCloseFixture f;
     private WorkbenchTaskCreation create;
     private WorkbenchTaskQueries query;
@@ -98,6 +99,11 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                         assertThat(cards.required("pending").findValuesAsText("cardId"))
                                 .containsExactlyInAnyOrder("invoice-review", "voucher-review");
                         for (var card : cards.required("pending")) {
+                            if ("invoice-review".equals(card.required("cardId").asText())) {
+                                assertThat(card.required("cardUrl").textValue()).isEqualTo(INVOICE_CARD_URL);
+                            } else {
+                                assertThat(card.has("cardUrl")).isFalse();
+                            }
                             assertThat(card.required("status").asText()).isEqualTo("PENDING");
                             assertThat(card.required("canHandle").asBoolean()).isTrue();
                             assertThat(card.required("waitEventId").asText()).isEqualTo("wait-1");
@@ -116,6 +122,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                         var handled = after.at("/history/items/0");
                         assertThat(handled.required("status").asText()).isEqualTo("HANDLED");
                         assertThat(handled.required("cardId").asText()).isEqualTo("invoice-review");
+                        assertThat(handled.required("cardUrl").textValue()).isEqualTo(INVOICE_CARD_URL);
                         assertThat(handled.required("canHandle").asBoolean()).isFalse();
                         assertThat(handled.required("resultSummary").asText()).isEqualTo("Invoice approved");
                         assertThat(handled.has("data")).isFalse();
@@ -132,21 +139,23 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         var outsider = query.stepProcess(LIN, task, "s1",
                 new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10));
         assertThat(outsider.at("/humanConfirmations/pending")).isEmpty();
-        assertThat(outsider.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve");
+        assertThat(outsider.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve", INVOICE_CARD_URL);
         for (var reader : List.of(LIN, ZHOU)) {
             var event = query.events(reader, task, null, 2, 10).at("/items/0/details/event");
             assertThat(event.at("/changes/0/data/waitEventId").asText()).isEqualTo("wait-1");
             assertThat(event.at("/changes/0/refresh").asBoolean()).isTrue();
             assertThat(event.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve",
-                    "invoiceDecision", "visibleUserIds", "humanConfirmations");
+                    "invoiceDecision", "visibleUserIds", "humanConfirmations", INVOICE_CARD_URL);
         }
         var stepEvents = query.events(ZHOU, task, "s1", 0, 10).required("items");
         assertThat(stepEvents).hasSize(2);
         assertThat(stepEvents.findValuesAsText("cardId")).containsExactly("invoice-review", "voucher-review");
+        assertThat(stepEvents.at("/0/details/event/payload/cardUrl").textValue()).isEqualTo(INVOICE_CARD_URL);
+        assertThat(stepEvents.at("/1/details/event/payload/cardUrl").isMissingNode()).isTrue();
         assertThat(stepEvents.toString()).contains("Confidential approve").doesNotContain("visibleUserIds");
         var hidden = query.events(LIN, task, "s1", 0, 10).required("items");
         assertThat(hidden.findValuesAsText("offset")).isEqualTo(stepEvents.findValuesAsText("offset"));
-        assertThat(hidden.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve");
+        assertThat(hidden.toString()).doesNotContain("invoice-review", "voucher-review", "Confidential approve", INVOICE_CARD_URL);
         for (var event : hidden) assertThat(event.at("/details/event/refresh").asBoolean()).isTrue();
     }
 
@@ -167,6 +176,9 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             var bad = wait.deepCopy();
             ((ObjectNode) bad.at("/changes/0/data/humanConfirmations/1")).putArray("visibleUserIds").add("non-member");
             assertThatThrownBy(() -> ingress.sync(task, bad)).hasMessage("TASK_ACCESS_DENIED");
+            var invalidUrl = wait.deepCopy();
+            ((ObjectNode) invalidUrl.at("/changes/0/data/humanConfirmations/1")).put("cardUrl", "http://finance.example");
+            assertThatThrownBy(() -> ingress.sync(task, invalidUrl)).hasMessage("INVALID_cardUrl");
             var duplicate = wait.deepCopy();
             ((ObjectNode) duplicate.at("/changes/0/data/humanConfirmations/1")).put("cardId", "invoice-review");
             assertThatThrownBy(() -> ingress.sync(task, duplicate)).hasMessage("INVALID_cardId");
@@ -201,6 +213,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             var cards = ((ObjectNode) revision.at("/changes/0/data")).withArray("humanConfirmations");
             cards.remove(1);
             var invoice = (ObjectNode) cards.get(0);
+            invoice.remove("cardUrl");
             invoice.putArray("visibleUserIds").add(LIN.ownerUserId());
             invoice.withObject("/data").putArray("options").addObject().put("value", "hold").put("label", "Return to preparer");
             var revisionAck = ingress.sync(task, revision);
@@ -213,6 +226,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             assertThat(pending.findValuesAsText("cardId")).containsExactly("invoice-review");
             assertThat(pending.at("/0/waitEventId").asText()).isEqualTo("wait-1");
             assertThat(pending.at("/0/data/options")).isEqualTo(invoice.at("/data/options"));
+            assertThat(pending.at("/0/cardUrl").isMissingNode()).isTrue();
             assertThat(owner.toString()).doesNotContain("Confidential approve", "voucher-review");
             var previousAudience = query.stepProcess(ZHOU, task, "s1", grant);
             assertThat(previousAudience.at("/humanConfirmations/pending").findValuesAsText("cardId"))
@@ -233,6 +247,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             assertThat(after.required("pending")).isEmpty();
             assertThat(after.at("/history/items/0/status").asText()).isEqualTo("HANDLED");
             assertThat(after.at("/history/items/0/canHandle").asBoolean()).isFalse();
+            assertThat(after.at("/history/items/0/cardUrl").isMissingNode()).isTrue();
         }
     }
 
@@ -259,6 +274,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         var cards = ((ObjectNode) wait.at("/changes/0/data")).putArray("humanConfirmations");
         for (String id : List.of("invoice-review", "voucher-review")) {
             var card = cards.addObject().put("cardId", id).put("cardType", "invoiceDecision").put("title", "Review invoice");
+            if ("invoice-review".equals(id)) card.put("cardUrl", INVOICE_CARD_URL);
             card.putArray("visibleUserIds").add(ZHOU.ownerUserId());
             var options = card.putObject("data").putArray("options");
             options.addObject().put("value", "approve").put("label", "Confidential approve");

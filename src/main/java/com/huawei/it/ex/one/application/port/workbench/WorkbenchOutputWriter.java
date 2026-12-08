@@ -19,7 +19,8 @@ public interface WorkbenchOutputWriter {
     record Update(Key key, long lastFrame, long inputBytes, String content, String checkpoint, boolean finished) { }
     record StoredPart(Key key, WorkbenchOutputReader.Part part) { }
     record HumanCard(Key key, String waitEventId, String cardId, long outputSeq, long taskVersion,
-                     String action, String audience, String appId, String cardType, String title, String dataJson) { }
+                     String action, String audience, String appId, String cardType, String title,
+                     String cardUrl, String dataJson) { }
     record Batch(Key key, long lastFrame, String hash, Long firstOutput, Long lastOutput, Long firstFeed,
                  Long lastFeed, String ack, String events, Instant expiresAt) { }
 
