@@ -156,7 +156,7 @@
                    row_number() OVER (PARTITION BY task_version ORDER BY pos DESC) AS last_in_batch,
                    max(CASE WHEN item -&gt; 'data' -&gt;&gt; 'waitEventId' = source_event_id THEN 1 ELSE 0 END)
                        OVER (PARTITION BY task_version) AS entered_wait
-            FROM step_events WHERE item -&gt; 'data' -&gt;&gt; 'status' IS NOT NULL
+            FROM step_events WHERE (item -&gt; 'data' -&gt;&gt; 'status') IS NOT NULL
         ), boundaries AS (
             SELECT st.task_version, st.source_event_id, st.status, st.entered_wait,
                    lead(st.task_version) OVER (ORDER BY st.task_version) AS end_version
