@@ -372,6 +372,25 @@ class WorkbenchOutputSubsystemTest {
     }
 
     @Test
+    void relaxedHumanCardTextStillEnforcesLengthAndNestedFieldConstraints() {
+        var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step), true);
+        var frame = human();
+        var option = frame.withObject("/data").putArray("options").addObject();
+        String boundary = "📋".repeat(999) + "\n";
+        option.put("label", boundary);
+        assertThat(cards.accept(frame, 1, "op", "A", Set.of("viewer")).at("/data/options/0/label").textValue())
+                .isEqualTo(boundary);
+        option.put("label", boundary + "。");
+        assertThatThrownBy(() -> cards.accept(frame, 2, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
+        option.put("label", "请选择：").put("accessToken", "invalid field");
+        assertThatThrownBy(() -> cards.accept(frame, 2, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
+        option.remove("accessToken");
+        var nested = option;
+        for (int i = 0; i < 13; i++) nested = nested.putObject("child");
+        assertThatThrownBy(() -> cards.accept(frame, 2, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
+    }
+
+    @Test
     void withdrawalInheritsOldAudienceAndOnlyAuthorizedStepExecutorCanPublish() {
         var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step));
         assertThatThrownBy(() -> cards.accept(human(), 1, "op", "B", Set.of("viewer"))).hasMessage("TASK_ACCESS_DENIED");

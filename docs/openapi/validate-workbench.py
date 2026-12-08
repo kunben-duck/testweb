@@ -9,6 +9,7 @@ from openapi_spec_validator import validate
 ROOT = Path(__file__).resolve().parent
 CREATE = "/v1/internal/tasks"
 SYNC = CREATE + "/{taskId}/sync"
+MARKDOWN_CARD_DATA = {"question": "请选择：\n\n| 场景 | 说明 |\n| --- | --- |\n| **VAT** | 纳税申报（一般） |"}
 
 
 def local_schema(spec, node):
@@ -60,7 +61,7 @@ def validate_confirmations(spec, schemas):
     validator.validate(data)
     pending, handled = data["pending"][0], data["history"]["items"][0]
     renderer = "https://127.0.0.1/render/review"
-    validator.validate({**data, "pending": [{**pending, "cardUrl": renderer}],
+    validator.validate({**data, "pending": [{**pending, "cardUrl": renderer, "data": MARKDOWN_CARD_DATA}],
                         "history": {"items": [{**handled, "cardUrl": renderer}], "nextCursor": None}})
     assert pending["waitEventId"] == handled["waitEventId"] and pending["cardId"] != handled["cardId"]
     closed = {k: v for k, v in handled.items() if k not in ("handledAt", "handledBy", "resultSummary")}
@@ -142,6 +143,17 @@ def validate_edition(path):
         assert card["data"]["options"] and card["visibleUserIds"]
         raw_strict = OAS30WriteValidator(local_schema(spec, schemas["OutputBatch"]))
         raw_relaxed = OAS30WriteValidator(local_schema(spec, schemas["RelaxedStepOutputBatch"]))
+        markdown_card = {**card, "data": MARKDOWN_CARD_DATA}
+        markdown_change = {**wait_change, "data": {**wait_data, "humanConfirmations": [markdown_card]}}
+        relaxed.validate({**wait_example, "changes": [markdown_change]})
+
+        def step_output(descriptor):
+            return {"kind": "OUTPUT_FRAMES", "scope": "STEP", "stepId": "s1", "agentId": "lead",
+                    "assignmentVersion": "1", "firstFrameNo": "1", "operationId": "op1",
+                    "frames": [{**descriptor, "type": "workbench.step_card", "purpose": "HUMAN",
+                                "action": "UPSERT", "waitEventId": "wait-1", "appId": "finance"}]}
+
+        raw_relaxed.validate(step_output(markdown_card))
         for audience in [{}, {"visibleUserIds": []}, {"visibleUserIds": None}, {"visibleUserIds": "u1"},
                          {"visibleUserIds": [7, "u1"]}]:
             new_card = {k: v for k, v in card.items() if k != "visibleUserIds"} | audience
@@ -149,10 +161,7 @@ def validate_edition(path):
             req = {**wait_example, "changes": [event]}
             assert not strict.is_valid(req)
             relaxed.validate(req)
-            output = {"kind": "OUTPUT_FRAMES", "scope": "STEP", "stepId": "s1", "agentId": "lead",
-                      "assignmentVersion": "1", "firstFrameNo": "1", "operationId": "op1",
-                      "frames": [{**new_card, "type": "workbench.step_card", "purpose": "HUMAN",
-                                  "action": "UPSERT", "waitEventId": "wait-1", "appId": "finance"}]}
+            output = step_output(new_card)
             assert not raw_strict.is_valid(output)
             raw_relaxed.validate(output)
         change.validate({"type": "step.updated", "data": {k: v for k, v in wait_data.items() if k != "status"}})

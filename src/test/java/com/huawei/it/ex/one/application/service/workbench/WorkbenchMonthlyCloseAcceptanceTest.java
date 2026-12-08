@@ -236,6 +236,46 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         }
     }
 
+    @Test
+    void relaxedHumanCardsPreserveMarkdownInStepDetailAndEventsForBothWritePaths() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            String question = """
+                    请确认公司 **0451（华为技术服务有限公司）** 的 VAT 场景：
+
+                    | 序号 | 场景名称 | 提交方式 |
+                    |:---:|:---|:---:|
+                    | 1 | "中国区VAT申报 / 一般纳税人" | SingleTemp |
+                    """;
+            var wait = inlineWait();
+            wait.withArray("/changes/0/data/humanConfirmations").remove(1);
+            var inlineData = (ObjectNode) wait.at("/changes/0/data/humanConfirmations/0/data");
+            inlineData.put("question", question);
+            ((ObjectNode) inlineData.at("/options/0")).put("label", "确认此场景？");
+
+            var raw = f.request("05").put("firstFrameNo", "1");
+            var rawCard = (ObjectNode) raw.at("/frames/2");
+            var rawData = rawCard.putObject("data").put("question", question);
+            rawData.putArray("options").addObject().put("label", "另选场景：补充说明");
+            raw.putArray("frames").add(rawCard);
+            var originalInline = inlineData.deepCopy();
+            var originalRaw = rawData.deepCopy();
+            assertThatThrownBy(() -> ingress.sync(task, raw)).hasMessage("INVALID_data");
+            assertThatThrownBy(() -> ingress.sync(task, wait)).hasMessage("INVALID_data");
+
+            f.app.getBean(WorkbenchProperties.class).setRelaxedWorkflowValidation(true);
+            ingress.sync(task, raw);
+            ingress.sync(task, wait);
+            var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
+            var pending = query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/pending");
+            assertThat(pending.findValuesAsText("cardId")).containsExactlyInAnyOrder("transit-17", "invoice-review");
+            assertThat(pending.findValues("data")).containsExactlyInAnyOrder(originalRaw, originalInline);
+            var events = query.events(ZHOU, task, "s1", 0, 10).required("items");
+            assertThat(events.findValues("data")).containsExactlyInAnyOrder(originalRaw, originalInline);
+            assertThat(query.stepProcess(LIN, task, "s1", options).at("/humanConfirmations/pending")).isEmpty();
+        }
+    }
+
     private void checkPrivateWaitFeeds() {
         var outsider = query.stepProcess(LIN, task, "s1",
                 new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10));

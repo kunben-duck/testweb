@@ -4029,7 +4029,8 @@
                         },
                         "data": {
                           "type": "object",
-                          "additionalProperties": true
+                          "additionalProperties": true,
+                          "description": "人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。"
                         }
                       },
                       "required": [
@@ -4559,7 +4560,8 @@
               },
               "data": {
                 "type": "object",
-                "additionalProperties": true
+                "additionalProperties": true,
+                "description": "人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。"
               },
               "waitEventId": {
                 "type": "string",
@@ -4765,7 +4767,8 @@
               },
               "data": {
                 "type": "object",
-                "additionalProperties": true
+                "additionalProperties": true,
+                "description": "当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。"
               },
               "waitEventId": {
                 "type": "string",
@@ -5060,7 +5063,8 @@
                     },
                     "data": {
                       "type": "object",
-                      "additionalProperties": true
+                      "additionalProperties": true,
+                      "description": "人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。"
                     },
                     "waitEventId": {
                       "type": "string",
@@ -5923,7 +5927,8 @@
                 },
                 "data": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "description": "当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。"
                 }
               },
               "required": [

@@ -42,10 +42,12 @@ const resultUrl = {...trustedHttpsUrl, description:'步骤完成时可选的业�
 const completedStatus = {properties:{status:enums('COMPLETED')}};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000}}, ['stepId','waitEventId','cardId','receiptId']);
+const humanCardData = {...dict, description:'人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。'};
+const publicHumanCardData = {...dict, description:'当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。'};
 const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
 const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
 const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
-  data:dict}, [...confirmationRequired,'data']);
+  data:publicHumanCardData}, [...confirmationRequired,'data']);
 const publicScalar = one(str,{type:'number'},bool);
 const displayFields = ['caseRef','label','description','text','summary','amount','currency','prompt'];
 const readOnlyCard = {...confirmationBase, canHandle:{type:'boolean',enum:[false]},
@@ -62,7 +64,7 @@ const relaxedAudience = {nullable:true,description:'仅联调模式容忍缺失�
 const strictInlineAudience = {properties:{humanConfirmations:{type:'array',items:{
   type:'object',required:['visibleUserIds'],properties:{visibleUserIds:audience}}}}};
 const inlineConfirmation = obj({cardId:id, cardUrl, cardType:id, title:{...text,pattern:'\\S',maxLength:256},
-  visibleUserIds:relaxedAudience, data:dict}, ['cardId','cardType','data']);
+  visibleUserIds:relaxedAudience, data:humanCardData}, ['cardId','cardType','data']);
 const whileWaiting = {properties:{status:enums('WAITING_HUMAN')}};
 const noCompletionFields = {not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}};
 const effectiveCompletion = {anyOf:[noCompletionFields,completedStatus]};
@@ -75,7 +77,7 @@ const ordinaryProgress = {properties:{
 }};
 const stateHeader = {kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive, expectedTaskVersion:positive};
 const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
-const humanFrame = (strict) => obj({...upsert,purpose:enums('HUMAN'),title:str,cardUrl,cardType:id,data:dict,waitEventId:id,
+const humanFrame = (strict) => obj({...upsert,purpose:enums('HUMAN'),title:str,cardUrl,cardType:id,data:humanCardData,waitEventId:id,
   visibleUserIds:strict ? audience : relaxedAudience}, [...Object.keys(upsert),'purpose','cardType','data','waitEventId',...(strict ? ['visibleUserIds'] : [])]);
 const publicBase = {source:enums('domain-agent'),sourceType:enums('workbench.step_card'),cardId:id,outputSeq:positive};
 const publicPayload = one(ref('PublicCard'),{...dict,not:{type:'object',required:['sourceType'],properties:{sourceType:enums('workbench.step_card')}}});
@@ -115,7 +117,7 @@ const schema = {
   PublicCard:one(obj({...publicBase,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
     obj({...publicBase,action:enums('UPSERT'),purpose:enums('SAAS'),appId:id,url:{...str,format:'uri'},title:str},
       ['source','sourceType','cardId','action','purpose','appId','url']),
-    obj({...publicBase,action:enums('UPSERT'),purpose:enums('HUMAN'),appId:id,cardUrl,cardType:id,data:dict,waitEventId:id,title:str},
+    obj({...publicBase,action:enums('UPSERT'),purpose:enums('HUMAN'),appId:id,cardUrl,cardType:id,data:publicHumanCardData,waitEventId:id,title:str},
       ['source','sourceType','cardId','action','purpose','appId','cardType','data','waitEventId'])),
   OutputBatch: one(obj({...batch,scope:enums('TASK'),frames:{...nonempty(frame.oneOf[1]),maxItems:128}}),
     obj({...batch,scope:enums('STEP'),stepId:id})),

@@ -310,7 +310,7 @@ TASK 新操作允许在任务 PENDING/RUNNING 时开始；STEP 新操作要求�
 | url | string | 仅 SAAS UPSERT 必填，安全的 HTTPS 地址，不放凭据。 |
 | cardUrl | string | HUMAN UPSERT 可选。与 cardId 同层，指定人工确认项的 HTTPS 渲染地址，最长 2048。 |
 | visibleUserIds | id 数组 | HUMAN UPSERT 在严格模式必填且非空，每项须为当前责任人或参与人；开启 `financeex.workbench.relaxed-workflow-validation` 后可省略，忽略无效项，未匹配到成员时无人可见。SAAS UPSERT 仍可省略，但显式提供时仍须是非空有效名单。 |
-| waitEventId / cardType / data | id / id / object | HUMAN UPSERT 三项均必填：进入本步本轮 WAITING_HUMAN 的状态批 eventId、产品办理类型（无全局枚举）、产品展示数据。例如 caseRef，不是答案。data 可嵌套至深度 12；键须以 ASCII 字母开头、后接字母/数字/下划线、总长≤64，禁止凭据、脚本和 URL 等敏感键。文本叶值≤1000，仅接受字母、组合标记、数字、空格及 `_.,()-`。 |
+| waitEventId / cardType / data | id / id / object | HUMAN UPSERT 三项均必填：进入本步本轮 WAITING_HUMAN 的状态批 eventId、产品办理类型（无全局枚举）、产品展示数据。例如 caseRef，不是答案。data 可嵌套至深度 12；键须以 ASCII 字母开头、后接字母/数字/下划线、总长≤64，禁止凭据、脚本和 URL 等敏感键。每个字符串最多 1000 个 Unicode 码点。严格模式只接受文字、组合标记、数字、半角空格及 `_.,()-`。开启联调开关后，文本可直接包含 Markdown 表格、换行和中文标点。 |
 
 只有**本代明确列入该步 executingAgents 的 Agent**能发特殊卡，包括整单主责也须在名单内。REMOVE 只传 type、cardId、purpose、action 四个字段。人工卡可先到，只有步骤进入匹配 waitEventId 的 WAITING_HUMAN 且用户有权看时才展示；退出或换轮后旧卡不能重新生效。人工用户在产品侧办理，Agent 再用状态批报告恢复；`/sync` 没有 ANSWER 类型，也不保存表单答案。
 
@@ -358,7 +358,7 @@ HTTP 200。
 
 在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType` 和对象 `data`，严格模式还必须提供非空 `visibleUserIds`，可选 `title`（最多 256 个码点）和 `cardUrl`。将人工确认项的 HTTPS 渲染地址放在与 `cardId` 同层的 `cardUrl`，最长 2048 个字符。省略时按 `cardType` 默认渲染；完整替换已有待办时若需沿用地址，请再次传入。同一次更新中的 cardId 必须各不相同。联调时无效接收人不阻塞同步，但也不会获得权限；无人匹配时不会生成任何人的可见待办。上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
 
-服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。data 遵循人工卡既有展示数据规则，示例中的 options 由业务产品解释。
+服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。data 采用与独立 HUMAN/UPSERT 帧相同的文本规则。在联调模式下，前端从待办卡的 `data` 或步骤卡事件的 `payload.data` 取得 Markdown 原文。示例中的 options 由业务产品解释。
 
 如果本轮等待还未结束，要再发一张卡，使用新的状态批 eventId 和最新任务版本。下面接着上例发送补充待办，省略 status。回执中的 eventId 是本次变更号；两张卡的 waitEventId 均为最初的 `wait-review-1`。
 

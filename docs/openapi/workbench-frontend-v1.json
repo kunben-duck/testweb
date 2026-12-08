@@ -2533,7 +2533,8 @@
               },
               "data": {
                 "type": "object",
-                "additionalProperties": true
+                "additionalProperties": true,
+                "description": "当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。"
               },
               "waitEventId": {
                 "type": "string",
@@ -2725,7 +2726,8 @@
                 },
                 "data": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "description": "当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。"
                 }
               },
               "required": [

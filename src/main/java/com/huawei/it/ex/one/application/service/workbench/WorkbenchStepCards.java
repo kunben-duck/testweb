@@ -20,16 +20,19 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Transaction-local derivation from durable Parts, never a second source of card state. */
 final class WorkbenchStepCards {
     static final String TYPE = "workbench.step_card";
+    private static final int MAX_DATA_TEXT_CODE_POINTS = 1000;
+    private static final Pattern STRICT_DATA_TEXT = Pattern.compile("[\\p{L}\\p{M}\\p{N} _.,()-]*");
     record Scope(String tenant, String taskId, String stepId, Task task, Step step) { }
     private record Revision(String operation, String agent, long assignment, long seq, ObjectNode payload) { }
     private final WorkbenchOutputReader reader;
     private final WorkbenchTaskJson json;
     private final Scope scope;
-    private final boolean relaxedHumanAudience;
+    private final boolean relaxedWorkflowValidation;
     private final Map<String, Revision> latest = new HashMap<>();
     private CardBoundary boundary;
 
@@ -37,11 +40,11 @@ final class WorkbenchStepCards {
         this(reader, json, scope, false);
     }
 
-    WorkbenchStepCards(WorkbenchOutputReader reader, WorkbenchTaskJson json, Scope scope, boolean relaxedHumanAudience) {
+    WorkbenchStepCards(WorkbenchOutputReader reader, WorkbenchTaskJson json, Scope scope, boolean relaxedWorkflowValidation) {
         this.reader = reader;
         this.json = json;
         this.scope = scope;
-        this.relaxedHumanAudience = relaxedHumanAudience;
+        this.relaxedWorkflowValidation = relaxedWorkflowValidation;
     }
 
     boolean executor(String agent) {
@@ -98,14 +101,14 @@ final class WorkbenchStepCards {
         });
         if (!scope.task().appId().equals(WorkbenchTaskJson.id(frame, "appId"))) throw WorkbenchTaskJson.denied();
         if (frame.has("title")) WorkbenchTaskJson.text(frame, "title", 256);
-        if (human || frame.has("visibleUserIds")) setAudience(frame, p, members, human && relaxedHumanAudience);
+        if (human || frame.has("visibleUserIds")) setAudience(frame, p, members, human && relaxedWorkflowValidation);
         if (human) {
             WorkbenchTaskJson.id(frame, "waitEventId");
             WorkbenchTaskJson.id(frame, "cardType");
             if (frame.has("cardUrl") && !trusted(WorkbenchTaskJson.text(frame, "cardUrl", 2048))) {
                 throw WorkbenchTaskJson.bad("cardUrl");
             }
-            safeData(WorkbenchTaskJson.object(frame.get("data")), 0);
+            validateHumanData(WorkbenchTaskJson.object(frame.get("data")), 0);
         } else {
             if (!trusted(WorkbenchTaskJson.text(frame, "url", 2048))) throw WorkbenchTaskJson.bad("url");
         }
@@ -159,17 +162,20 @@ final class WorkbenchStepCards {
                 || s.matches("(?s).*(javascript:|data:|%[a-f0-9]{2}|[\\p{Cntrl}]).*");
     }
 
-    private static void safeData(JsonNode value, int depth) {
+    private void validateHumanData(JsonNode value, int depth) {
         if (depth > 12) throw WorkbenchTaskJson.bad("data");
         if (value.isContainerNode()) {
             value.fieldNames().forEachRemaining(k -> {
                 String name = k.toLowerCase(Locale.ROOT);
                 if (!k.matches("[A-Za-z][A-Za-z0-9_]{0,63}") || unsafeKey(name)) throw WorkbenchTaskJson.bad("data");
             });
-            value.forEach(item -> safeData(item, depth + 1));
+            value.forEach(item -> validateHumanData(item, depth + 1));
         } else if (value.isTextual()) {
             String text = value.textValue();
-            if (!text.matches("[\\p{L}\\p{M}\\p{N} _.,()\\-]{0,1000}")) throw WorkbenchTaskJson.bad("data");
+            if (text.codePointCount(0, text.length()) > MAX_DATA_TEXT_CODE_POINTS
+                    || (!relaxedWorkflowValidation && !STRICT_DATA_TEXT.matcher(text).matches())) {
+                throw WorkbenchTaskJson.bad("data");
+            }
         }
     }
 
