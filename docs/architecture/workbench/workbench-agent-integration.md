@@ -49,7 +49,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 | kind | 必填字段 | 检查与回执 |
 |---|---|---|
-| STATE_CHANGE | eventId、agentId、assignmentVersion、expectedTaskVersion（字符串），changes（非空数组，元素 {type,data}） | 按 (taskId,eventId) 去重；如为新批，事务内依序应用并校验最终状态，一批只产生一个 taskVersion 和一个 feedSeq |
+| STATE_CHANGE | eventId、agentId、assignmentVersion、expectedTaskVersion（默认必填，字符串），changes（非空数组，元素 {type,data}） | 按 (taskId,eventId) 去重；如为新批，事务内依序应用并校验最终状态，一批只产生一个 taskVersion 和一个 feedSeq |
 | OUTPUT_FRAMES | agentId、assignmentVersion、scope、operationId、firstFrameNo、frames（非空原始对象数组）；STEP 必传 stepId，TASK 禁止传 | 首批固定 scope/step/执行方，以后不能移用；必须紧接上批最后输入号。按 (任务,操作,首帧号) 去重；相同范围不同哈希或部分重叠拒绝。只返回已提交水位，不等 WS 接收 |
 
 | changes[].type | data 规则 | 允许上报者 |
@@ -64,7 +64,9 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 **状态事件号对整份任务唯一**：主责、协作 Agent、交接后的新主责共享命名空间，不按步骤或指派代数重置。建议新事件使用 UUID；不得使用创建事件保留的 `create:` 前缀。按 taskId 锁定任务后，同键同指纹返回原 ACK（200），同键异指纹返回 409，两者都不推进状态、不通知。未命中才按新批检查 expectedTaskVersion 等写入条件；事件顺序以服务端 taskVersion 为准，不按 eventId 排序。输出帧仍按操作和首帧号去重，不使用 eventId。
 
-缺失键表示不修改；可空字段显式 null 表示清空，数组整体替换而非按下标合并。只接受登记字段。新批的 expectedTaskVersion 过期则拒绝**整批**，回读后以新事件号提交修订意图。状态 topic 只给公开变化或“需重读”的标记，绝不把原始 data 无过滤地广播。
+缺失键表示不修改；可空字段显式 null 表示清空，数组整体替换而非按下标合并。只接受登记字段。默认模式下，新批的 expectedTaskVersion 过期则拒绝**整批**，回读后以新事件号提交修订意图。状态 topic 只给公开变化或“需重读”的标记，绝不把原始 data 无过滤地广播。
+
+**联调模式。** 服务部署配置 `financeex.workbench.relaxed-workflow-validation=true` 后，普通状态推进可省略 `expectedTaskVersion` 或使用旧的正整数字符串，回执仍返回实际递增的版本。步骤可直接完成，任务可先于步骤完成。完成后可补报已有步骤的终态、摘要和完成结果。发卡、交接、成员或执行者变更、移除、终止、删除及办理回执均须提交当前版本。服务仍验证上报权限、指派代数与事件幂等；建单、读取和输出批行为保持原约定。具体适用字段与同批限制见《领域 Agent 工作台对接指南》第 3 节。以下状态机和错误示例按默认严格模式说明。
 
 步骤首次从 RUNNING 转为 COMPLETED 时，主责可用 step.upsert 或 step.updated、当代该步执行方可用 step.updated，在 data 中附 executionDetails。它是按业务动作顺序排列的数组（最多 128 项），每项仅含非空白 title（必填，最多 100 个 Unicode 码点）和非空白 result（可省略，最多 1000 个码点）。省略或 [] 不留明细；显式 null、错误类型或非法项返回 400，整批不提交。仍须有非空白摘要且本步无开放操作。仅接受首次完成时写入，新事件不得补录、覆盖或清空（409）；原事件原样重发仍返回原 ACK。只报所有当前任务成员都可查看的内容，不传受限答案或凭据。
 

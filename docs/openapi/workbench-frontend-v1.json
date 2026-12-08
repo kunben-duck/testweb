@@ -2624,7 +2624,7 @@
               "additionalProperties": false
             },
             "maxItems": 128,
-            "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
+            "description": "默认在首次 RUNNING → COMPLETED 时冻结有序业务动作，所有当前任务成员可见。联调模式允许在完成时或步骤已完成后补报。"
           },
           "resultUrl": {
             "type": "string",
@@ -2632,7 +2632,7 @@
             "format": "uri",
             "maxLength": 2048,
             "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-            "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+            "description": "步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
           },
           "humanConfirmations": {
             "$ref": "#/components/schemas/HumanConfirmations"

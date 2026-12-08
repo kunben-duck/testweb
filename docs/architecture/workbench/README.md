@@ -4,6 +4,8 @@
 
 **本分支的启用条件**：默认 `financeex.workbench.enabled=false`。启用前先由 DBA 按下文完成数据库安装或升级。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。登记企业 SDK 使用的租户下的 Agent 到 Skill 映射，设置跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。办理卡片时由业务产品核验实际权限。
 
+工作台联调部署可将 `financeex.workbench.relaxed-workflow-validation`（环境变量 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION`）设为 `true` 并重启所有实例。默认 `false`。开关覆盖整套部署的 Agent 状态回调，普通进度可跳级上报，授权和指派仍生效。具体适用范围见[领域 Agent 工作台对接指南第 3 节](领域Agent工作台对接指南.md)。
+
 | 要做的事 | 入口 |
 |---|---|
 | 看职责、状态机、物理表与 67 项映射 | [详细设计与逐笔账本](workbench-task-redesign.md) · [原始字段说明（原文）](workbench-task-fields.md) · [生命周期](task-lifecycle.md) |

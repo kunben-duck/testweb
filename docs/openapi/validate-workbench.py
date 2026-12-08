@@ -93,6 +93,24 @@ def validate_edition(path):
                         count += 1
     schemas = spec["components"]["schemas"]
     if "Change" in schemas:
+        strict = OAS30WriteValidator(local_schema(spec, schemas["StateBatch"]))
+        relaxed = OAS30WriteValidator(local_schema(spec, schemas["RelaxedStateBatch"]))
+        envelope = {"kind": "STATE_CHANGE", "eventId": "progress", "agentId": "lead", "assignmentVersion": "1"}
+        report = {"type": "step.updated", "data": {"stepId": "s1", "status": "COMPLETED"}}
+        relaxed.validate({**envelope, "changes": [report]})
+        assert not strict.is_valid({**envelope, "changes": [report]})
+        supplement = {"type": "step.updated", "data": {"stepId": "s1", "resultUrl": "https://finance.example.invalid/result"}}
+        relaxed.validate({**envelope, "changes": [supplement]})
+        assert not strict.is_valid({**envelope, "expectedTaskVersion": "1", "changes": [supplement]})
+        for control in [
+            {"type": "step.removed", "data": {"stepId": "s1"}},
+            {"type": "task.updated", "data": {"participants": []}},
+            {"type": "task.updated", "data": {"status": "TERMINATED"}},
+            {"type": "step.updated", "data": {"stepId": "s1", "executingAgents": []}},
+        ]:
+            mixed = {**envelope, "changes": [report, control]}
+            assert not relaxed.is_valid(mixed)
+            relaxed.validate({**mixed, "expectedTaskVersion": "2"})
         change = OAS30WriteValidator(local_schema(spec, schemas["Change"]))
         patch = dict(description=None, statusDescription=None, summary=None, groupId=None, plannedStart=None, plannedEnd=None)
         change.validate({"type": "step.updated", "data": {"stepId": "s.1", **patch}})

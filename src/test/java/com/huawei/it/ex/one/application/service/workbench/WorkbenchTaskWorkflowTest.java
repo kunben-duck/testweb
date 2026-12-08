@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,7 +38,9 @@ class WorkbenchTaskWorkflowTest {
     private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store,json);
     private final WorkbenchTaskAccess access = mock(WorkbenchTaskAccess.class);
     private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store,access,extensions,ledger,json);
-    private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store,ledger,extensions,new WorkbenchPlanChanges(store,json),json, mock(WorkbenchTaskOutputs.class));
+    private final WorkbenchProperties properties = new WorkbenchProperties();
+    private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store, ledger, extensions,
+            new WorkbenchPlanChanges(store, json), json, mock(WorkbenchTaskOutputs.class), properties);
     private Map<String,Object> snapshot;
     private final Map<String,Map<String,Object>> events = new HashMap<>();
     private final Map<String,Map<String,Object>> steps = new HashMap<>();
@@ -208,6 +211,103 @@ class WorkbenchTaskWorkflowTest {
 
         assertThat(sync.sync(id, update).required("taskVersion").textValue()).isEqualTo("3");
         assertThat(snapshot).containsEntry("status", "RUNNING");
+    }
+
+    @Test
+    void relaxedProgressUsesTheLockedVersionAndPreservesEventAndAssignmentIdentity() {
+        String id = create.create(createBody()).response().required("taskId").textValue();
+        var progress = batch("progress", "1", """
+                [{"type":"task.updated","data":{"statusDescription":"Checking"}}]
+                """);
+        progress.remove("expectedTaskVersion");
+        assertFault(400, "INVALID_expectedTaskVersion", () -> sync.sync(id, progress));
+
+        properties.setRelaxedWorkflowValidation(true);
+        assertFault(409, "STALE_ASSIGNMENT", () -> sync.sync(id, progress.deepCopy().put("assignmentVersion", "2")));
+        assertFault(403, "TASK_ACCESS_DENIED", () -> sync.sync(id, progress.deepCopy().put("agentId", "other")));
+        assertFault(409, "STALE_TASK_VERSION", () -> sync.sync(id, progress.deepCopy().put("expectedTaskVersion", "2")));
+        assertFault(400, "INVALID_expectedTaskVersion", () -> sync.sync(id, progress.deepCopy().put("expectedTaskVersion", "bad")));
+        var ack = sync.sync(id, progress);
+        assertThat(ack.required("taskVersion").asText()).isEqualTo("2");
+        var changedPayload = progress.deepCopy().put("expectedTaskVersion", "1");
+        assertFault(409, "EVENT_CONFLICT", () -> sync.sync(id, changedPayload));
+        var next = changedPayload.put("eventId", "next");
+        assertThat(sync.sync(id, next).required("taskVersion").asText()).isEqualTo("3");
+        assertThat(snapshot.get("previous")).isEqualTo(2L);
+        assertThat(sync.sync(id, progress)).isEqualTo(ack);
+        assertThat(events).containsOnlyKeys("create:biz-1", "progress", "next");
+
+        for (String control : List.of(
+                """
+                [{"type":"task.assigned","data":{"responsibleAgent":{"id":"other","name":"Other"}}}]
+                """,
+                """
+                [{"type":"task.deleted","data":{"requestId":"delete-1"}}]
+                """,
+                """
+                [{"type":"task.updated","data":{"status":"TERMINATED"}}]
+                """,
+                """
+                [{"type":"task.updated","data":{"participants":[]}}]
+                """)) {
+            var stale = batch("control", "1", control);
+            assertFault(409, "STALE_TASK_VERSION", () -> sync.sync(id, stale));
+            stale.remove("expectedTaskVersion");
+            assertFault(400, "INVALID_expectedTaskVersion", () -> sync.sync(id, stale));
+        }
+    }
+
+    @Test
+    void relaxedPendingStepCanFinishDirectlyButCannotReopenOrUseAnUnsafeResultUrl() {
+        String id = create.create(createBody()).response().required("taskId").textValue();
+        sync.sync(id, batch("plan", "1", """
+                [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"PENDING"}}]
+                """));
+        String url = "https://finance.example/reports/J17";
+        var completion = batch("done", "2", """
+                [{"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED","resultUrl":"%s"}}]
+                """.formatted(url));
+        assertFault(409, "STEP_NOT_SETTLED", () -> sync.sync(id, completion));
+        properties.setRelaxedWorkflowValidation(true);
+        var unsafe = completion.deepCopy();
+        ((ObjectNode) unsafe.at("/changes/0/data")).put("resultUrl", "http://finance.example/report");
+        assertFault(400, "INVALID_resultUrl", () -> sync.sync(id, unsafe));
+        assertThat(sync.sync(id, completion).required("taskVersion").asText()).isEqualTo("3");
+        assertThat(steps.get("s1")).containsEntry("status", "COMPLETED").containsEntry("result_url", url);
+        assertThat(steps.get("s1").get("started_at")).isEqualTo(steps.get("s1").get("finished_at")).isNotNull();
+
+        var reopen = batch("reopen", "3", """
+                [{"type":"step.updated","data":{"stepId":"s1","status":"RUNNING"}}]
+                """);
+        assertFault(409, "INVALID_TRANSITION", () -> sync.sync(id, reopen));
+        var skipTask = batch("skip-task", "3", """
+                [{"type":"task.updated","data":{"status":"SKIPPED"}}]
+                """);
+        assertThatThrownBy(() -> sync.sync(id, skipTask)).isInstanceOf(WorkbenchTaskFault.class);
+        assertThat(snapshot).containsEntry("task_version", 3L).containsEntry("status", "PENDING");
+    }
+
+    @Test
+    void relaxedBatchCanFinishTaskBeforeItsExistingStepAndKeepsTheirRevisionsInOneEvent() {
+        properties.setRelaxedWorkflowValidation(true);
+        String id = create.create(createBody()).response().required("taskId").textValue();
+        sync.sync(id, batch("plan", "1", """
+                [{"type":"step.upsert","data":{"stepId":"s1","title":"Review","sortOrder":1,"status":"PENDING"}}]
+                """));
+        var finish = batch("finish", "2", """
+                [{"type":"task.updated","data":{"status":"COMPLETED"}},
+                 {"type":"step.updated","data":{"stepId":"s1","status":"COMPLETED"}}]
+                """);
+        sync.sync(id, finish);
+        assertThat(snapshot).containsEntry("status", "COMPLETED").containsEntry("task_version", 3L);
+        assertThat(steps.get("s1")).containsEntry("status", "COMPLETED").containsEntry("step_version", 2L);
+        assertThat(json.parse((String) events.get("finish").get("changes_json"))).hasSize(2);
+
+        var reopen = batch("reopen", "3", """
+                [{"type":"task.updated","data":{"status":"RUNNING"}}]
+                """);
+        assertThatThrownBy(() -> sync.sync(id, reopen)).isInstanceOf(WorkbenchTaskFault.class);
+        assertThat(snapshot).containsEntry("status", "COMPLETED").containsEntry("task_version", 3L);
     }
 
     @Test

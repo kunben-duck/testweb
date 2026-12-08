@@ -398,7 +398,7 @@
         ],
         "operationId": "syncWorkbenchTask",
         "summary": "提交一个业务批或输出批",
-        "description": "按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。",
+        "description": "按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派和 assignmentVersion。默认按 StateBatch 校验 expectedTaskVersion；仅开启服务端联调配置的部署接受 RelaxedStateBatch。",
         "x-enterprise-authentication": "企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。",
         "parameters": [
           {
@@ -420,7 +420,14 @@
               "schema": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/StateBatch"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/StateBatch"
+                      },
+                      {
+                        "$ref": "#/components/schemas/RelaxedStateBatch"
+                      }
+                    ]
                   },
                   {
                     "$ref": "#/components/schemas/OutputBatch"
@@ -3256,6 +3263,50 @@
         "additionalProperties": false
       },
       "Change": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RelaxedChange"
+          },
+          {
+            "properties": {
+              "data": {
+                "anyOf": [
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "executionDetails"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "resultUrl"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "COMPLETED"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "RelaxedChange": {
         "oneOf": [
           {
             "type": "object",
@@ -3717,7 +3768,7 @@
                       "additionalProperties": false
                     },
                     "maxItems": 128,
-                    "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
+                    "description": "默认在首次 RUNNING → COMPLETED 时冻结有序业务动作，所有当前任务成员可见。联调模式允许在完成时或步骤已完成后补报。"
                   },
                   "resultUrl": {
                     "type": "string",
@@ -3725,7 +3776,7 @@
                     "format": "uri",
                     "maxLength": 2048,
                     "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                    "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+                    "description": "步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
                   },
                   "plannedStart": {
                     "type": "string",
@@ -3762,9 +3813,6 @@
                     }
                   },
                   {
-                    "required": [
-                      "status"
-                    ],
                     "properties": {
                       "status": {
                         "type": "string",
@@ -3892,7 +3940,7 @@
                       "additionalProperties": false
                     },
                     "maxItems": 128,
-                    "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
+                    "description": "默认在首次 RUNNING → COMPLETED 时冻结有序业务动作，所有当前任务成员可见。联调模式允许在完成时或步骤已完成后补报。"
                   },
                   "resultUrl": {
                     "type": "string",
@@ -3900,7 +3948,7 @@
                     "format": "uri",
                     "maxLength": 2048,
                     "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                    "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+                    "description": "步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
                   },
                   "plannedStart": {
                     "type": "string",
@@ -3996,9 +4044,6 @@
                         }
                       },
                       {
-                        "required": [
-                          "status"
-                        ],
                         "properties": {
                           "status": {
                             "type": "string",
@@ -4187,7 +4232,126 @@
           "expectedTaskVersion",
           "changes"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "默认严格模式。新批次须提供当前任务版本。"
+      },
+      "RelaxedStateBatch": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "STATE_CHANGE"
+            ]
+          },
+          "eventId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+          },
+          "assignmentVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "expectedTaskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelaxedChange"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "kind",
+          "eventId",
+          "agentId",
+          "assignmentVersion",
+          "changes"
+        ],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "expectedTaskVersion"
+            ]
+          },
+          {
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "task.updated",
+                        "step.updated",
+                        "step.upsert",
+                        "group.upsert"
+                      ]
+                    },
+                    "data": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "owner"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "participants"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "executingAgents"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "collaboratingAgents"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "humanConfirmations"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "status"
+                            ],
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "TERMINATED"
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "description": "仅供启用 financeex.workbench.relaxed-workflow-validation 的部署。普通进度批可省略 expectedTaskVersion 或传不高于当前版本的正整数字符串。其他批次须传当前版本。每个新批次都须提供当前指派代数。"
       },
       "StateAck": {
         "type": "object",
@@ -6047,7 +6211,7 @@
               "additionalProperties": false
             },
             "maxItems": 128,
-            "description": "首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。"
+            "description": "默认在首次 RUNNING → COMPLETED 时冻结有序业务动作，所有当前任务成员可见。联调模式允许在完成时或步骤已完成后补报。"
           },
           "resultUrl": {
             "type": "string",
@@ -6055,7 +6219,7 @@
             "format": "uri",
             "maxLength": 2048,
             "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-            "description": "步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
+            "description": "步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。"
           },
           "humanConfirmations": {
             "$ref": "#/components/schemas/HumanConfirmations"

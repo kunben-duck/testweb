@@ -77,20 +77,29 @@ final class WorkbenchSnapshotFields {
         }
     }
 
-    static void transition(Map<String, Object> row, JsonNode patch, boolean step, Instant now) {
+    static void transition(Map<String, Object> row, JsonNode patch, boolean step, Instant now, boolean relaxedWorkflow) {
         if (!patch.has("status")) {
             return;
         }
         var next = status(WorkbenchTaskJson.text(patch, "status", 32));
-        String was = (String) row.get("status");
-        if (was == null && next != WorkbenchStatus.PENDING && !(step && next == WorkbenchStatus.RUNNING)) {
-            throw WorkbenchTaskJson.bad("INITIAL_STATUS");
-        }
-        if (was != null && !status(was).allows(next, step)) {
-            throw WorkbenchTaskJson.conflict("INVALID_TRANSITION");
+        String stored = (String) row.get("status");
+        WorkbenchStatus previous = stored == null ? null : status(stored);
+        if (previous == null) {
+            if (next != WorkbenchStatus.PENDING && !(step && (relaxedWorkflow || next == WorkbenchStatus.RUNNING))) {
+                throw WorkbenchTaskJson.bad("INITIAL_STATUS");
+            }
+        } else {
+            boolean mayJump = relaxedWorkflow && !previous.settled() && (step || next != WorkbenchStatus.SKIPPED);
+            if (!mayJump && !previous.allows(next, step)) {
+                throw WorkbenchTaskJson.conflict("INVALID_TRANSITION");
+            }
         }
         row.put("status", next.name());
-        if (next == WorkbenchStatus.RUNNING) {
+        boolean startedByJump = relaxedWorkflow && previous != next && switch (next) {
+            case WAITING_HUMAN, PAUSED, FAILED, COMPLETED -> true;
+            default -> false;
+        };
+        if (next == WorkbenchStatus.RUNNING || startedByJump) {
             row.putIfAbsent("started_at", now);
         }
         if (next.settled()) {

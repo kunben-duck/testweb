@@ -53,6 +53,7 @@ mybatis:
 financeex:
   workbench:
     enabled: ${FINANCEEX_WORKBENCH_ENABLED:false}
+    relaxed-workflow-validation: ${FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION:false}
     signing-key: ${FINANCEEX_WORKBENCH_SIGNING_KEY:}
     agent-skill-mappings: {}
   observability:

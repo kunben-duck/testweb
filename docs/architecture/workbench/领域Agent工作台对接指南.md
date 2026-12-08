@@ -115,10 +115,18 @@
 | `agentId` | string | 实际上报的业务 Agent。本例由主责 `close-lead` 管理计划，指派后的 `recon-agent` 上报该步骤的执行进度。 |
 | `eventId` | string | 此任务中全局唯一的业务事件号。所有 Agent 共用命名空间，同一事实重试时复用原号和原请求体。 |
 | `assignmentVersion` | string | 当前整单指派代数，正整数字符串。 |
-| `expectedTaskVersion` | string | 写入前的整单业务版本。并行执行的不同步骤也共享此版本。 |
+| `expectedTaskVersion` | string | 默认必填，取写入前的整单业务版本。并行步骤共享此版本；联调例外见下节。 |
 | `changes` | array | 1–128 项，每项仅包含 `type` 和 `data`。按数组顺序在一个事务内应用，任一项失败整批回滚。 |
 
 成功返回 HTTP 200，响应含原 `eventId`、提交后的 `taskVersion`、`assignmentVersion` 和 `feedSeq`。一批状态变化只推进一次整单业务版本和一次任务事件游标。任务级过程输出也可能推进游标，因此并发校验始终使用 `taskVersion`。已接受批次按原内容重发可取回原 ACK；同一事件号改内容则冲突。
+
+### 联调环境跳过流程前置条件
+
+工作台服务的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 后重启即可启用。默认值为 `false`。开关作用于该部署的 `STATE_CHANGE` 回调，沿用原接口和回执格式，正文无需添加开关字段。下文示例均兼容默认模式。
+
+- **普通进度。** 整批仅含 `task.updated`、`step.updated`、`step.upsert`、`group.upsert` 时，可省略 `expectedTaskVersion`，也可传不高于当前版本的正整数字符串。若涉及 `owner`、`participants`、`executingAgents`、`collaboratingAgents`、`humanConfirmations`，或显式上报 `TERMINATED`，整批仍须传当前版本。交接、删除、移除和逐卡回执也须传当前版本。所有新批均须传当前 `assignmentVersion`。
+- **步骤与任务完成。** 可从非终态直接上报合法目标状态，例如步骤从 `PENDING` 直接转为 `COMPLETED`，可省略 `summary`。任务可先于仍在运行的步骤完成。服务将相应范围内尚在运行的输出操作记为 `INTERRUPTED`，保留子步骤各自上报的状态。用新的 `eventId` 补报实际结果，重复原意图则使用原事件号和原请求。
+- **完成后补报。** 已完成任务可通过 `task.updated` 补名称、描述、进展摘要或状态说明。同批后续项或后续批可用 `step.updated` 补已有步骤的摘要、状态说明、终态或完成结果。只有更新后状态为 `COMPLETED` 的步骤可写 `resultUrl` 和 `executionDetails`。终态不能重开。发卡仍须进入或维持真实的 `WAITING_HUMAN` 轮次。授权、幂等、卡片受众和数据格式照常校验；建单与 `OUTPUT_FRAMES` 沿用原规则。
 
 ### 可更新对象与字段
 

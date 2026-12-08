@@ -217,7 +217,7 @@
               SELECT 1 FROM fin_ex_wb_task_human_card_t prior WHERE prior.task_id=#{task_id} AND prior.receipt_id=#{receipt_id})
     </update>
 
-    <!-- 保存计划和业务状态，不覆盖流游标；仅首次完成且有值时写入执行明细和结果链接。入参：task_id、step_id、group_id、title、description、sort_order、status、status_description、summary、executing_agents_json、executor_assignment_version、plan_start_at、plan_end_at、started_at、finished_at、removed_at、step_version、last_output_seq、creation_date、last_update_date、execution_details_json、result_url。 -->
+    <!-- 保存计划和业务状态，保留流游标。按本次完成报告提供的字段更新执行明细和结果链接。 -->
     <insert id="saveStep">
         INSERT INTO fin_ex_wb_task_step_t (
             task_id, step_id, group_id, title, description,
@@ -234,7 +234,7 @@
             summary = EXCLUDED.summary, executing_agents_json = EXCLUDED.executing_agents_json, executor_assignment_version = EXCLUDED.executor_assignment_version,
             plan_start_at = EXCLUDED.plan_start_at, plan_end_at = EXCLUDED.plan_end_at, started_at = EXCLUDED.started_at,
             finished_at = EXCLUDED.finished_at, removed_at = EXCLUDED.removed_at, step_version = EXCLUDED.step_version,
-            <if test="execution_details_json != null">execution_details_json = EXCLUDED.execution_details_json,</if>
+            <if test="_parameter.containsKey('execution_details_json')">execution_details_json = EXCLUDED.execution_details_json,</if>
             <if test="result_url != null">result_url = EXCLUDED.result_url,</if>
             last_update_date = EXCLUDED.last_update_date
     </insert>

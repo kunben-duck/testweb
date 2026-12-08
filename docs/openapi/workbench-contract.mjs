@@ -35,11 +35,11 @@ const ctl = { requestId: id, expectedTaskVersion: positive };
 const change = (type, data) => obj({ type: enums(type), data });
 const executionDetails = { ...arr(obj({
   title:{...text,pattern:'\\S',maxLength:100}, result:{...text,pattern:'\\S',maxLength:1000}
-},['title'])), maxItems:128, description:'首次 RUNNING → COMPLETED 时冻结的有序业务动作，所有当前任务成员可见。省略或空数组表示无记录，不支持事后补写。' };
+},['title'])), maxItems:128, description:'默认在首次 RUNNING → COMPLETED 时冻结有序业务动作，所有当前任务成员可见。联调模式允许在完成时或步骤已完成后补报。' };
 const trustedHttpsUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)'};
 const cardUrl = {...trustedHttpsUrl, description:'选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。'};
-const resultUrl = {...trustedHttpsUrl, description:'步骤首次 RUNNING → COMPLETED 时可选的业务结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
-const atCompletion = {required:['status'],properties:{status:enums('COMPLETED')}};
+const resultUrl = {...trustedHttpsUrl, description:'步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
+const completedStatus = {properties:{status:enums('COMPLETED')}};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000}}, ['stepId','waitEventId','cardId','receiptId']);
 const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
@@ -61,7 +61,16 @@ const audience = nonempty(id);
 const inlineConfirmation = obj({cardId:id, cardUrl, cardType:id, title:{...text,pattern:'\\S',maxLength:256},
   visibleUserIds:audience, data:dict}, ['cardId','cardType','visibleUserIds','data']);
 const whileWaiting = {properties:{status:enums('WAITING_HUMAN')}};
-const completionFields = {anyOf:[{not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}},atCompletion]};
+const noCompletionFields = {not:{anyOf:[{required:['executionDetails']},{required:['resultUrl']}]}};
+const effectiveCompletion = {anyOf:[noCompletionFields,completedStatus]};
+const ordinaryProgress = {properties:{
+  type:enums('task.updated','step.updated','step.upsert','group.upsert'),
+  data:{not:{anyOf:[
+    ...['owner','participants','executingAgents','collaboratingAgents','humanConfirmations'].map(key => ({required:[key]})),
+    {required:['status'],properties:{status:enums('TERMINATED')}}
+  ]}}
+}};
+const stateHeader = {kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive, expectedTaskVersion:positive};
 const upsert = { ...baseCard, action: enums('UPSERT'), appId: id };
 const publicBase = {source:enums('domain-agent'),sourceType:enums('workbench.step_card'),cardId:id,outputSeq:positive};
 const publicPayload = one(ref('PublicCard'),{...dict,not:{type:'object',required:['sourceType'],properties:{sourceType:enums('workbench.step_card')}}});
@@ -79,16 +88,20 @@ const schema = {
     obj({ ...create, channel: enums('CHAT'), taskCreationContext:{...text,maxLength:4096} }, [...createRequired, 'taskCreationContext'])),
   CreateAck: obj({taskId:id, status:enums('PENDING'), taskVersion:positive, assignmentVersion:positive, feedSeq:positive, referenceToken:text},
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
-  Change: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
+  Change: {allOf:[ref('RelaxedChange'), {properties:{data:{anyOf:[noCompletionFields,{...completedStatus,required:['status']}]}}}]},
+  RelaxedChange: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
     change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
     change('group.removed',obj({groupId:id})),
-    change('step.upsert',{...obj(stepPatch,['stepId']),...completionFields}),
+    change('step.upsert',{...obj(stepPatch,['stepId']),...effectiveCompletion}),
     change('step.updated',{...obj({...stepPatch, humanConfirmations:{...nonempty(inlineConfirmation),
       description:'本代步骤执行者在步骤进入或维持当前等待轮次时发卡。补卡可省略 status，沿用原 waitEventId。单次更新内 cardId 唯一；整个状态批内各步骤的卡片总数受 financeex.workbench.max-frames 限制（默认 128）。'}},['stepId']),
-      allOf:[completionFields,{anyOf:[{not:{required:['humanConfirmations']}},whileWaiting]}]}),
+      allOf:[effectiveCompletion,{anyOf:[{not:{required:['humanConfirmations']}},whileWaiting]}]}),
     change('step.removed',obj({stepId:id})), change('step.card_handled',receipt)),
-  StateBatch: obj({kind:enums('STATE_CHANGE'), eventId:id, agentId:id, assignmentVersion:positive,
-    expectedTaskVersion:positive, changes:nonempty(ref('Change'))}),
+  StateBatch: {...obj({...stateHeader, changes:nonempty(ref('Change'))}), description:'默认严格模式。新批次须提供当前任务版本。'},
+  RelaxedStateBatch: {...obj({...stateHeader, changes:nonempty(ref('RelaxedChange'))},
+    ['kind','eventId','agentId','assignmentVersion','changes']),
+    anyOf:[{required:['expectedTaskVersion']},{properties:{changes:{type:'array',items:ordinaryProgress}}}],
+    description:'仅供启用 financeex.workbench.relaxed-workflow-validation 的部署。普通进度批可省略 expectedTaskVersion 或传不高于当前版本的正整数字符串。其他批次须传当前版本。每个新批次都须提供当前指派代数。'},
   StateAck: obj({ eventId:id, taskVersion:positive, assignmentVersion:positive, feedSeq:positive }),
   StepCard: one(obj({...baseCard,action:enums('REMOVE'),purpose:enums('SAAS','HUMAN')}),
     obj({...upsert,purpose:enums('SAAS'),title:str,url:{...str,format:'uri',pattern:'^https://'},visibleUserIds:audience},
@@ -169,8 +182,8 @@ operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
     400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
     409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
-operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派、assignmentVersion，以及状态批的 expectedTaskVersion。',[],
-  body(one(ref('StateBatch'),ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult,waitWithCards,addWaitCard}),
+operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派和 assignmentVersion。默认按 StateBatch 校验 expectedTaskVersion；仅开启服务端联调配置的部署接受 RelaxedStateBatch。',[],
+  body(one({anyOf:[ref('StateBatch'),ref('RelaxedStateBatch')]},ref('OutputBatch')),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult,waitWithCards,addWaitCard}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
     terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,waitWithCards:waitWithCardsAck,addWaitCard:addWaitCardAck,...alternativeAcks}),
     404:response('任务或引用的资源不存在。',

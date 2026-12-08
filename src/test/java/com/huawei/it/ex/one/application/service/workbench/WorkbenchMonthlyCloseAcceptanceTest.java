@@ -135,6 +135,77 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         }
     }
 
+    @Test
+    void relaxedCallbacksCanSkipWorkflowStagesAndReportLateResultsWithoutLeakingCardsOrLeavingOpenOperations() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            f = fixture;
+            ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            query = f.app.getBean(WorkbenchTaskQueries.class);
+            task = f.app.getBean(WorkbenchTaskCreation.class).create(f.request("01")).response().required("taskId").asText();
+            var plan = f.request("03");
+            ((ObjectNode) plan.at("/changes/2/data")).put("status", "PENDING");
+            ingress.sync(task, plan);
+            var wait = inlineWait();
+            assertThatThrownBy(() -> ingress.sync(task, wait)).hasMessage("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");
+            f.app.getBean(WorkbenchProperties.class).setRelaxedWorkflowValidation(true);
+            assertThatThrownBy(() -> ingress.sync(task, wait.deepCopy().put("expectedTaskVersion", "1")))
+                    .hasMessage("STALE_TASK_VERSION");
+            assertThat(ingress.sync(task, wait).required("taskVersion").asText()).isEqualTo("3");
+            var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
+            var visible = query.stepProcess(ZHOU, task, "s1", options);
+            assertThat(visible.required("waitEventId").asText()).isEqualTo("wait-1");
+            assertThat(visible.at("/humanConfirmations/pending")).hasSize(2);
+            assertThat(query.stepProcess(LIN, task, "s1", options).at("/humanConfirmations/pending")).isEmpty();
+
+            ingress.sync(task, f.request("04").put("stepId", "s2"));
+            var taskOutput = f.request("04").put("scope", "TASK").put("operationId", "task-op");
+            taskOutput.remove("stepId");
+            ingress.sync(task, taskOutput);
+            var finishStep = f.request("07").put("eventId", "close-s2");
+            ((ObjectNode) finishStep.at("/changes/0/data")).put("stepId", "s2").put("status", "COMPLETED");
+            assertThat(ingress.sync(task, finishStep).required("taskVersion").asText()).isEqualTo("4");
+            String operationStatus = "select status from fin_ex_wb_task_operation_t where task_id=? and operation_id=?";
+            assertThat(f.jdbc.queryForObject(operationStatus, String.class, task, "op-check")).isEqualTo("INTERRUPTED");
+            assertThat(f.jdbc.queryForObject(operationStatus, String.class, task, "task-op")).isEqualTo("RUNNING");
+
+            var finishTask = f.request("07").put("eventId", "close-task");
+            finishTask.remove("expectedTaskVersion");
+            finishTask.putArray("changes").addObject().put("type", "task.updated").putObject("data").put("status", "COMPLETED");
+            ingress.sync(task, finishTask);
+            assertThat(f.jdbc.queryForObject(operationStatus, String.class, task, "task-op")).isEqualTo("INTERRUPTED");
+            var late = f.request("07").put("eventId", "close-s1");
+            ((ObjectNode) late.at("/changes/0/data")).put("status", "COMPLETED");
+            assertThatThrownBy(() -> ingress.sync(task, late.deepCopy().put("agentId", "outsider")))
+                    .hasMessage("TASK_ACCESS_DENIED");
+            assertThat(ingress.sync(task, late).required("taskVersion").asText()).isEqualTo("6");
+            var result = late.deepCopy().put("eventId", "s1-result");
+            var data = (ObjectNode) result.at("/changes/0/data");
+            data.remove("status");
+            data.put("resultUrl", "https://finance.example/reports/J17");
+            data.putArray("executionDetails").addObject().put("title", "Reconciled");
+            ingress.sync(task, result);
+            var detail = query.stepProcess(ZHOU, task, "s1", options);
+            assertThat(detail.required("resultUrl").asText()).isEqualTo("https://finance.example/reports/J17");
+            assertThat(detail.at("/executionDetails/0/title").asText()).isEqualTo("Reconciled");
+            assertThat(detail.at("/humanConfirmations/pending")).isEmpty();
+            assertThat(detail.at("/humanConfirmations/history/items")).hasSize(2);
+
+            var amend = late.deepCopy().put("eventId", "s1-summary");
+            var patch = (ObjectNode) amend.at("/changes/0/data");
+            patch.remove("status");
+            patch.put("summary", "Confirmed");
+            ingress.sync(task, amend);
+            assertThat(query.stepProcess(ZHOU, task, "s1", options).at("/executionDetails/0/title").asText())
+                    .isEqualTo("Reconciled");
+            amend.put("eventId", "s1-clear-details");
+            patch.putArray("executionDetails");
+            ingress.sync(task, amend);
+            var cleared = query.stepProcess(ZHOU, task, "s1", options);
+            assertThat(cleared.has("executionDetails")).isFalse();
+            assertThat(cleared.required("resultUrl").asText()).isEqualTo("https://finance.example/reports/J17");
+        }
+    }
+
     private void checkPrivateWaitFeeds() {
         var outsider = query.stepProcess(LIN, task, "s1",
                 new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10));

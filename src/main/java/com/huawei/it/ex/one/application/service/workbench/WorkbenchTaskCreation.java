@@ -129,7 +129,7 @@ public class WorkbenchTaskCreation {
         if (!body.has("owner")) throw WorkbenchTaskJson.bad("owner");
         WorkbenchTaskJson.items(body, "executingAgents", 128);
         WorkbenchSnapshotFields.patchTask(row, body);
-        WorkbenchSnapshotFields.transition(row, body, false, now);
+        WorkbenchSnapshotFields.transition(row, body, false, now, false);
         WorkbenchSnapshotFields.identity(row, body.path("responsibleAgent"), "responsible_agent");
         JsonNode creator = body.path("creator");
         WorkbenchTaskJson.only(creator, Set.of("type", "id", "name"));

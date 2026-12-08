@@ -25,7 +25,8 @@ import java.util.Set;
 
 @Component
 final class WorkbenchPlanChanges {
-    record Batch(Map<String, Object> task, String sender, String event, WorkbenchPlan plan, Instant now) {
+    record Batch(Map<String, Object> task, String sender, String event, WorkbenchPlan plan, Instant now,
+                 boolean relaxedWorkflow) {
         String taskId() {
             return (String) task.get("task_id");
         }
@@ -114,18 +115,22 @@ final class WorkbenchPlanChanges {
             row.put("removed_at", batch.now());
         } else {
             changeStep(batch, data, row);
-            Object next = row.get("status");
-            if (!next.equals(was) && ("TERMINATED".equals(next) || "FAILED".equals(next))) {
-                store.interruptOperations(args("task_id", batch.taskId(), "step_id", id, "now", batch.now()));
-            }
+        }
+        String next = (String) row.get("status");
+        boolean statusChanged = !next.equals(was);
+        if (statusChanged && ("TERMINATED".equals(next) || "FAILED".equals(next))) {
+            interruptStepOperations(batch, id);
         }
         boolean grantChanged = previousGrant != null
                 && !previousGrant.sameGrant(WorkbenchSnapshotFields.step(row, json));
         if (grantChanged && !store.openOperations(row).isEmpty()) {
             throw WorkbenchTaskJson.conflict("STEP_HAS_OPEN_OPERATIONS");
         }
+        if (batch.relaxedWorkflow() && statusChanged && ("COMPLETED".equals(next) || "SKIPPED".equals(next))) {
+            interruptStepOperations(batch, id);
+        }
         boolean wasWaiting = "WAITING_HUMAN".equals(was);
-        boolean waiting = "WAITING_HUMAN".equals(row.get("status"));
+        boolean waiting = "WAITING_HUMAN".equals(next);
         if (!batch.plan().recordWaitChange(id, wasWaiting, waiting, grantChanged, data.has("humanConfirmations"))) {
             throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT");
         }
@@ -133,6 +138,10 @@ final class WorkbenchPlanChanges {
         row.put("last_update_date", batch.now());
         store.saveStep(row);
         return stepNotice(batch, kind, data, grantChanged, waiting && !wasWaiting);
+    }
+
+    private void interruptStepOperations(Batch batch, String stepId) {
+        store.interruptOperations(args("task_id", batch.taskId(), "step_id", stepId, "now", batch.now()));
     }
 
     private ObjectNode stepNotice(Batch batch, WorkbenchChangeKind kind, ObjectNode data, boolean grantChanged,
@@ -163,7 +172,8 @@ final class WorkbenchPlanChanges {
         }
         String was = (String) row.get("status");
         String next = data.has("status") ? WorkbenchTaskJson.text(data, "status", 32) : was;
-        if (!"WAITING_HUMAN".equals(next) || !Set.of("RUNNING", "WAITING_HUMAN").contains(was)) {
+        if (!"WAITING_HUMAN".equals(next)
+                || (!batch.relaxedWorkflow() && !Set.of("RUNNING", "WAITING_HUMAN").contains(was))) {
             throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_NOT_IN_WAIT");
         }
         if (!(data.get("humanConfirmations") instanceof ArrayNode cards) || cards.isEmpty()) {
@@ -200,7 +210,8 @@ final class WorkbenchPlanChanges {
             long generation = batch.authority().assignment();
             row.put("executor_assignment_version", generation);
         }
-        if ("COMPLETED".equals(data.path("status").asText()) && !"COMPLETED".equals(row.get("status"))) {
+        if (!batch.relaxedWorkflow() && "COMPLETED".equals(data.path("status").asText())
+                && !"COMPLETED".equals(row.get("status"))) {
             if (row.get("status") == null) {
                 throw WorkbenchTaskJson.bad("INITIAL_STATUS");
             }
@@ -209,17 +220,19 @@ final class WorkbenchPlanChanges {
                 throw WorkbenchTaskJson.conflict("STEP_NOT_SETTLED");
             }
         }
-        captureCompletionResult(row, data);
-        WorkbenchSnapshotFields.transition(row, data, true, batch.now());
+        captureCompletionResult(row, data, batch.relaxedWorkflow());
+        WorkbenchSnapshotFields.transition(row, data, true, batch.now(), batch.relaxedWorkflow());
     }
 
-    private static void captureCompletionResult(Map<String, Object> row, JsonNode data) {
+    private static void captureCompletionResult(Map<String, Object> row, JsonNode data, boolean relaxedWorkflow) {
         boolean hasDetails = data.has("executionDetails");
         boolean hasUrl = data.has("resultUrl");
         if (!hasDetails && !hasUrl) {
             return;
         }
-        if (!"RUNNING".equals(row.get("status")) || !"COMPLETED".equals(data.path("status").textValue())) {
+        String previous = (String) row.get("status");
+        String next = data.has("status") ? data.path("status").textValue() : previous;
+        if (!"COMPLETED".equals(next) || (!relaxedWorkflow && !"RUNNING".equals(previous))) {
             String reason = hasDetails ? "EXECUTION_DETAILS_NOT_AT_COMPLETION" : "RESULT_URL_NOT_AT_COMPLETION";
             throw WorkbenchTaskJson.conflict(reason);
         }
@@ -231,11 +244,11 @@ final class WorkbenchPlanChanges {
             row.put("result_url", url);
         }
         if (hasDetails) {
-            captureExecutionDetails(row, data);
+            captureExecutionDetails(row, data, relaxedWorkflow);
         }
     }
 
-    private static void captureExecutionDetails(Map<String, Object> row, JsonNode data) {
+    private static void captureExecutionDetails(Map<String, Object> row, JsonNode data, boolean relaxedWorkflow) {
         var details = WorkbenchTaskJson.items(data, "executionDetails", 128);
         for (var action : details) {
             WorkbenchTaskJson.only(action, Set.of("title", "result"));
@@ -244,9 +257,8 @@ final class WorkbenchPlanChanges {
                 WorkbenchTaskJson.text(action, "result", 1000);
             }
         }
-        if (!details.isEmpty()) {
-            row.put("execution_details_json", details.toString());
-        }
+        if (!details.isEmpty()) row.put("execution_details_json", details.toString());
+        else if (relaxedWorkflow) row.put("execution_details_json", null);
     }
 
     private void authorizeStep(Batch b, WorkbenchChangeKind kind, ObjectNode data, Map<String, Object> row) {

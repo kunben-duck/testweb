@@ -14,6 +14,7 @@ import java.util.Map;
 @ConfigurationProperties("financeex.workbench")
 public class WorkbenchProperties {
     private boolean enabled;
+    private boolean relaxedWorkflowValidation;
     private String signingKey;
     private Map<String, Map<String, String>> agentSkillMappings = Map.of();
     private int maxBatchBytes = 5 * 1024 * 1024;
@@ -28,6 +29,8 @@ public class WorkbenchProperties {
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public boolean isRelaxedWorkflowValidation() { return relaxedWorkflowValidation; }
+    public void setRelaxedWorkflowValidation(boolean enabled) { this.relaxedWorkflowValidation = enabled; }
     public String getSigningKey() { return signingKey; }
     public void setSigningKey(String signingKey) { this.signingKey = signingKey; }
     public Map<String, Map<String, String>> getAgentSkillMappings() { return agentSkillMappings; }

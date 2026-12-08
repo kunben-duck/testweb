@@ -494,7 +494,8 @@ class WorkbenchWriteTransactionTest {
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
                 .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
         return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json),
-                new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json, outputs(session)));
+                new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json,
+                        outputs(session), new WorkbenchProperties()));
     }
 
     private record Services(WorkbenchTaskCreation creation, WorkbenchTaskStateChanges state) { }

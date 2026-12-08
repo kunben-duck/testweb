@@ -6,12 +6,14 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchChangeKind;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchPlan;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchStatus;
 import com.huawei.it.ex.one.domain.workbench.WorkbenchTask;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -28,6 +30,9 @@ public class WorkbenchTaskStateChanges {
             "participants", "progressSummary", "statusDescription", "executingAgents", "collaboratingAgents",
             "recommendedSkills", "taskContext", "plannedStart", "plannedEnd", "agentExecutionStatus", "extensions",
             "status");
+    private static final Set<String> PROGRESS_EVENTS = Set.of("task.updated", "step.updated", "step.upsert", "group.upsert");
+    private static final Set<String> ACCESS_FIELDS = Set.of("owner", "participants", "executingAgents",
+            "collaboratingAgents", "humanConfirmations");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskLedger ledger;
     private final WorkbenchTaskExtensions extensions;
@@ -35,10 +40,11 @@ public class WorkbenchTaskStateChanges {
     private final WorkbenchTaskJson json;
     private final WorkbenchCardReceipts receipts;
     private final WorkbenchTaskOutputs outputs;
+    private final WorkbenchProperties properties;
 
     public WorkbenchTaskStateChanges(WorkbenchTaskRepository store, WorkbenchTaskLedger ledger,
             WorkbenchTaskExtensions extensions, WorkbenchPlanChanges plans, WorkbenchTaskJson json,
-            WorkbenchTaskOutputs outputs) {
+            WorkbenchTaskOutputs outputs, WorkbenchProperties properties) {
         this.store = store;
         this.ledger = ledger;
         this.extensions = extensions;
@@ -46,6 +52,7 @@ public class WorkbenchTaskStateChanges {
         this.json = json;
         this.receipts = new WorkbenchCardReceipts(store, json);
         this.outputs = outputs;
+        this.properties = properties;
     }
 
     @Transactional
@@ -73,10 +80,9 @@ public class WorkbenchTaskStateChanges {
         if (state.assignment() != WorkbenchTaskJson.positive(body, "assignmentVersion")) {
             throw WorkbenchTaskJson.conflict("STALE_ASSIGNMENT");
         }
-        if (state.version() != WorkbenchTaskJson.positive(body, "expectedTaskVersion")) {
-            throw WorkbenchTaskJson.conflict("STALE_TASK_VERSION");
-        }
-        var batch = new WorkbenchPlanChanges.Batch(task, sender, event, new WorkbenchPlan(), Instant.now());
+        boolean relaxed = properties.isRelaxedWorkflowValidation();
+        checkExpectedVersion(body, state.version(), relaxed);
+        var batch = new WorkbenchPlanChanges.Batch(task, sender, event, new WorkbenchPlan(), Instant.now(), relaxed);
         var changes = applyBatch(batch, body);
         plans.validateFinalPlan(batch);
         if (!state.status().settled()) {
@@ -96,6 +102,26 @@ public class WorkbenchTaskStateChanges {
         return ack;
     }
 
+    private static void checkExpectedVersion(ObjectNode body, long current, boolean relaxed) {
+        Long expected = body.has("expectedTaskVersion") ? WorkbenchTaskJson.positive(body, "expectedTaskVersion") : null;
+        if (expected != null && expected == current) return;
+        if (relaxed && (expected == null || expected < current) && ordinaryProgress(body.path("changes"))) return;
+        if (expected == null) throw WorkbenchTaskJson.bad("expectedTaskVersion");
+        throw WorkbenchTaskJson.conflict("STALE_TASK_VERSION");
+    }
+
+    private static boolean ordinaryProgress(JsonNode changes) {
+        if (!changes.isArray() || changes.isEmpty()) return false;
+        for (var change : changes) {
+            var kind = change.path("type").asText();
+            if (!PROGRESS_EVENTS.contains(kind)) return false;
+            var data = change.path("data");
+            if (ACCESS_FIELDS.stream().anyMatch(data::has)
+                    || "TERMINATED".equals(data.path("status").textValue())) return false;
+        }
+        return true;
+    }
+
     private ArrayNode applyBatch(WorkbenchPlanChanges.Batch b, ObjectNode body) {
         var input = WorkbenchTaskJson.items(body, "changes", 128);
         if (input.isEmpty()) {
@@ -112,7 +138,8 @@ public class WorkbenchTaskStateChanges {
             var kind = WorkbenchChangeKind.fromWireType(WorkbenchTaskJson.text(change, "type", 64))
                     .orElseThrow(() -> current.settled() ? WorkbenchTaskJson.conflict("TERMINAL")
                             : WorkbenchTaskJson.bad("changeType"));
-            if (current.settled() && !kind.permitsStatus(current)) {
+            if (current.settled() && !kind.permitsStatus(current)
+                    && !(b.relaxedWorkflow() && current == WorkbenchStatus.COMPLETED && completionReport(kind, data))) {
                 throw WorkbenchTaskJson.conflict("TERMINAL");
             }
             if (kind != WorkbenchChangeKind.TASK_UPDATED) {
@@ -128,12 +155,30 @@ public class WorkbenchTaskStateChanges {
                 case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> stepChange(b, kind, data);
                 case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data);
             };
-            if (kind == WorkbenchChangeKind.TASK_UPDATED) {
+            if (kind == WorkbenchChangeKind.TASK_UPDATED
+                    && !(b.relaxedWorkflow() && b.authority().status() == WorkbenchStatus.COMPLETED)) {
                 requirePlacement(kind, b.authority().status(), i, input.size());
             }
             result.add(notice);
         }
         return result;
+    }
+
+    // A late report can finish an existing step or fill in a completed task's display fields.
+    private static boolean completionReport(WorkbenchChangeKind kind, ObjectNode data) {
+        Set<String> fields;
+        if (kind == WorkbenchChangeKind.STEP_UPDATED) {
+            if (data.has("status") && !Set.of("COMPLETED", "SKIPPED", "TERMINATED").contains(data.path("status").asText())) {
+                return false;
+            }
+            fields = Set.of("stepId", "status", "statusDescription", "summary", "executionDetails", "resultUrl");
+        } else if (kind == WorkbenchChangeKind.TASK_UPDATED) {
+            if (data.has("status") && !"COMPLETED".equals(data.path("status").textValue())) return false;
+            fields = Set.of("title", "description", "status", "statusDescription", "progressSummary");
+        } else {
+            return false;
+        }
+        return data.properties().stream().allMatch(field -> fields.contains(field.getKey()));
     }
 
     private ObjectNode stepChange(WorkbenchPlanChanges.Batch batch, WorkbenchChangeKind kind, ObjectNode data) {
@@ -171,7 +216,7 @@ public class WorkbenchTaskStateChanges {
         WorkbenchTaskJson.only(data, PATCH);
         WorkbenchSnapshotFields.patchTask(b.task(), data);
         WorkbenchStatus before = b.authority().status();
-        WorkbenchSnapshotFields.transition(b.task(), data, false, b.now());
+        WorkbenchSnapshotFields.transition(b.task(), data, false, b.now(), b.relaxedWorkflow());
         if (before != WorkbenchStatus.FAILED && b.authority().status() == WorkbenchStatus.FAILED) {
             store.interruptOperations(args("task_id", b.taskId(), "now", b.now()));
         }
@@ -232,6 +277,10 @@ public class WorkbenchTaskStateChanges {
             store.terminateSteps(key);
             store.interruptOperations(key);
         } else if (status == WorkbenchStatus.COMPLETED) {
+            if (b.relaxedWorkflow()) {
+                store.interruptOperations(key);
+                return;
+            }
             var settlement = new WorkbenchTask.Settlement(store.blockedSteps(key), store.openOperations(key));
             if (!settlement.complete()) {
                 throw WorkbenchTaskFault.unsettled(b.taskId(), b.authority().version(), settlement);
