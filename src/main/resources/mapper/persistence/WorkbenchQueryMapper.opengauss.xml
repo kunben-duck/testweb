@@ -143,9 +143,11 @@
         WITH batches AS (
             SELECT task_version, source_event_id, CAST(changes_json AS jsonb) AS batch
             FROM fin_ex_wb_task_event_t WHERE task_id = #{taskId}
+        ), positions AS (
+            SELECT task_version, source_event_id, batch, generate_series(0, jsonb_array_length(batch) - 1) AS pos
+            FROM batches
         ), changes AS (
-            SELECT b.task_version,b.source_event_id,entry.item,entry.pos FROM batches b
-            CROSS JOIN jsonb_array_elements(b.batch) WITH ORDINALITY AS entry(item,pos)
+            SELECT task_version, source_event_id, batch -&gt; pos AS item, pos FROM positions
         ), step_events AS (
             SELECT task_version,source_event_id,pos,item FROM changes
             WHERE item -&gt;&gt; 'objectId' = #{stepId} AND item -&gt;&gt; 'type' IN ('step.upsert','step.updated')
