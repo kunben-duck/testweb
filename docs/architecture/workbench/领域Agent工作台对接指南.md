@@ -2,7 +2,7 @@
 
 本指南面向负责建单和回报任务进展的领域 Agent 开发者。第 2 节示例 A 创建任务，第 4 节沿用建单回执，依次演示分组、步骤、人工确认和整单完成。首次联调人工确认时，重点看第 4 节的 J、J2、K：发卡、更新同一张卡、记录办理结果并恢复步骤。
 
-适用分支为 `202611/fin_ex_web_v1`。下列接口均使用相对路径。
+适用分支为 `202611/fin_ex_web_v1`。下列接口均使用相对路径。接到错误回执时，可直接查第 6 节：6.1 建单，6.2 指派和版本，6.3 任务与步骤，6.4 人工确认，6.5 输出帧，6.6 重试。
 
 ## 1　接口与联调约定
 
@@ -122,12 +122,12 @@
 
 ### 联调环境跳过流程前置条件
 
-工作台服务的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 后重启即可启用。默认值为 `false`。开关作用于该部署的 `STATE_CHANGE` 回调，以及步骤 `OUTPUT_FRAMES` 中人工卡接收人的校验，沿用原接口和回执格式，正文无需添加开关字段。下文示例均兼容默认模式。
+工作台服务端配置为 `financeex.workbench.relaxed-workflow-validation`，默认值为 `false`（严格模式）。联调部署的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 并重启后生效。开关作用于该部署的 `STATE_CHANGE` 回调，以及步骤 `OUTPUT_FRAMES` 中人工卡接收人的校验，沿用原接口和回执格式，正文无需添加开关字段。下文示例均兼容默认模式。
 
 - **普通进度。** 整批仅含 `task.updated`、`step.updated`、`step.upsert`、`group.upsert` 时，可省略 `expectedTaskVersion`，也可传不高于当前版本的正整数字符串。若涉及 `owner`、`participants`、`executingAgents`、`collaboratingAgents`、`humanConfirmations`，或显式上报 `TERMINATED`，整批仍须传当前版本。交接、删除、移除和逐卡回执也须传当前版本。所有新批均须传当前 `assignmentVersion`。
 - **步骤与任务完成。** 可从非终态直接上报合法目标状态，例如步骤从 `PENDING` 直接转为 `COMPLETED`，可省略 `summary`。任务可先于仍在运行的步骤完成。服务将相应范围内尚在运行的输出操作记为 `INTERRUPTED`，保留子步骤各自上报的状态。用新的 `eventId` 补报实际结果，重复原意图则使用原事件号和原请求。
 - **完成后补报。** 已完成任务可通过 `task.updated` 补名称、描述、进展摘要或状态说明。同批后续项或后续批可用 `step.updated` 补已有步骤的摘要、状态说明、终态或完成结果。只有更新后状态为 `COMPLETED` 的步骤可写 `resultUrl` 和 `executionDetails`。终态不能重开。发卡仍须进入或维持真实的 `WAITING_HUMAN` 轮次。上报授权、幂等及建单规则不变。
-- **人工卡接收人。** 对 `step.updated.humanConfirmations` 和步骤输出帧 `HUMAN/UPSERT`，`visibleUserIds` 缺失、为 null、非数组或为空数组均按无人可见保存。混合名单只保留当前责任人和参与人的字符串 ID，不会因为某个无效值回滚整批。未授权成员仍只能收到刷新提示。需要展示时，在本轮等待内用新事件号或新输出批重新上报同一未办理卡的完整内容和正确名单。SaaS 卡、发卡 Agent 与等待轮次校验不变。
+- **人工卡接收人。** 对 `step.updated` 的 `data.humanConfirmations` 和步骤输出帧 `HUMAN/UPSERT`，`visibleUserIds` 缺失、为 null、非数组或为空数组均按无人可见保存。混合名单只保留当前责任人和参与人的字符串 ID，不会因为某个无效值回滚整批。未授权成员仍只能收到刷新提示。需要展示时，在本轮等待内用新事件号或新输出批重新上报同一未办理卡的完整内容和正确名单。SaaS 卡、发卡 Agent 与等待轮次校验不变。
 
 ### 可更新对象与字段
 
@@ -149,16 +149,18 @@
 | `stepId`、`groupId` | 指定的组须存在。可在同批先建组再建步骤；用新 `groupId` 移组，传 null 解除分组。 |
 | `title`、`sortOrder` | 标题非空白、最多 100 个字符。排序为 0 至 2147483647 的整数，分组同样适用。 |
 | `status`、`statusDescription`、`description` | 分别为步骤业务状态、状态原因和说明。后两项各最多 8192 个字符，可用 null 清空。 |
-| `summary` | 步骤摘要，最多 65536 个字符。完成时必须已有或同批提交非空白摘要。 |
+| `summary` | 步骤摘要，最多 65536 个字符。严格模式首次完成时须已有非空白摘要，或在处理完成动作时一并提供。联调模式可省略。 |
 | `executingAgents` | 该步当代获准执行的业务 Agent 名单。主责在步骤上显式指派；有效授权发生变化前，须先收口该步骤的开放操作。 |
 | `plannedStart`、`plannedEnd` | 分钟级北京时间。可分开改或传 null 清空；修改后仍须满足起止顺序。 |
-| `executionDetails` | 仅在步骤首次从 RUNNING 转为 COMPLETED 时可传。最多 128 项，按业务发生顺序；每项必有非空白 `title`（最多 100 个字符），可有非空白 `result`（最多 1000 个字符）。可省略或传 `[]`。 |
-| `resultUrl` | 可选字符串。步骤首次从 RUNNING 转为 COMPLETED 时可传该步骤的 SaaS 结果页地址，最多 2048 个字符。使用含有效主机名的绝对 HTTPS 地址，避免内嵌账号、口令、令牌或重定向参数。无需展示结果页时省略整个字段。 |
-| `humanConfirmations` | 只用于 `step.updated`。从 RUNNING 进入 WAITING_HUMAN 时可随状态发卡；已处于有效等待轮时可继续补卡或更新未办卡。 |
+| `executionDetails` | 严格模式在步骤首次从 RUNNING 转为 COMPLETED 时可传；联调模式也可在完成后补写或更正。最多 128 项，按业务发生顺序；每项必有非空白 `title`（最多 100 个字符），可有非空白 `result`（最多 1000 个字符）。可省略或传 `[]`。 |
+| `resultUrl` | 可选字符串。严格模式在步骤首次从 RUNNING 转为 COMPLETED 时传入，联调模式也可在完成后补写或更正。地址指向该步骤的 SaaS 结果页，最多 2048 个字符。使用含有效主机名的绝对 HTTPS 地址，避免内嵌账号、口令、令牌或重定向参数。无需展示结果页时省略整个字段。 |
+| `humanConfirmations` | 只用于 `step.updated`。严格模式从 RUNNING 进入 WAITING_HUMAN 时可随状态发卡；联调模式已有非终态步骤可直接进入等待并发卡。两种模式均可在当前有效等待轮内补卡或更新未办卡。 |
 
 **分组进展。** 分组只有标识、名称与排序。前端进度由未移除的组内步骤计算：`progress.completed` 为 COMPLETED 的步数，`progress.total` 为有效步骤总数，SKIPPED 计入分母。空组省略 `progress`。
 
 ### 任务与步骤的状态迁移
+
+下表列出严格模式允许的状态变化。联调模式允许的跳转、终态补报字段与错误码见第 6.3 节。
 
 | 当前状态 | 可迁移到 | 条件 |
 | --- | --- | --- |
@@ -168,7 +170,7 @@
 | FAILED | RUNNING、TERMINATED；步骤还可 SKIPPED | 重试应开新的执行操作。 |
 | COMPLETED、TERMINATED；步骤另有 SKIPPED | 无后续业务状态 | 已完成或终止的整单仍可按条件逻辑删除。 |
 
-一个步骤进入待人工或暂停，其他步骤和整单可继续运行。完成某一步需有非空摘要，且该步无开放操作。整单完成时，所有未移除的步骤均须 COMPLETED 或 SKIPPED，任务内全部执行操作均已结束。主责可以在同批先完成步骤，最后上报整单 COMPLETED。整单终止也必须位于批尾。
+一个步骤进入待人工或暂停，其他步骤和整单可继续运行。严格模式下，首次完成某一步需有非空摘要，且该步无开放操作。整单完成时，所有未移除的步骤均须 COMPLETED 或 SKIPPED，任务内全部执行操作均已结束。主责可以在同批先完成步骤，最后上报整单 COMPLETED。整单终止也必须位于批尾。
 
 ### 人工待办与逐卡回执
 
@@ -184,7 +186,7 @@
 
 `data` 中的文本允许中英文文字、组合标记、数字、半角空格，以及半角的下划线、点、逗号、括号和短横线，每个文本值最多 1000 个字符。选项标签可填“确认通过”或“退回补充凭证”。在提示语中使用中文问号、冒号或换行会触发 `400 INVALID_data`。
 
-首次进入等待时，本批 `eventId` 成为本轮 `waitEventId`；卡片继承任务的 `appId`。在同一轮补卡时发新的状态批 `eventId`，可省略 `status` 或仍填 WAITING_HUMAN，卡片继续关联最初的 `waitEventId`。新卡号新增待办，同轮原卡号完整更新其**未办**卡面和受众；已办理的卡不能改写。发卡、步骤状态和可见卡片输出一起提交，同一事件原样重试不会产生第二张卡。
+每次进入新的等待轮时，本批 `eventId` 成为本轮 `waitEventId`；卡片继承任务的 `appId`。在同一轮补卡时发新的状态批 `eventId`，可省略 `status` 或仍填 WAITING_HUMAN，卡片继续关联最初的 `waitEventId`。新卡号新增待办，同轮原卡号完整更新其**未办**卡面和受众；已办理的卡不能改写。发卡、步骤状态和可见卡片输出一起提交，同一事件原样重试不会产生第二张卡。
 
 | `step.card_handled.data` 字段 | 必填 | 说明 |
 | --- | --- | --- |
@@ -826,11 +828,11 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 {"lastAcceptedFrameNo":"2","lastOutputSeq":"2"}
 ```
 
-两帧分别产生正文和操作结束事件。步骤输出水位变为 `"2"`，任务版本和任务流水位仍为 `"10"`。尾帧关闭 `op-match-01`，步骤仍为 `RUNNING`。要登记步骤业务完成，由有权的 Agent 另发状态批，将该步改为 `COMPLETED` 并确保有非空白摘要、本步无开放操作。
+两帧分别产生正文和操作结束事件。步骤输出水位变为 `"2"`，任务版本和任务流水位仍为 `"10"`。尾帧关闭 `op-match-01`，步骤仍为 `RUNNING`。要登记步骤业务完成，由有权的 Agent 另发状态批，将该步改为 `COMPLETED`。严格模式还要求非空白摘要、本步无开放操作。
 
 对于尚未结束、需要分批上报的操作，各批沿用同一 `operationId`、作用域、步骤、执行方及指派版本。下一批的 `firstFrameNo` 是上一批 `lastAcceptedFrameNo` 加一。心跳也占输入帧号，展示水位只计可展示事件。任务级输出使用 `scope="TASK"` 并省略 `stepId`，成功回执另含 `lastFeedSeq`。
 
-### 5.4　整单提前完成时读取阻塞项
+### 5.4　严格模式下整单提前完成时读取阻塞项
 
 起点为另一份测试任务，任务 ID 为 `task_0123456789abcdef0123456789abcdef`。整单和唯一有效步骤 `s-check` 均为 `RUNNING`，`taskVersion="10"`、`assignmentVersion="1"`、`feedSeq="10"`，当前没有开放操作。主责直接申请整单完成。
 
@@ -859,11 +861,80 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 }
 ```
 
-本次拒绝后仍为版本 `"10"`、任务流水位 `"10"`。按 `blockedStepIds` 核实步骤，按 `blockedOperationIds` 核实开放操作。待所有有效步骤均已完成或跳过、所有操作均已封口，再以最新任务版本申请整单完成。
+本次拒绝后仍为版本 `"10"`、任务流水位 `"10"`。按 `blockedStepIds` 核实步骤，按 `blockedOperationIds` 核实开放操作。待所有有效步骤均已完成或跳过、所有操作均已封口，再以最新任务版本申请整单完成。若开启联调开关，同一初始条件下这条请求会返回 HTTP 200，任务变为 COMPLETED，步骤仍为 RUNNING。
 
-## 6　错误回执与重试
+## 6　校验点、错误回执与重试
 
-### 6.1　人工卡与办理回执的字段
+先确定出错的是建单、状态批还是输出批，再按响应中的 `code` 找到触发条件。下文的“联调模式”指服务端已开启第 3 节的全局开关。表内状态码指工作台响应，网关拒绝的请求需在网关定位。收到 200 但前端没有人工待办时，查第 6.4 节的接收人和等待轮次。
+
+### 6.1　请求入口与建单
+
+两个接口均使用 `Content-Type: application/json`。媒体类型不匹配可在进入业务处理前收到 HTTP 415。下列校验在默认模式和联调模式均生效。字段名和错误码区分大小写，例如 `INVALID_agentId` 与 `INVALID_TENANT_ID`。
+
+| 校验点 | 触发条件与处理 |
+| --- | --- |
+| 请求体 | 按部署配置限制单次请求大小，默认 5 MiB，超过返回 `413 BATCH_TOO_LARGE`。JSON 语法错误、重复键或根对象后有额外内容返回 `400 INVALID_JSON`；根值为数组或标量返回 `400 INVALID_OBJECT_REQUIRED`。 |
+| 字段与标识 | 建单或状态批多传字段返回 `400 INVALID_<字段名>`。机器 ID 限 1–128 个 ASCII 字母、数字、下划线、短横线或点。命名对象的 `name` 须非空白且最多 256 个码点。命名对象多传属性、缺少 ID/名称，分别按实际字段报错；名单超过 128 项或同一名单 ID 重复，按名单字段报错。 |
+| 渠道、语言与初态 | 按第 2 节提交必填字段。渠道、语言或业务执行状态格式错误分别返回 `400 INVALID_channel`、`INVALID_locale`、`INVALID_agentExecutionStatus`。业务状态拼写错误返回 `400 INVALID_status`；合法枚举用于建单时仅接受 `PENDING`，例如直接传 `RUNNING` 返回 `400 INVALID_INITIAL_STATUS`。 |
+| 创建者与租户 | `creator.type` 限 `PRODUCT` 或 `USER`，其他值返回 `400 INVALID_creator`。`PRODUCT` 的 `creator.id` 须等于 `appId`，误填租户 ID 会返回 `403 TASK_ACCESS_DENIED`。独立渠道显式传 SDK 的 `tenantId`；值无效或省略后按应用查不到租户返回 `400 INVALID_TENANT_ID`，查到多个不同租户返回 `409 APP_TENANT_AMBIGUOUS`。 |
+| CHAT 凭据 | 仅 CHAT 接收且必填 `taskCreationContext`，渠道使用有误、CHAT 漏填、空白或超长返回 `400 INVALID_taskCreationContext`。CHAT 须由 `USER` 创建且 `creator.id=owner.id`；签名、有效期、应用、用户、主责 Agent、Agent 对应技能或显式租户不匹配，返回 `403 TASK_ACCESS_DENIED`。请回传原 Run 签发的有效凭据。 |
+| CHAT 来源会话 | 首次绑定时，签名租户和用户下找不到有效来源会话返回 `404 TASK_RESOURCE_NOT_FOUND`。会话已关联任务时，用另一建单请求再次绑定会返回 `409 SESSION_ALREADY_LINKED`。 |
+| 扩展字段 | `extensions` 可省略或填 `{}`。传入时须为对象，最多 64 个键，类型或数量超限可返回 `400 INVALID_extensions`。无对应字典返回 `400 INVALID_SCHEMA_REQUIRED`，键未登记返回 `400 INVALID_UNREGISTERED_FIELD`。已登记键可传 null。TEXT 须为至多 300 个码点的字符串，NUMBER 为 JSON 数值，BOOLEAN 为 JSON 布尔值，TIME 为可解析的时间点（如 `2026-12-07T01:20:00Z`）。字典的类型定义本身不受支持时返回 `400 INVALID_extensionType`；字段值类型不符分别返回 `400 INVALID_extensionText`、`INVALID_extensionNumber`、`INVALID_extensionBoolean`、`INVALID_extensionTime`。 |
+| 计划时间与幂等 | `plannedStart`、`plannedEnd` 可独立省略或传 null。格式或日期错误返回 `400 INVALID_PLAN_TIME`；合并已有值后开始晚于结束返回 `400 INVALID_PLAN_INTERVAL`。同一租户、应用、`requestId` 的内容须一致，重试返回原建单回执和 HTTP 200；键已接受又改变内容，返回 `409 CREATE_KEY_CONFLICT`。 |
+
+### 6.2　状态更新的上报权限、版本与事件号
+
+一个状态批按数组顺序在同一事务内应用。任一条校验失败，整批回滚。服务只返回先遇到的错误码。下表的版本判断针对**尚未接受的新事件**。
+
+| 校验点 | 默认模式与联调模式 |
+| --- | --- |
+| 批次类型与结构 | 两种模式都只接收 `STATE_CHANGE` 或 `OUTPUT_FRAMES`。未知类型返回 `400 INVALID_kind`，同传 `changes` 和 `frames` 返回 `400 INVALID_MIXED_BATCH`。状态批需 1–128 个变化项，否则 `400 INVALID_changes`。每项只接收 `type` 和对象 `data`。活动任务上的未知变化类型返回 `400 INVALID_changeType`，终态任务上的未知类型返回 `409 TERMINAL`。 |
+| 业务执行状态 | 上报 Agent 自定义状态使用 `task.updated.data.agentExecutionStatus`，须是非空白且最多 128 个码点的字符串。主责可以同时传工作台生命周期枚举 `status`；只传业务执行状态时不会推进生命周期。 |
+| 任务与上报身份 | 路径填建单回执里的 `taskId`，新事件的目标任务不存在或已删除返回 `404 TASK_RESOURCE_NOT_FOUND`。报文中的 `agentId` 是工作台业务 Agent ID。任务级、分组和计划管理由当前主责上报；普通步骤进度由主责或该步本代执行者上报。越权返回 `403 TASK_ACCESS_DENIED`。任务级执行或协作名单均不能代替步骤指派。 |
+| 步骤执行者能改的字段 | 两种模式相同。非主责执行者的 `step.updated.data` 只接受 `stepId`、`status`、`statusDescription`、`summary`、`executionDetails`、`resultUrl`、`humanConfirmations`。夹带 `groupId`、`title` 或 `executingAgents` 等计划字段，即使值未改变，也会返回 `403 TASK_ACCESS_DENIED`。发卡或登记办理回执要求上报人是该步本代执行者，包括主责。 |
+| 指派代数 | 两种模式均要求 `assignmentVersion` 等于当前代数，缺失或格式错误返回 `400 INVALID_assignmentVersion`，不匹配返回 `409 STALE_ASSIGNMENT`。版本须为可表示为 64 位有符号整数的正十进制字符串，无前导零；数值 `1` 和字符串 `"01"` 都无效。交接后取新回执中的代数，并核对该步已获当代授权。 |
+| 普通进度的任务版本 | 默认须传当前 `expectedTaskVersion`，缺失返回 `400 INVALID_expectedTaskVersion`，旧值返回 `409 STALE_TASK_VERSION`。联调模式仅当整批通过下述条件时，可省略该字段或传低于当前的合法版本。两种模式均拒绝显式 null、数字或格式错误（`400 INVALID_expectedTaskVersion`），也拒绝未来版本（`409 STALE_TASK_VERSION`）。 |
+| 当前版本仍必填的更新 | 放宽仅限整批均为 `task.updated`、`step.updated`、`step.upsert`、`group.upsert`；任一项出现 `owner`、`participants`、`executingAgents`、`collaboratingAgents`、`humanConfirmations`，或显式传 `status="TERMINATED"`，则整批须传当前版本。交接、删除、移除、办理回执等其他变化同样须传当前版本。省略返回 `400 INVALID_expectedTaskVersion`，版本不一致返回 `409 STALE_TASK_VERSION`。 |
+| 事件重试 | 服务先查本任务 `eventId` 的成功记录，再校验新事件的版本。原上报方重发同一事件、同一完整请求，可取回原 ACK，即使任务版本或指派代数后来已推进。已成功的事件号若改写内容则返回 `409 EVENT_CONFLICT`；既非原上报人又非当前主责尝试重放会返回 `403 TASK_ACCESS_DENIED`。重试须保留原版本和变化顺序；改报新的业务事实使用新事件号。 |
+
+例如，当前 `taskVersion="9"`，只报步骤完成的普通进度批传 `expectedTaskVersion="8"`，严格模式会返回 `409 STALE_TASK_VERSION`，联调模式可继续处理。若同批还发送人工卡，两种模式均须填 `"9"`。网络超时后重放已成功的事件时，保留原报文。
+
+### 6.3　任务、分组和步骤
+
+**步骤完成时遇到 `409 STEP_NOT_SETTLED`。** 严格模式首次完成已有步骤时，服务检查三件事：步骤原状态为 `RUNNING`，已保存或本次传入非空白 `summary`，该步骤的开放输出操作已全部结束。这三个条件中有一项不满足就返回该错误，响应只含 `code`。例如，已结束输出的 RUNNING 步骤此前没有摘要，本次只传 `statusDescription` 仍会失败。可在同一条 `step.updated` 中提交 `status="COMPLETED"` 和非空白 `summary`。
+
+| 校验点 | 默认模式 | 开启联调开关 |
+| --- | --- | --- |
+| 新步骤与状态迁移 | `step.upsert` 新建时只接受 `PENDING` 或 `RUNNING`。其他合法枚举用作初态时返回 400 `INVALID_INITIAL_STATUS`；已有任务或步骤按第 3 节状态表迁移，非法迁移通常返回 409 `INVALID_TRANSITION`。 | 新步骤可直接使用任一合法步骤状态；非终态任务和步骤可跳到各自支持的状态。整单仍不支持 `SKIPPED`。未知状态仍返回 400 `INVALID_status`，已终结的步骤也不能重开或改为另一个终态。 |
+| 步骤完成与跳过 | 首次完成须满足上文三个条件。跳过步骤只允许从 `PENDING` 或 `FAILED` 进入 `SKIPPED`。 | 非终态步骤可直接完成或跳过，可以省略摘要。进入 `COMPLETED` 或 `SKIPPED` 时，服务将该步正在运行的输出操作标记为 `INTERRUPTED`。 |
+| 整单完成 | 先将任务推进到 `RUNNING`，完成所有有效步骤或将其跳过，并结束任务范围内全部开放操作。否则可能收到 409 `INVALID_TRANSITION` 或 `TASK_NOT_SETTLED`。后者的 `blockedStepIds` 包括已终止但未移除的步骤，`blockedOperationIds` 包括任务级和步骤级开放操作。 | 可先完成整单。服务中断该任务内全部开放操作，保留子步骤原状态。实际终止整单时，两种模式都会将未移除的非终态步骤置为 `TERMINATED` 并中断开放操作。 |
+| 步骤结果 | `executionDetails` 和 `resultUrl` 仅在首次从 `RUNNING` 转为 `COMPLETED` 时写入；其他时点分别返回 409 `EXECUTION_DETAILS_NOT_AT_COMPLETION`、`RESULT_URL_NOT_AT_COMPLETION`。 | 只要本次更新后的步骤为 `COMPLETED`，即可首次提交、补写或更正结果；已完成步骤可省略 `status`。省略结果字段会保留各自原值。`executionDetails: []` 可清空明细，`resultUrl: null` 返回 400 `INVALID_resultUrl`。 |
+| 终态批次与补报 | 把任务置为 `COMPLETED` 或 `TERMINATED` 的 `task.updated` 必须放在批尾，否则返回 400 `INVALID_TERMINAL_MUST_BE_LAST`。后续普通更新返回 409 `TERMINAL`。 | 仅 `COMPLETED` 允许同批后续项或后续批补报。整单可补 `title`、`description`、`progressSummary`、`statusDescription`，可重申 `COMPLETED`；已有步骤可用 `step.updated` 补 `summary`、`statusDescription`、完成结果，或上报合法终态。传入其他字段、增建步骤或重开整单会返回 409 `TERMINAL`。`TERMINATED` 仍须位于批尾。 |
+
+**两种模式都执行以下校验。** 报文使用第 3 节对应变化类型的字段。补丁中省略某个字段会保留原值；显式传值时仍校验类型、长度、枚举及关联对象。
+
+| 上报动作 | 触发条件、错误与处理 |
+| --- | --- |
+| 改任务字段或计划时间 | `task.updated.data` 为空返回 400 `INVALID_task.updated`。额外字段返回 400 `INVALID_<字段名>`。任务和步骤计划时间按北京时间精确到分钟；格式或日期无效返回 400 `INVALID_PLAN_TIME`。更新单个端点也会与已保存的另一端比较，开始晚于结束返回 400 `INVALID_PLAN_INTERVAL`。 |
+| 建组、建步骤、移组 | 由主责执行。新组须传 `groupId`、`title`、`sortOrder`。新步骤须传 `stepId`、`title`、`sortOrder`、`status`，`groupId` 可选。缺少必填值按字段返回 400；排序须为非负 32 位整数。分组只接受 ID、标题和排序，传入 `status` 返回 400 `INVALID_status`。指定的目标组须先存在且有效，或先在同批内建组；否则返回 404 `TASK_RESOURCE_NOT_FOUND`。`groupId: null` 可解除分组。 |
+| 改步骤执行名单 | 由主责通过 `executingAgents` 指派。有效执行授权发生变化且该步仍有开放操作时，返回 `409 STEP_HAS_OPEN_OPERATIONS`。先结束开放操作，再提交新名单。普通执行方允许上报的字段见第 6.2 节。 |
+| 移除计划项 | 组、步骤移除只传相应 ID。批结束时组内仍有未移除步骤，返回 409 `GROUP_NOT_EMPTY`；先移组或移除步骤。只能移除无操作历史的 `PENDING` 步骤，或已 `COMPLETED/SKIPPED/TERMINATED` 的步骤，否则返回 409 `STEP_IN_USE`。已移除项再被修改或复用返回 409 `PLAN_ITEM_REMOVED`，新项使用新 ID。 |
+| 交接主责 | `task.assigned` 只接收 `responsibleAgent`，且须位于批尾，否则返回 400 `INVALID_HANDOFF_MUST_BE_LAST`。实际变更主责时，任务内仍有开放操作会返回 409 `HANDOFF_HAS_OPEN_OPERATIONS`。结束操作后交接，新主责如需由原执行者继续推进，可按回执中的新代数重新指派。 |
+| 删除任务 | `task.deleted` 独立成批，否则返回 400 `INVALID_DELETE_MUST_BE_ALONE`；任务须已 `COMPLETED` 或 `TERMINATED`，否则返回 409 `TASK_NOT_SETTLED`。用当前主责身份传入责任人已确认的删除 `requestId`；确认须在最近 5 分钟内发起、仍有效，且任务版本及指派代数一致。确认缺失、过期或绑定版本已变化时返回 403 `TASK_ACCESS_DENIED`，需重新取得责任人确认。 |
+
+### 6.4　人工确认卡、办理回执与可见性
+
+| 校验点 | 触发条件与处理 |
+| --- | --- |
+| 内联发卡入口 | 通过 `step.updated.data.humanConfirmations` 发送。数组为空或放在 `step.upsert` 会返回 `400 INVALID_humanConfirmations`；单项类型错误返回 `400 INVALID_OBJECT_REQUIRED`，同一次步骤更新中卡号重复为 `400 INVALID_cardId`。内联卡由服务推导 `appId`、`waitEventId`，自行传入会返回 `400 INVALID_appId` 或 `400 INVALID_waitEventId`。 |
+| 等待状态与轮次 | 随步骤发卡时，默认只接受从 `RUNNING` 进入等待，或在原 `WAITING_HUMAN` 轮次补卡。开启联调后，已有的非终态步骤可直接进入等待并发卡。两种模式均要求更新后为 `WAITING_HUMAN` 且能定位真实轮次，否则返回 `409 HUMAN_CONFIRMATIONS_NOT_IN_WAIT`。同批同一步多次进入等待再发卡，或发卡后又退出等待、变更有效执行授权，会返回 `409 HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT`。将各轮和换权拆为独立状态批。 |
+| 发卡人与收卡人 | 发卡人须在该步当前指派代数的执行名单中，包括有主责身份的发卡人。内联发卡会检查更新前、后的执行授权。未经授权的发送者在两种模式下均收到 `403 TASK_ACCESS_DENIED`。默认要求 `visibleUserIds` 是非空数组，否则返回 `400 INVALID_visibleUserIds`；含非字符串或任务外用户返回 `403 TASK_ACCESS_DENIED`。联调时，内联卡和独立 HUMAN/UPSERT 帧均只保留当前责任人或参与人的字符串 ID；字段缺失、为 null、非数组、空数组或无有效成员时均保存为空受众。即使请求成功，也没有用户能看到此卡。 |
+| 卡片内容与更新 | 将自定义的提示和选项放在 `data` 对象中，将 `cardUrl` 放在 `cardId` 同层。字段名、文本字符和长度限制见第 3 节。例如 `data.options` 可传选项数组，`data.cardUrl` 会触发 `INVALID_data`。没有渲染地址时省略顶层 `cardUrl`。对应错误为 `400 INVALID_OBJECT_REQUIRED`、`400 INVALID_data`、`400 INVALID_cardUrl`。未办卡同轮更新应传完整卡面；该轮已办卡再发 UPSERT 返回 `409 HUMAN_CARD_ALREADY_HANDLED`。 |
+| 办理结果与迟到回执 | 产品办理成功后，由步骤当前执行方提交 `step.card_handled`，引用原等待轮、步骤、卡号和任务内唯一的 `receiptId`。轮次不实、卡不存在或已撤回、卡首次出现于等待结束后、发卡后执行授权失效等，返回 `409 CARD_RECEIPT_UNAVAILABLE`。步骤已退出等待，甚至任务已完成或终止，仍可为当时有效且授权延续的卡补报真实结果。已办卡用新事件重办、同任务复用回执号均返回 `409 CARD_RECEIPT_CONFLICT`。回执丢失可原样重放原事件。以上规则同样适用于联调模式。 |
+
+前端排查“回调成功但看不到待办”时，用第 3 节的步骤详情接口查询。只有当前轮最新、未撤回、未办、来源授权有效且当前用户仍有可见权限的卡会进入 `pending`，返回 `canHandle=true` 及完整 `data`。历史按页返回 `HANDLED`（已办理）、`WITHDRAWN`（已撤回）、`CLOSED_UNCONFIRMED`（已关闭且无办理回执）。三类历史均为 `canHandle=false`，`displayData` 仅返回许可的标量展示字段，选项数组不在其中。历史同样检查卡片及最新受众。
+
+**字段核对。** 下表用于检查单张卡及回执。必填 ID 缺失或格式无效时，错误码使用原字段名，例如 `400 INVALID_cardType`、`400 INVALID_waitEventId`、`400 INVALID_receiptId`。可选的 `title`、`handledAt`、`handledBy`、`resultSummary` 传入了无效值时，分别返回 `400 INVALID_title`、`400 INVALID_handledAt`、`400 INVALID_handledBy`、`400 INVALID_resultSummary`。
 
 | 位置 | 字段与填写规则 |
 | --- | --- |
@@ -871,37 +942,23 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 每张卡的标识与标题 | `cardId`、`cardType` 必填，均为 1 至 128 位，可用英文字母、数字、下划线、连字符和点。`title` 可省略，传入时须非空白，最多 256 个 Unicode 码点。 |
 | 每张卡的渲染地址 | `cardUrl` 可省略，传入时须为可信 HTTPS 地址。该字段与 `cardId` 同层；若放入 `data`，会触发展示数据校验。 |
 | 每张卡的受众与内容 | 严格模式下 `visibleUserIds` 必填，至少一人且均为当前责任人或参与人。联调模式只保留匹配的成员，无匹配不展示。`data` 必填，传业务展示对象。产品可在 `data.options` 中用 `value` 和 `label` 表示选项。 |
-| 等待轮 | 服务端在步骤从 `RUNNING` 进入 `WAITING_HUMAN` 时使用该状态批的 `eventId` 作为 `waitEventId`。当前轮补发或更新卡片时沿用原等待轮。 |
+| 等待轮 | 每轮进入 `WAITING_HUMAN` 的状态批 `eventId` 即该轮 `waitEventId`。当前轮补发或更新卡片时沿用原等待轮。 |
 | `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。省略 `handledAt` 时办理时间留空。 |
 
-上报方须是该步骤本代明确指派的执行者。登记回执后，该卡从待办转入已办历史，同轮其他卡可继续办理。产品仅收到点击、步骤恢复或等待结束时，不能据此登记已办。
+### 6.5　输出批与独立发卡
 
-### 6.2　按 HTTP 状态与 code 定位
+人工卡 UPSERT 的接收人按第 6.4 节处理，其余输出批规则在两种模式下相同。一次输出操作用同一个 `operationId`，每批回执中的 `lastAcceptedFrameNo + 1` 是下批起始帧号。
 
-| HTTP | code | 原因与处理 |
-| --- | --- | --- |
-| 400 | `INVALID_humanConfirmations`、`INVALID_cardId`、`INVALID_cardType`、`INVALID_title` | 检查数组非空、每卡 ID 及类型有效、标题长度正确。同一次步骤更新出现重复 `cardId` 返回 `INVALID_cardId`。`step.upsert` 携带内联卡返回 `INVALID_humanConfirmations`。 |
-| 400 | `INVALID_visibleUserIds`、`INVALID_OBJECT_REQUIRED`、`INVALID_data` | 严格模式下检查受众数组非空；两种模式都要求每张卡及其 `data` 均为对象。展示数据中的键、文本或嵌套深度未通过校验时返回 `INVALID_data`。 |
-| 400 | `INVALID_waitEventId`、`INVALID_receiptId`、`INVALID_handledAt`、`INVALID_handledBy`、`INVALID_resultSummary` | 检查办理回执的必填标识、时间和可选值。卡片项中多传服务端推导的 `waitEventId` 也返回 `INVALID_waitEventId`。 |
-| 400 | `INVALID_TENANT_ID`、`INVALID_SCHEMA_REQUIRED`、`INVALID_UNREGISTERED_FIELD` | 独立建单缺少可解析的租户归属或所传租户无效时，填写企业 SDK 实际使用的 `tenantId`。提交非空扩展前核对该租户、应用的字典及字段登记。 |
-| 400 | `INVALID_cardUrl` | 检查人工卡渲染地址是否为有效 HTTPS 地址、长度是否超过 2048、是否含用户信息、凭据或重定向参数。没有指定渲染地址时省略字段。 |
-| 400 | `INVALID_resultUrl` | 已传结果页字段，但值为空、超过长度限制或未通过地址校验。请替换示例占位符；没有结果页时省略整个字段。 |
-| 400 | `INVALID_status`、`INVALID_INITIAL_STATUS`、`INVALID_PLAN_TIME`、`INVALID_PLAN_INTERVAL` | 分组不接受 `status`。任务初态为 `PENDING`，步骤初态可为 `PENDING` 或 `RUNNING`。计划时间采用北京时间分钟格式，结束不得早于开始。 |
-| 400 | `INVALID_MIXED_BATCH` | 同一请求混入 `changes` 和 `frames`。业务变化用状态批，执行正文和尾帧用输出批。 |
-| 403 | `TASK_ACCESS_DENIED` | 核对 CHAT 凭据与原 Run、应用、用户、主责的绑定，或核对上报权限。主责发人工卡也须受指派执行该步。卡片受众含任务外用户同样被拒绝。 |
-| 404 | `TASK_RESOURCE_NOT_FOUND` | 核实任务、当前步骤及目标分组是否存在，检查组和步骤的创建顺序。 |
-| 409 | `CREATE_KEY_CONFLICT`、`EVENT_CONFLICT`、`BATCH_CONFLICT` | 已接受的建单键、状态事件号或输出批起始帧号被用于不同内容。找回并重发原请求以取回原回执。 |
-| 409 | `SESSION_ALREADY_LINKED`、`APP_TENANT_AMBIGUOUS` | CHAT 来源会话已绑定任务时，核实已有任务。独立建单省略租户而应用登记涉及多个租户时，在请求体填写正确的 `tenantId`。 |
-| 409 | `STALE_TASK_VERSION`、`STALE_ASSIGNMENT` | 刷新任务版本并核实当前指派。仅在仍有授权且变更仍适用时，使用最新版本提交新的业务请求。 |
-| 409 | `HUMAN_CONFIRMATIONS_NOT_IN_WAIT`、`HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT` | 前者表示步骤未进入有效等待轮。后者表示同一批内的操作无法保持明确轮次或授权，例如发卡后又退出等待、改变该步有效执行授权。分开提交各轮和授权变更。 |
-| 409 | `HUMAN_CARD_ALREADY_HANDLED`、`CARD_RECEIPT_CONFLICT`、`CARD_RECEIPT_UNAVAILABLE` | 已办卡不能再改卡面。新事件重复确认同一卡或复用本任务回执号会冲突。卡片未形成有效等待、已撤回或来源授权失效时，核实步骤、原等待轮与卡片 ID。 |
-| 409 | `RESULT_URL_NOT_AT_COMPLETION`、`EXECUTION_DETAILS_NOT_AT_COMPLETION` | 结果页和执行明细只能在首次完成步骤时填写。步骤完成后无法补写。请求完成时，服务先检查步骤状态、摘要和开放操作。 |
-| 409 | `INVALID_TRANSITION`、`STEP_NOT_SETTLED`、`TASK_NOT_SETTLED` | 核实当前状态允许迁移。完成步骤前补齐摘要并结束开放操作。整单完成被拒时使用两组阻塞 ID 核实。 |
-| 409 | `GROUP_NOT_EMPTY`、`PLAN_ITEM_REMOVED` | 移走组内有效步骤后再移除分组。已移除的计划项 ID 不可复用。 |
-| 409 | `FRAME_GAP`、`OPERATION_MISMATCH`、`OPERATION_CLOSED` | 缺帧时按回执的 `expectedFrameNo` 补齐原批。核实操作所属步骤、上报人及指派版本，已封口的操作不可追加新帧。 |
-| 413 | `TOO_MANY_FRAMES`、`BATCH_TOO_LARGE`、`OPERATION_TOO_LARGE` | 分别检查帧数、单批字节和整项操作累计字节。拆分尚未接受的批次时保留正确顺序，累计字节仍按整项操作计算。 |
+| 校验点 | 触发条件与处理 |
+| --- | --- |
+| 范围与上报人 | `scope=TASK` 时省略 `stepId`，只接受当前主责；`scope=STEP` 时填写已有步骤，由主责或该步当代执行方上报。范围或字段错误返回 `400 INVALID_scope`、`400 INVALID_stepId`，引用不存在的对象返回 `404 TASK_RESOURCE_NOT_FOUND`。已移除步骤的新批返回 `409 STEP_REMOVED`（须先通过上报权限校验）。 |
+| 操作状态 | 新任务级操作可在任务 `PENDING` 或 `RUNNING` 时建立；新步骤级操作要求任务和步骤均为 `RUNNING`。已经接收过帧的开放操作可在相关任务或步骤 `PAUSED`、`WAITING_HUMAN` 时续传。操作已结束、中断或当前状态不允许输出时返回 `409 OPERATION_CLOSED`。同一操作改作用域、步骤、执行人或指派代数可返回 `409 OPERATION_MISMATCH`；过期的指派代数返回 `409 STALE_ASSIGNMENT`。 |
+| 顺序、重放与尾帧 | 首批从 `"1"` 开始。首帧不连续返回 `409 FRAME_GAP`，按 `expectedFrameNo` 补原批。同一已接收批的起始帧号换内容返回 `409 BATCH_CONFLICT`。输出批顶层多传字段（如 `expectedTaskVersion`）返回 `400 INVALID_FIELD`。空帧数组返回 `400 INVALID_frames`，非对象帧返回 `400 INVALID_OBJECT_REQUIRED`，解析失败返回 `400 INVALID_OUTPUT_FRAME`，同批在结束帧后继续发送返回 `400 INVALID_FRAMES_AFTER_END`。 |
+| 容量 | 默认每批最多 128 帧（`413 TOO_MANY_FRAMES`），整份输出批最多 5 MiB（`413 BATCH_TOO_LARGE`），一次操作累计输入帧最多 16 MiB（`413 OPERATION_TOO_LARGE`）。内联卡数按整份状态批累计，每次数组另外检查序列化字节数。超出单批上限可拆批；累计上限仍按同一操作计算。 |
+| 兼容卡片帧 | 独立发送 `workbench.step_card` 要求步骤级作用域、当前执行授权。UPSERT 的 `appId` 必须匹配任务，否则返回 `403 TASK_ACCESS_DENIED`。HUMAN 卡须填真实进入等待的 `waitEventId`；输出批接收成功仅表示帧已写入，关联正确轮次后才有可办卡。若通过独立帧在等待中补卡，用已接收过帧的开放步骤操作；也可直接用 `step.updated` 补卡。 |
+| 兼容卡片帧的更新与撤回 | `purpose` 取 `HUMAN` 或 `SAAS`，`action` 取 `UPSERT` 或 `REMOVE`；非法值返回 `400 INVALID_purpose` 或 `400 INVALID_action`。同一步的相同卡号改用途返回 `409 CARD_PURPOSE_CONFLICT`。REMOVE 仅填 `type`、`cardId`、`purpose`、`action`；多传字段为 `400 INVALID_FIELD`，卡号从未出现为 `409 CARD_NOT_FOUND`。UPSERT 传入用途之外的字段返回 `400 INVALID_CARD_FIELD`。SAAS 卡使用 `url`，地址不合法为 `400 INVALID_url`；可省略受众以向任务内可见用户展示，若显式传入，两种模式均严格校验。 |
 
-### 6.3　回执丢失时按原幂等键重试
+### 6.6　回执丢失时按原幂等键重试
 
 | 请求 | 应保留的标识 | 原请求重放结果 |
 | --- | --- | --- |
