@@ -631,6 +631,7 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 | `handled_by` | NVARCHAR2(128) | 是 | NULL | 业务方核实的办理人 ID |
 | `handled_at` | TIMESTAMPTZ | 是 | NULL | 业务方核实的办理时间 |
 | `result_summary` | NVARCHAR2(1000) | 是 | NULL | 业务方提供的只读结果摘要 |
+| `result_data_json` | TEXT（结构化 JSON） | 是 | NULL | 业务方随办理回执提供的可选结构化结果，仅向卡片受众展示 |
 | `creation_date` | TIMESTAMPTZ | 否 | 必供 | 该卡实例首次写入时刻 |
 | `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近卡面修订或办理回执的写入时刻 |
 | `card_url` | TEXT | 是 | NULL | 最近完整卡面的可选 HTTPS 渲染地址 |

@@ -133,11 +133,15 @@ class WorkbenchOutputDatabaseTest {
             String renderUrlUpgrade = WorkbenchMonthlyClosePostgresFixture.resource(
                     "db/workbench/incremental-20261208-workbench-human-card-url.sql");
             jdbc.execute(renderUrlUpgrade);
+            String resultDataUpgrade = WorkbenchMonthlyClosePostgresFixture.resource(
+                    "db/workbench/incremental-20261209-workbench-card-result-data.sql");
+            jdbc.execute(resultDataUpgrade);
             var rebuilt = jdbc.queryForList(records);
             assertThat(rebuilt).hasSize(2);
             for (int i = 0; i < rebuilt.size(); i++) {
                 var row = rebuilt.get(i);
-                assertThat(row).containsEntry("receipt_id", null).containsEntry("card_url", null);
+                assertThat(row).containsEntry("receipt_id", null).containsEntry("card_url", null)
+                        .containsEntry("result_data_json", null);
                 assertThat(json.read((String)row.get("data_json"))).isEqualTo(json.read((String)online.get(i).get("data_json")));
                 assertThat(json.parse((String)row.get("visible_users_json")))
                         .isEqualTo(json.parse((String)online.get(i).get("visible_users_json")));
@@ -146,13 +150,14 @@ class WorkbenchOutputDatabaseTest {
                 unchanged.remove("visible_users_json");
                 assertThat(row).containsAllEntriesOf(unchanged);
             }
-            jdbc.update("update fin_ex_wb_task_human_card_t set receipt_id='R', receipt_event_id='E', receipt_hash='hash' "
-                    + "where wait_event_id='round1'");
+            jdbc.update("update fin_ex_wb_task_human_card_t set receipt_id='R', receipt_event_id='E', receipt_hash='hash', "
+                    + "result_summary='approved', result_data_json=? where wait_event_id='round1'", "{\"approved\":true}");
             jdbc.update("update fin_ex_wb_task_human_card_t set card_url=? where wait_event_id='round2'",
                     "https://finance.example.invalid/cards/review");
             var withReceipt = jdbc.queryForList(records);
             jdbc.execute(upgrade);
             jdbc.execute(renderUrlUpgrade);
+            jdbc.execute(resultDataUpgrade);
             assertThat(jdbc.queryForList(records)).isEqualTo(withReceipt);
             // A still-running old writer can revise the same card after a new instance records a receipt.
             // Backfill must honor narrower access while freezing the already handled display snapshot.

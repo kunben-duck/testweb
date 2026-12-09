@@ -207,10 +207,12 @@
                 AND h.kind IN ('step.upsert','step.updated') AND h.grant_changed='true'::jsonb)
     </select>
 
-    <!-- 在任务锁内查重并登记业务回执；未提供办理时间时保持空值。入参：task_id、step_id、wait_event_id、card_id、receipt_id、receipt_event_id、receipt_hash、handled_at、handled_by、result_summary、now。 -->
+    <!-- 在任务锁内查重并登记业务回执；未提供的办理字段保持空值。
+         入参：task_id、step_id、wait_event_id、card_id、receipt_id、receipt_event_id、receipt_hash、handled_at、handled_by、result_summary、result_data_json、now。 -->
     <update id="recordHumanCardReceipt">
         UPDATE fin_ex_wb_task_human_card_t SET receipt_id=#{receipt_id}, receipt_event_id=#{receipt_event_id},
             receipt_hash=#{receipt_hash}, handled_at=#{handled_at}, handled_by=#{handled_by}, result_summary=#{result_summary},
+            result_data_json=#{result_data_json,jdbcType=VARCHAR},
             last_update_date=#{now}
         WHERE task_id=#{task_id} AND step_id=#{step_id} AND wait_event_id=#{wait_event_id} AND card_id=#{card_id}
           AND receipt_id IS NULL AND NOT EXISTS (

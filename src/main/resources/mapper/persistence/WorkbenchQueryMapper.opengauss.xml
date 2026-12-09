@@ -136,7 +136,7 @@
     </select>
     <sql id="confirmationFields">
         card_id,wait_event_id,app_id,card_type,title,card_url,card_status,data_json,creation_date,
-        first_output_seq,handled_at,handled_by,result_summary
+        first_output_seq,handled_at,handled_by,result_summary,result_data_json
     </sql>
     <!-- 人工卡按真实等待轮次汇总。历史按受众过滤，只有待办另验执行授权；按首帧号分页。入参：tenant、user、taskId、stepId、audience、currentWait、beforeSeq、take。 -->
     <select id="humanConfirmations" resultType="map">
@@ -163,7 +163,7 @@
             FROM state_changes st WHERE st.last_in_batch=1 AND (st.entered_wait=1 OR st.status&lt;&gt;'WAITING_HUMAN')
         ), instances AS (
             SELECT c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.card_url,c.data_json,c.creation_date,
-                   c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.receipt_id,c.action,
+                   c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.result_data_json,c.receipt_id,c.action,
                    c.first_task_version,c.last_output_seq,c.task_version,c.agent_id,c.assignment_version,
                    c.task_id,c.step_id,c.visible_users_json::jsonb AS audience,
                    max(c.last_output_seq) OVER (PARTITION BY c.card_id) AS newest_seq,
@@ -172,7 +172,7 @@
             FROM fin_ex_wb_task_human_card_t c WHERE c.task_id = #{taskId} AND c.step_id = #{stepId}
         ), visible_cards AS (
             SELECT c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.card_url,c.data_json,c.creation_date,
-                   c.first_output_seq,c.handled_at,c.handled_by,c.result_summary, CASE
+                   c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.result_data_json, CASE
                 WHEN c.receipt_id IS NOT NULL THEN 'HANDLED'
                 WHEN c.action = 'REMOVE' THEN 'WITHDRAWN'
                 WHEN c.wait_event_id = #{currentWait,jdbcType=VARCHAR} AND c.last_output_seq = c.newest_seq

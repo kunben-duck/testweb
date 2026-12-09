@@ -20,13 +20,10 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /** Transaction-local derivation from durable Parts, never a second source of card state. */
 final class WorkbenchStepCards {
     static final String TYPE = "workbench.step_card";
-    private static final int MAX_DATA_TEXT_CODE_POINTS = 1000;
-    private static final Pattern STRICT_DATA_TEXT = Pattern.compile("[\\p{L}\\p{M}\\p{N} _.,()-]*");
     record Scope(String tenant, String taskId, String stepId, Task task, Step step) { }
     private record Revision(String operation, String agent, long assignment, long seq, ObjectNode payload) { }
     private final WorkbenchOutputReader reader;
@@ -108,7 +105,7 @@ final class WorkbenchStepCards {
             if (frame.has("cardUrl") && !trusted(WorkbenchTaskJson.text(frame, "cardUrl", 2048))) {
                 throw WorkbenchTaskJson.bad("cardUrl");
             }
-            validateHumanData(WorkbenchTaskJson.object(frame.get("data")), 0);
+            WorkbenchHumanCardData.validate(WorkbenchTaskJson.object(frame.get("data")), "data", relaxedWorkflowValidation);
         } else {
             if (!trusted(WorkbenchTaskJson.text(frame, "url", 2048))) throw WorkbenchTaskJson.bad("url");
         }
@@ -149,7 +146,8 @@ final class WorkbenchStepCards {
         for (String pair : raw.split("[&;]")) {
             String[] kv = pair.split("=", 2);
             String k = URLDecoder.decode(kv[0], StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
-            if (unsafeKey(k) || k.matches(".*(redirect|return_?to|callback|ticket|signature|session|bearer).*")) return false;
+            if (WorkbenchHumanCardData.unsafeKey(k)
+                    || k.matches(".*(redirect|return_?to|callback|ticket|signature|session|bearer).*")) return false;
             if (kv.length == 2 && unsafeUriText(URLDecoder.decode(kv[1], StandardCharsets.UTF_8))) return false;
         }
         return true;
@@ -160,28 +158,6 @@ final class WorkbenchStepCards {
         String s = input.toLowerCase(Locale.ROOT);
         return s.contains("\\") || s.contains("//") || s.contains("<") || s.contains(">")
                 || s.matches("(?s).*(javascript:|data:|%[a-f0-9]{2}|[\\p{Cntrl}]).*");
-    }
-
-    private void validateHumanData(JsonNode value, int depth) {
-        if (depth > 12) throw WorkbenchTaskJson.bad("data");
-        if (value.isContainerNode()) {
-            value.fieldNames().forEachRemaining(k -> {
-                String name = k.toLowerCase(Locale.ROOT);
-                if (!k.matches("[A-Za-z][A-Za-z0-9_]{0,63}") || unsafeKey(name)) throw WorkbenchTaskJson.bad("data");
-            });
-            value.forEach(item -> validateHumanData(item, depth + 1));
-        } else if (value.isTextual()) {
-            String text = value.textValue();
-            if (text.codePointCount(0, text.length()) > MAX_DATA_TEXT_CODE_POINTS
-                    || (!relaxedWorkflowValidation && !STRICT_DATA_TEXT.matcher(text).matches())) {
-                throw WorkbenchTaskJson.bad("data");
-            }
-        }
-    }
-
-    private static boolean unsafeKey(String k) {
-        return k.matches(".*(token|secret|password|credential|cookie|authorization|api_?key|url|href|script|html).*")
-                || k.startsWith("on") || Set.of("constructor", "prototype", "src", "style").contains(k);
     }
 
     ObjectNode project(String op, JsonNode input, String user) {

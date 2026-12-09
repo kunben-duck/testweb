@@ -196,8 +196,9 @@
 | `receiptId` | 是 | 产品实际办理成功后提供的稳定回执号，在同一任务内唯一。 |
 | `handledBy`、`handledAt` | 否 | 经产品核实的办理人 ID、含时区的 ISO 时间。缺少实际信息时省略。 |
 | `resultSummary` | 否 | 允许向此卡受众展示的非空白业务摘要，最多 1000 个字符。 |
+| `resultData` | 否 | 自定义 JSON 对象，字段含义由 Agent 与前端约定；可单独传或与摘要同传。允许 `{}`，不接受顶层 null、数组或标量。键名、嵌套深度、每个字符串的长度和联调文本规则与人工卡 `data` 相同；受现有批次字节上限限制。 |
 
-一条回执只办结一张卡。若准备结束等待，可在同一状态批先报逐卡回执，再报 `step.updated` 转回 RUNNING。仅恢复步骤状态不会产生任何一张卡的办理回执。选项的 `value` 由业务产品接收并记录。Agent 可在回执的 `resultSummary` 中填写“登记号一致，复核通过”，供历史卡展示。前端首次进入或断线后，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，用 `humanConfirmations.pending` 展示当前可办卡，用 `humanConfirmations.history.items` 展示授权的只读历史。两处的卡片对象均在顶层返回已传入的 `cardUrl`。历史仍按 `canHandle=false` 只读展示。办理结果由产品确认后用回执登记。
+一条回执只办结一张卡。若准备结束等待，可在同一状态批先报逐卡回执，再报 `step.updated` 转回 RUNNING。仅恢复步骤状态不会产生任何一张卡的办理回执。选项的 `value` 由业务产品接收并记录。Agent 可在回执的 `resultSummary` 中填写“登记号一致，复核通过”，供历史卡展示。前端首次进入或断线后，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，用 `humanConfirmations.pending` 展示当前可办卡，用 `humanConfirmations.history.items` 展示授权的只读历史。两处的卡片对象均在顶层返回已传入的 `cardUrl`。历史仍按 `canHandle=false` 只读展示。仅 `HANDLED` 项返回已上报的 `resultData`；省略或旧记录均无该字段。`displayData` 始终来自原卡。授权详情保留结果对象的字段、类型及数组顺序；通知不含结果。办理结果由产品确认后用回执登记。
 
 ### OUTPUT_FRAMES 执行过程概览
 
@@ -607,7 +608,8 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
         "receiptId": "receipt-J17-confirmed",
         "handledBy": "u-lin",
         "handledAt": "2026-12-31T07:30:00Z",
-        "resultSummary": "在途款登记号 J17 已核实"
+        "resultSummary": "在途款登记号 J17 已核实",
+        "resultData": {"selectedValue": "matched", "checks": [{"itemCode": "VAT", "passed": true}]}
       }
     },
     {
@@ -945,7 +947,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 每张卡的渲染地址 | `cardUrl` 可省略，传入时须为可信 HTTPS 地址。该字段与 `cardId` 同层；若放入 `data`，会触发展示数据校验。 |
 | 每张卡的受众与内容 | 严格模式下 `visibleUserIds` 必填，至少一人且均为当前责任人或参与人。联调模式只保留匹配的成员，无匹配不展示。`data` 必填，传业务展示对象。产品可在 `data.options` 中用 `value` 和 `label` 表示选项。 |
 | 等待轮 | 每轮进入 `WAITING_HUMAN` 的状态批 `eventId` 即该轮 `waitEventId`。当前轮补发或更新卡片时沿用原等待轮。 |
-| `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。省略 `handledAt` 时办理时间留空。 |
+| `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。`resultData` 仅接受供卡片受众查看的结果对象，形状或内容不合法返回 `400 INVALID_resultData`，超限返回 `413 BATCH_TOO_LARGE`。不得用新事件改写已办结果。省略 `handledAt` 时办理时间留空。 |
 
 ### 6.5　输出批与独立发卡
 

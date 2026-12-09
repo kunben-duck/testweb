@@ -109,6 +109,16 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     @Test
+    void cardResultDataUpgradeOnlyAddsANullableColumnAndItsComment() throws Exception {
+        String column = "fin_ex_wb_task_human_card_t.result_data_json";
+        String comment = statements(Files.readString(INSTALL)).stream()
+                .filter(sql -> sql.startsWith("COMMENT ON COLUMN " + column + " IS ")).findFirst().orElseThrow();
+        var upgrade = WORKBENCH_DB.resolve("incremental-20261209-workbench-card-result-data.sql");
+        assertThat(statements(Files.readString(upgrade))).containsExactly("BEGIN",
+                "ALTER TABLE fin_ex_wb_task_human_card_t ADD COLUMN IF NOT EXISTS result_data_json TEXT", comment, "COMMIT");
+    }
+
+    @Test
     void stepResultUrlUpgradeOnlyAddsANullableColumn() throws Exception {
         String column = "fin_ex_wb_task_step_t.result_url";
         String comment = statements(Files.readString(INSTALL)).stream()

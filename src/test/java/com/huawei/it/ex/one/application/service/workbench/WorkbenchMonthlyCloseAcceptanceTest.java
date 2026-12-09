@@ -125,6 +125,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                         assertThat(handled.required("cardUrl").textValue()).isEqualTo(INVOICE_CARD_URL);
                         assertThat(handled.required("canHandle").asBoolean()).isFalse();
                         assertThat(handled.required("resultSummary").asText()).isEqualTo("Invoice approved");
+                        assertThat(handled.has("resultData")).isFalse();
                         assertThat(handled.has("data")).isFalse();
                         ingress.sync(task, f.request("10").put("expectedTaskVersion", "4"));
                         var closed = confirmations(http);
@@ -400,6 +401,44 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         return receipt;
     }
 
+    @Test
+    void optionalResultDataIsValidatedBeforeHandlingAndPreservesAnExplicitEmptyObject() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            ingress.sync(task, inlineWait());
+            var receipt = invoiceReceipt("3");
+            var data = (ObjectNode) receipt.at("/changes/0/data");
+            data.remove("resultSummary");
+            var json = f.app.getBean(WorkbenchTaskJson.class);
+            var props = f.app.getBean(WorkbenchProperties.class);
+            for (String invalid : List.of("null", "[]", "42", "\"text\"", "{\"nested\":[{\"token\":3}]}",
+                    "{\"note\":\"**approved**\"}")) {
+                data.set("resultData", json.parse(invalid));
+                assertThatThrownBy(() -> ingress.sync(task, receipt)).hasMessage("INVALID_resultData");
+            }
+            props.setMaxBatchBytes(12);
+            data.putObject("resultData").put("a", "核通过");
+            assertThatThrownBy(() -> ingress.sync(task, receipt)).hasMessage("BATCH_TOO_LARGE");
+            data.putObject("resultData");
+            ingress.sync(task, receipt);
+            var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
+            var item = query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/history/items/0");
+            assertThat(item.required("resultData")).isEqualTo(json.object());
+            assertThat(item.has("resultSummary")).isFalse();
+
+            props.setRelaxedWorkflowValidation(true);
+            props.setMaxBatchBytes(1024);
+            receipt.put("eventId", "booked-voucher").put("expectedTaskVersion", "4");
+            data.put("cardId", "voucher-review").put("receiptId", "r-voucher");
+            data.putObject("resultData").put("password", "private");
+            assertThatThrownBy(() -> ingress.sync(task, receipt)).hasMessage("INVALID_resultData");
+            data.putObject("resultData").put("note", "**复核通过**\n");
+            ingress.sync(task, receipt);
+            assertThat(query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/history/items")
+                    .findValuesAsText("note")).containsExactly("**复核通过**\n");
+        }
+    }
+
     private void prepareRunningStep(WorkbenchMonthlyCloseFixture fixture) {
         f = fixture;
         ingress = f.app.getBean(WorkbenchTaskIngress.class);
@@ -447,16 +486,26 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                     .put("stepId", "s1").put("cardId", "invoice").put("waitEventId", "wait-1")
                     .put("receiptId", "receipt-17").put("handledAt", "2026-11-30T01:05:00Z")
                     .put("resultSummary", "Receipt J17");
+            var outcome = ((ObjectNode) handled.at("/changes/0/data")).putObject("resultData");
+            outcome.put("decision", "privateMatch").putArray("checks").add(17).add(false).addNull();
             var ack = ingress.sync(task, handled);
             assertThat(ingress.sync(task, handled)).isEqualTo(ack);
+            var altered = handled.deepCopy();
+            ((ObjectNode) altered.at("/changes/0/data/resultData")).put("decision", "other");
+            assertThatThrownBy(() -> ingress.sync(task, altered)).hasMessage("EVENT_CONFLICT");
+            assertThat(f.jdbc.queryForObject("SELECT changes_json FROM fin_ex_wb_task_event_t"
+                    + " WHERE task_id=? AND source_event_id='booked-17'", String.class, task))
+                    .contains("refresh").doesNotContain("privateMatch", "resultData");
             var current = confirmations(http);
             assertThat(current.path("pending").findValuesAsText("cardId")).containsExactly("voucher");
             assertThat(current.at("/history/items/0/cardId").asText()).isEqualTo("invoice");
             assertThat(current.at("/history/items/0/resultSummary").asText()).isEqualTo("Receipt J17");
+            assertThat(current.at("/history/items/0/resultData")).isEqualTo(outcome);
+            assertThat(current.at("/pending/0").has("resultData")).isFalse();
             assertThat(current.at("/history/items/0/canHandle").booleanValue()).isFalse();
             assertThat(current.at("/history/items/0").has("data")).isFalse();
             member.set(LIN);
-            assertThat(confirmations(http).toString()).doesNotContain("invoice", "voucher", "Receipt J17");
+            assertThat(confirmations(http).toString()).doesNotContain("invoice", "voucher", "Receipt J17", "privateMatch");
 
             member.set(ZHOU);
             ingress.sync(task, f.request("10").put("expectedTaskVersion", "4"));
@@ -493,7 +542,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         newCard.putArray("visibleUserIds").add(LIN.ownerUserId());
         narrow.putArray("frames").add(newCard).addObject().put("endFlag", true);
         ingress.sync(task, narrow);
-        assertThat(confirmations(http).toString()).contains("voucher").doesNotContain("invoice", "Receipt J17");
+        assertThat(confirmations(http).toString()).contains("voucher").doesNotContain("invoice", "Receipt J17", "privateMatch");
     }
 
     private void submitCards(String wait, String... ids) {

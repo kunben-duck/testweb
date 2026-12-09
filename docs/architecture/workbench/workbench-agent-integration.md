@@ -60,7 +60,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | group.upsert / group.removed | groupId，新增时 title、sortOrder；更新只传差异；删除只传 ID | 主责 |
 | step.upsert / step.removed | 新增必传 stepId、title、sortOrder、status；可带 description、groupId、执行方、计划等；移组/重排用已有 ID。补丁中的 description、statusDescription、summary、groupId、plannedStart、plannedEnd 均可显式 null 清空，缺失则不改。移除只传 stepId | 主责 |
 | step.updated | stepId 加 status/statusDescription/summary 等变化；进入或维持待人工时执行方可附 humanConfirmations，执行指派仅主责可更新 | 主责或该步当前执行方（仅业务状态/结果） |
-| step.card_handled | stepId、waitEventId、cardId、receiptId 关联一张已进入过等待轮次的卡。可附 handledBy、handledAt、resultSummary。该步有多张卡时逐张确认 | 当前指派代数内，该步骤明确列出的执行者 |
+| step.card_handled | stepId、waitEventId、cardId、receiptId 关联一张已进入过等待轮次的卡。可附 handledBy、handledAt、resultSummary、resultData。该步有多张卡时逐张确认 | 当前指派代数内，该步骤明确列出的执行者 |
 
 **状态事件号对整份任务唯一**：主责、协作 Agent、交接后的新主责共享命名空间，不按步骤或指派代数重置。建议新事件使用 UUID；不得使用创建事件保留的 `create:` 前缀。按 taskId 锁定任务后，同键同指纹返回原 ACK（200），同键异指纹返回 409，两者都不推进状态、不通知。未命中才按新批检查 expectedTaskVersion 等写入条件；事件顺序以服务端 taskVersion 为准，不按 eventId 排序。输出帧仍按操作和首帧号去重，不使用 eventId。
 
@@ -133,7 +133,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 以下为独立场景。假设 s1 正在 wait-1 等待，周复核可见的 card-a 和 card-b 均已生效，任务 V3/F5，close-lead 在 s1 当前执行名单中。先登记 card-a 的业务回执，card-b 仍可办理，步骤继续等待。
 
 ```json
-{"kind":"STATE_CHANGE","eventId":"confirm-card-a","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"3","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-1","cardId":"card-a","receiptId":"receipt-J17","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实"}}]}
+{"kind":"STATE_CHANGE","eventId":"confirm-card-a","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"3","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-1","cardId":"card-a","receiptId":"receipt-J17","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","resultData":{"decision":"matched","checks":[{"itemCode":"VAT","passed":true}]}}}]}
 ```
 
 HTTP 200。与原状态批使用相同的版本和事件游标语义。
@@ -142,7 +142,7 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 {"eventId":"confirm-card-a","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
 ```
 
-必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。缺少信息时省略该字段。私有表单和完整审批流水保留在业务产品。
+必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立；缺失则不存、不返回，`{}` 保留，显式 null、数组或标量返回 400 `INVALID_resultData`。嵌套键名、深度和文本沿用人工卡 `data` 的校验与联调开关，UTF-8 序列化字节不超过 `financeex.workbench.max-batch-bytes`。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
 
 最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 

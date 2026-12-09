@@ -64,9 +64,14 @@ def validate_confirmations(spec, schemas):
     validator.validate({**data, "pending": [{**pending, "cardUrl": renderer, "data": MARKDOWN_CARD_DATA}],
                         "history": {"items": [{**handled, "cardUrl": renderer}], "nextCursor": None}})
     assert pending["waitEventId"] == handled["waitEventId"] and pending["cardId"] != handled["cardId"]
-    closed = {k: v for k, v in handled.items() if k not in ("handledAt", "handledBy", "resultSummary")}
+    assert handled["resultData"]["checks"][0]["passed"] is True
+    assert not validator.is_valid({**data, "pending": [{**pending, "resultData": {}}]})
+    closed = {k: v for k, v in handled.items() if k not in ("handledAt", "handledBy", "resultSummary", "resultData")}
     for status in ("WITHDRAWN", "CLOSED_UNCONFIRMED"):
         validator.validate({**data, "history": {"items": [{**closed, "status": status}], "nextCursor": None}})
+        assert not validator.is_valid({**data, "history": {"items": [{**closed, "status": status, "resultData": {}}],
+                                                          "nextCursor": None}})
+    validator.validate({**data, "history": {"items": [{**closed, "status": "HANDLED"}], "nextCursor": None}})
     for bad in ({**handled, "cardUrl": "/relative"}, {**handled, "data": {}}, {**handled, "canHandle": True},
                 {**handled, "displayData": {"actionUrl": "https://example.invalid"}},
                 {**handled, "displayData": {"label": {"token": "secret"}}},
@@ -180,9 +185,11 @@ def validate_edition(path):
         receipt = {"stepId": "s.1", "waitEventId": "wait-1", "cardId": "same-card", "receiptId": "r1"}
         handled = "step.card_handled"
         change.validate({"type": handled, "data": receipt})
+        change.validate({"type": handled, "data": {**receipt, "resultData": {}}})
         change.validate({"type": handled, "data": {**receipt, "handledAt": "2026-12-07T01:02:03Z",
                         "handledBy": "reviewer", "resultSummary": "J17"}})
         invalid = [{k: v for k, v in receipt.items() if k != key} for key in receipt]
+        invalid.extend({**receipt, "resultData": value} for value in (None, [], 3, "text"))
         invalid.extend([{**receipt, "unexpected": 1}, {**receipt, "handledBy": None},
                         {**receipt, "resultSummary": " "}, {**receipt, "resultSummary": "x" * 1001}])
         if any(change.is_valid({"type": handled, "data": bad}) for bad in invalid):

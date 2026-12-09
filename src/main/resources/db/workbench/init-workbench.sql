@@ -271,6 +271,7 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_task_human_card_t (
     handled_by NVARCHAR2(128),
     handled_at TIMESTAMPTZ,
     result_summary NVARCHAR2(1000),
+    result_data_json TEXT,
     creation_date TIMESTAMPTZ NOT NULL,
     last_update_date TIMESTAMPTZ NOT NULL,
     card_url TEXT,
@@ -497,6 +498,7 @@ COMMENT ON COLUMN fin_ex_wb_task_human_card_t.receipt_event_id IS '接收回执�
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.handled_by IS '业务方核实的办理人 ID';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.handled_at IS '业务方核实的办理时间';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.result_summary IS '业务方提供的只读结果摘要';
+COMMENT ON COLUMN fin_ex_wb_task_human_card_t.result_data_json IS '业务方随办理回执提供的可选结构化结果，仅向卡片受众展示';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.creation_date IS '该卡实例首次写入时刻';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.last_update_date IS '最近卡面修订或办理回执的写入时刻';
 COMMENT ON COLUMN fin_ex_wb_task_human_card_t.card_url IS '最近完整卡面的可选 HTTPS 渲染地址';

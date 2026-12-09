@@ -78,6 +78,7 @@ final class WorkbenchConfirmationHistory {
             }
             if ("HANDLED".equals(row.get("card_status"))) {
                 text(result, row, "handled_by", "handledBy", "result_summary", "resultSummary");
+                if (row.get("result_data_json") instanceof String encoded) result.set("resultData", json.read(encoded));
                 if (row.get("handled_at") != null) result.put("handledAt", instant(row.get("handled_at")).toString());
             }
         }
