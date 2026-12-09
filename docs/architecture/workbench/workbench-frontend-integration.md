@@ -1,280 +1,736 @@
-# 工作台前端：HTTP、WS、SSE 与任务私聊
+# 智能工作台前端联调手册
 
-> 目标契约示例，不是运行记录。示例源：[详细设计与逐笔账本](workbench-task-redesign.md)。
+本手册面向 EX Web 和移动端。以“十一月月结账差复核”为例，从用户打开任务列表写到办理待办、回看结果和断线重连。所有请求、响应和推送示例都在本文内；示例 ID 和数据为联调用途，不是线上记录。路径相对于本环境的 ChatService 网关。GET 不传请求体；POST 使用 `Content-Type: application/json`。浏览器通过现有登录态访问，不在请求体、查询参数或 WS 消息里填写用户、租户或技能来获取权限。
 
-[前端 Swagger](../../openapi/workbench-frontend-v1.json) · [总 Swagger](../../openapi/workbench-tasks-v1.json) · [离线数据流](agent-task-dataflow.html)
+**先分清三个数据来源：** 任务详情告诉你“进行到哪里”；步骤过程告诉你“做过什么、我现在能办什么”；私聊 Run 只告诉你“这轮对话回答了什么”。WS/SSE 用于续接变化，刷新页面仍从 HTTP 快照起步。产品已受理表单、步骤输出结束、步骤完成、整单完成是四件不同的事。
 
-## 3. 用户接口：查什么、能看到什么
-
-以下路径中的 `{taskId}`、`{stepId}` 都是字符串。由前端向 ChatService 发起，复用对话实际选用的同一 `AuthContextProvider` Bean，无须实现工作台专用接口。普通 Provider 在 HTTP/SSE 请求或 WS 握手入口调用一次 `resolve()`；已接入 `resolveReactive()` 的 Provider 在 WebFlux 下仍使用订阅者上下文，取不到用户时不回退。浏览器的 `X-Tenant-Id`、自报 tenant/user、代理 Agent 凭据或 skillId 均不能提供或覆盖身份。缺少租户或用户时拒绝工作台访问（401）。默认开发 Provider 固定返回 `1111`，无法区分实际用户，生产必须接入真实登录身份。任务必须在该租户内、未删除，且用户是 owner 或当前参与人。个人会话额外按真实所有者过滤。无身份 401，无权/不存在统一不可见 404；已知可见任务但不允许的控制 403。GET 无请求体、不插访问行；成功 200，可重读。游标串绑定用户、任务、筛选和排序，不能在其他查询复用，非法 400；变更筛选从第一页开始。
-
-| 方法与完整路径 | 输入条件 | 响应及失败处理 |
+| 页面操作 | 前端调用 | 收到后做什么 |
 |---|---|---|
-| GET /v1/chat/tasks | relation=ALL（默认）/OWNER/PARTICIPANT，可选 status、appId（字符串，精确匹配）、登记的扩展 filter/search/sort，cursor，limit 默认 50、1..200 | items 和 nextCursor；在当前租户“我负责或参与”的范围内再按条件筛选，ALL 下去重。默认创建时间倒序、taskId 打破平局；未登记字段/排序报 400 |
-| GET /v1/chat/tasks/{taskId} | 可选 include=taskProcess，一致读任务、分组、有效步骤及业务版本 | 基线含 feedSeq、lastTaskOutputSeq、各步状态及 lastOutputSeq；不取步骤卡片或操作正文。需要任务级历史时可同一快照包含 taskProcess |
-| GET /v1/chat/tasks/{taskId}/process | cursor、limit 同上；按操作 startedAt、operationId 排序 | 本任务 TASK 操作、正文、Parts、lastOutputSeq、nextCursor；同一范围操作互不合并 |
-| GET /v1/chat/tasks/{taskId}/steps/{stepId}/process | cursor、limit；限定步骤归属 | 同一快照返回状态、stepVersion、当前等待轮次 waitEventId、摘要、分页操作及按用户授权过滤的 Parts、lastOutputSeq。同一步骤首次完成时有业务明细，则返回顶层 executionDetails，每页相同，不随 operations 分页；缺失时前端隐藏动作列表，不从正文推断。首次完成时提供的 `resultUrl` 同样在每页的步骤顶层返回，省略时隐藏结果链接。收到任务级完成通知后重读本接口，不从 WS/SSE 获得数组。即使无卡，执行过程仍可查看 |
-| GET /v1/chat/tasks/{taskId}/events | afterFeedSeq 必传（不含该条），limit 同上 | 返回统一任务 feed（不是只返回状态），nextAfterFeedSeq/hasMore；范围缺失 410，取新基线，不绕过缺口 |
-| GET /v1/chat/tasks/{taskId}/logs | cursor、limit 同上 | 可公开审计记录倒序分页；不返回私聊正文、凭据或未授权卡片业务参数 |
-| GET /v1/chat/tasks/{taskId}/sessions | cursor、limit 同上 | 当前用户自己的有效会话数组，绝不列出其他参与人的私聊 |
-| POST /v1/chat/tasks/{taskId}/sessions | JSON requestId（非空字符串，必填） | 新键新会话 201；同用户同任务同键 200 原关联；已有会话不阻止开另一私聊。失败回滚，不留孤立会话 |
-| POST /v1/chat/runs | 任务私聊用已有 sessionId、message；快捷操作附 workbenchAction 对象 | 原 Run 启动回执与原 Run topic；不是任务终态。原聊天起流、Stop、Resume 协议见[前端联调说明](../../frontend-integration.md) |
-| GET /v1/chat/tasks/{taskId}/events/stream | Accept: text/event-stream；scope=TASK 或 STEP；STEP 必传 stepId；afterSeq 或 Last-Event-ID | 一次请求只续一个 topic，200 流；详见 §4 |
+| 进入工作台 | `GET /v1/chat/tasks` | 展示当前用户负责或参与的任务 |
+| 打开任务 | `GET /v1/chat/tasks/{taskId}` | 展示字段、分组、步骤，保存任务订阅基线 `feedSeq` |
+| 看未归属步骤的输出 | `GET /v1/chat/tasks/{taskId}/process` | 按操作展示任务级正文和 Parts，不混入某一步 |
+| 展开步骤 / 读待办及已办 | `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process` | 普通执行过程常驻；需要卡片列表时加 `include=humanConfirmations` |
+| 收增量 / 回补 | `WS /v1/chat/ws`；`GET /v1/chat/tasks/{taskId}/events`；`GET /v1/chat/tasks/{taskId}/events/stream` | WS 为主；HTTP events 补任务 feed；SSE 可按相同范围和游标替代 WS |
+| 查看操作日志 | `GET /v1/chat/tasks/{taskId}/logs` | 展示谁在何时做了什么，不从日志恢复正文 |
+| 查看或新开我的任务私聊 | `GET` 或 `POST /v1/chat/tasks/{taskId}/sessions` | 取得自己的 `sessionId`，不会打开其他参与人的聊天 |
+| 追问或请求控制 | `POST /v1/chat/runs` | 用返回的 Run topic 展示回答；任务状态仍以任务通知或详情为准 |
 
-**列表和详情的读模型。** items 是列表摘要，不是把任务主表直接序列化；未提供的可选属性可以省略。两者都在任务对象顶层返回 appId 和 appName。同名但 appId 不同的应用不合并；不传 appId 只取消应用筛选，不扩大用户的可见范围。公开 Agent/Skill 展示名，不展示内部业务 ID；参与人与责任人只取业务授权所需身份。个人卡片的可见范围不是对卡片后端的业务授权。列表打开时读列表，可复用用户级“列表已变”提示重查；不要为了列表一次订阅每个任务。下面是事务 07 已提交、周复核看到的完整调用示例（未提供的可选值省略）。
+## 1. 打开列表和任务详情
 
-`GET /v1/chat/tasks?relation=PARTICIPANT&appId=finance&status=RUNNING&limit=50` → `200`：
+月结负责人是林会计（`u-lin`），参与人是周复核（`u-zhou`）。以下先用周的身份，只看财务应用中自己参与且在运行的任务：
+
+`GET /v1/chat/tasks?relation=PARTICIPANT&appId=finance&status=RUNNING&limit=50` → `200`
+
+<!-- wire: list -->
+```json
+{
+  "items": [
+    {
+      "taskId": "task_0123456789abcdef0123456789abcdef",
+      "title": "十一月月结账差复核",
+      "status": "RUNNING",
+      "owner": {
+        "id": "u-lin",
+        "name": "林会计"
+      },
+      "appId": "finance",
+      "appName": "财务工作台",
+      "progress": {
+        "completed": 0,
+        "total": 2
+      },
+      "responsibleAgent": {
+        "name": "月结主责"
+      },
+      "createdAt": "2026-11-30T01:01:00Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+| 查询参数 | 使用规则 |
+|---|---|
+| `relation` | 可省略，默认 `ALL`；`OWNER` 只查我负责的，`PARTICIPANT` 只查我参与的 |
+| `appId`、`status` | 均可省略；按稳定应用 ID 精确匹配，不按 `appName` 匹配。状态：`PENDING` 待启动、`RUNNING` 进行中、`WAITING_HUMAN` 待人工、`PAUSED` 暂停、`FAILED` 异常、`TERMINATED` 已终止、`COMPLETED` 完成；步骤另有 `SKIPPED` 跳过 |
+| `limit`、`cursor` | 普通列表页大小默认 50，范围 1–200。首次不传 cursor；下一页原样带上 `nextCursor` 并做 URL 编码，为 null 即到末页。换筛选、账号或排序从头查 |
+| 扩展筛选、搜索、排序 | 必须有 `appId` 且该应用已登记字段和能力。`field=currency&op=filter&value=CNY` 等价于 `filter.currency=CNY`；文本搜索可用 `search.memo=凭证`；排序如 `sort=amount&direction=desc`（`asc/desc`）。可选 `schemaVersion`。字段尚未登记时不要发，非法字段/类型返回 400 |
+
+进入某个任务后取快照。此时核差和备款并行，核差等人工，**整单仍是 RUNNING**。
+
+`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef` → `200`
+
+<!-- wire: detail -->
+```json
+{
+  "taskId": "task_0123456789abcdef0123456789abcdef",
+  "title": "十一月月结账差复核",
+  "status": "RUNNING",
+  "owner": {
+    "id": "u-lin",
+    "name": "林会计"
+  },
+  "appId": "finance",
+  "appName": "财务工作台",
+  "progress": {
+    "completed": 0,
+    "total": 2
+  },
+  "responsibleAgent": {
+    "name": "月结主责"
+  },
+  "createdAt": "2026-11-30T01:01:00Z",
+  "locale": "zh",
+  "creator": {
+    "type": "PRODUCT",
+    "id": "finance",
+    "name": "财务工作台"
+  },
+  "participants": [
+    {
+      "id": "u-zhou",
+      "name": "周复核"
+    }
+  ],
+  "collaboratingAgents": [
+    {
+      "name": "对账助手"
+    }
+  ],
+  "executingAgents": [
+    {
+      "name": "月结主责"
+    }
+  ],
+  "recommendedSkills": [],
+  "tags": [],
+  "extensions": {
+    "currency": "CNY"
+  },
+  "startedAt": "2026-11-30T01:03:00Z",
+  "elapsedSeconds": 240,
+  "taskVersion": "3",
+  "assignmentVersion": "1",
+  "feedSeq": "5",
+  "lastTaskOutputSeq": "2",
+  "groups": [
+    {
+      "groupId": "g1",
+      "title": "复核",
+      "sortOrder": 1,
+      "progress": {
+        "completed": 0,
+        "total": 2
+      }
+    }
+  ],
+  "steps": [
+    {
+      "stepId": "s1",
+      "groupId": "g1",
+      "title": "核差",
+      "sortOrder": 1,
+      "status": "WAITING_HUMAN",
+      "waitEventId": "wait-1",
+      "stepVersion": "2",
+      "startedAt": "2026-11-30T01:03:00Z",
+      "lastOutputSeq": "5",
+      "plannedStart": "2026-11-30T09:03",
+      "plannedEnd": "2026-11-30T09:59",
+      "remainingSeconds": 3120
+    },
+    {
+      "stepId": "s2",
+      "groupId": "g1",
+      "title": "备款",
+      "sortOrder": 2,
+      "status": "RUNNING",
+      "stepVersion": "1",
+      "startedAt": "2026-11-30T01:03:00Z",
+      "lastOutputSeq": "0"
+    }
+  ],
+  "currentStepIds": [
+    "s1",
+    "s2"
+  ],
+  "allowedActions": [],
+  "plannedStart": "2026-11-30T00:00",
+  "plannedEnd": "2026-11-30T23:59",
+  "remainingSeconds": 53520
+}
+```
+
+- `groups[].groupId` 与 `steps[].groupId` 关联；同组按 `sortOrder` 展示，`currentStepIds` 可有多个。`progress.completed/total` 是已完成数/当前计划步数，没有计划时不要画 0/0。`plannedStart/plannedEnd` 已是北京时间精确到分钟；带 `Z` 的实际时间戳再按客户端展示时区转换。
+- `allowedActions` 针对当前登录用户，不由前端按状态自行授予。可选的描述、完成时间、进度或扩展字段没有返回就不要编造。列表未返回的详情字段不是空值更新。
+- 需要一致读任务元数据和无步骤过程时用 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef?include=taskProcess`，从 `taskProcess` 读同一快照中的过程。否则独立分页。仅看列表无需给列表中的每个任务订阅。
+
+## 2. 展开执行过程与完成结果
+
+**任务级历史**，示例：Agent 在规划步骤前给出的回答。
+
+`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/process?limit=50` → `200`
+
+<!-- wire: taskProcess -->
+```json
+{
+  "scope": "TASK",
+  "operations": [
+    {
+      "operationId": "op-plan",
+      "status": "COMPLETED",
+      "content": "先核差，再登记。",
+      "startedAt": "2026-11-30T01:02:00Z",
+      "finishedAt": "2026-11-30T01:02:00Z",
+      "parts": [
+        {
+          "partOrder": 1,
+          "partType": "ANSWER",
+          "sourceType": "message.snapshot",
+          "contentText": "先核差，再登记。",
+          "title": "最终回答",
+          "status": "COMPLETED",
+          "channel": "answer",
+          "displayHint": "hidden",
+          "visible": false,
+          "payload": {
+            "content": "先核差，再登记。",
+            "serverTimestampMs": 1796000520000
+          }
+        }
+      ]
+    }
+  ],
+  "lastOutputSeq": "2",
+  "nextCursor": null
+}
+```
+
+**步骤级历史**，示例：核差步骤曾输出思考、业务卡和正文。展开步骤时先取该步快照，再订阅该步的 `lastOutputSeq` 之后的事件。
+
+`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/steps/s1/process?limit=50` → `200`
+
+<!-- wire: stepProcess -->
+```json
+{
+  "scope": "STEP",
+  "stepId": "s1",
+  "summary": null,
+  "operations": [
+    {
+      "operationId": "op-check",
+      "status": "COMPLETED",
+      "content": "差额 1,200 元。",
+      "startedAt": "2026-11-30T01:04:00Z",
+      "finishedAt": "2026-11-30T01:06:00Z",
+      "parts": [
+        {
+          "partOrder": 1,
+          "partType": "THINKING",
+          "sourceType": "think",
+          "contentText": "核对两份账表",
+          "title": "思考过程",
+          "status": "STREAMING",
+          "channel": "thinking",
+          "displayHint": "collapsible",
+          "visible": true,
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "think",
+            "type": "think",
+            "thinkTitle": "核对两份账表",
+            "serverTimestampMs": 1796000640000
+          }
+        },
+        {
+          "partOrder": 2,
+          "partType": "CARD",
+          "sourceType": "workbench.step_card",
+          "contentText": null,
+          "title": "账差明细",
+          "status": "COMPLETED",
+          "channel": "card",
+          "displayHint": "card",
+          "visible": true,
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "workbench.step_card",
+            "cardId": "case-page",
+            "purpose": "SAAS",
+            "action": "UPSERT",
+            "appId": "finance",
+            "url": "https://finance.example.invalid/cases/17",
+            "outputSeq": "3"
+          }
+        },
+        {
+          "partOrder": 3,
+          "partType": "CARD",
+          "sourceType": "workbench.step_card",
+          "contentText": null,
+          "title": "在途款复核",
+          "status": "COMPLETED",
+          "channel": "card",
+          "displayHint": "card",
+          "visible": true,
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "workbench.step_card",
+            "cardId": "transit-17",
+            "purpose": "HUMAN",
+            "action": "UPSERT",
+            "appId": "finance",
+            "cardType": "transit-review",
+            "data": {
+              "caseRef": "case-17"
+            },
+            "waitEventId": "wait-1",
+            "outputSeq": "4"
+          }
+        },
+        {
+          "partOrder": 4,
+          "partType": "ANSWER",
+          "sourceType": "message.snapshot",
+          "contentText": "差额 1,200 元。",
+          "title": "最终回答",
+          "status": "COMPLETED",
+          "channel": "answer",
+          "displayHint": "hidden",
+          "visible": false,
+          "payload": {
+            "content": "差额 1,200 元。",
+            "serverTimestampMs": 1796000760000
+          }
+        }
+      ]
+    }
+  ],
+  "lastOutputSeq": "5",
+  "nextCursor": null,
+  "status": "WAITING_HUMAN",
+  "stepVersion": "2",
+  "waitEventId": "wait-1"
+}
+```
+
+| 位置 | 展示规则 |
+|---|---|
+| `operations[]` | 一次操作一个 `operationId`；同一步可以有多次操作。`content` 是该操作累计正文；`parts` 按 `partOrder` 展示可见的思考、工具、引用和卡片。不要把隐藏的 `ANSWER` 正文快照与 `content` 重复渲染 |
+| `scope=STEP` 的摘要 | `summary` 是步骤摘要，不是最后一个操作的正文。`message.completed` 只结束一次操作；不能由此打勾步骤或整单 |
+| `purpose=SAAS` 的过程卡 | 按本步骤的 `cardId`、数值型顺序的 `outputSeq` 处理：`UPSERT` 完整替换卡，`REMOVE` 撤下它。只打开本次授权响应里有效的应用入口。不要因后一条普通正文而删卡，也不要从已失权的本地缓存恢复链接 |
+| `executionDetails` 与 `resultUrl` | 完成步骤可有逐动作列表（`title` 必有，`result` 可省）和独立的结果链接。两者都不是实时流的必填字段。收到完成通知后重读**步骤过程**；缺哪个就隐藏哪个，不从摘要提取 URL |
+| `cursor` / `nextCursor` | 按操作分页，不是按 Part 翻页。页内没看到某卡不代表已撤卡。换步骤重置游标；合并多页时不要让较旧的状态或水位覆盖较新的快照 |
+
+以下是两个独立的已完成步骤响应。相同读取方式：`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/steps/s-review/process`。即使没有流式操作，前端仍能展示动作列表或打开结果页。
+
+只有执行明细和摘要：
+
+<!-- wire: completedStepProcess -->
+```json
+{
+  "scope": "STEP",
+  "stepId": "s-review",
+  "status": "COMPLETED",
+  "stepVersion": "2",
+  "summary": "凭证已复核",
+  "executionDetails": [
+    {
+      "title": "查询凭证"
+    },
+    {
+      "title": "复核",
+      "result": "账实相符"
+    }
+  ],
+  "operations": [],
+  "lastOutputSeq": "0",
+  "nextCursor": null
+}
+```
+
+只有结果链接和摘要：
+
+<!-- wire: stepProcessWithResult -->
+```json
+{
+  "scope": "STEP",
+  "stepId": "s-review",
+  "status": "COMPLETED",
+  "stepVersion": "2",
+  "summary": "凭证已复核",
+  "resultUrl": "https://finance.example.invalid/reviews/J17",
+  "operations": [],
+  "lastOutputSeq": "0",
+  "nextCursor": null
+}
+```
+
+## 3. 人工处理：从收到卡到回看结果
+
+下面用独立联调场景演示同一张 J17 卡的完整生命周期。核差步骤为 `s-check`，当前登录人林会计在该卡的可见范围内。卡由 Agent 随步骤更新带入，这类卡不要求先有操作正文，因此示例的 `operations` 可以为空。
+
+**办理前：取当前待办。** 浏览器调用：
+
+`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/steps/s-check/process?include=humanConfirmations&confirmationLimit=20` → `200`
 
 ```json
-{"items":[{"taskId":"task_0123456789abcdef0123456789abcdef","title":"十一月月结账差复核","status":"RUNNING","owner":{"id":"u-lin","name":"林会计"},"appId":"finance","appName":"财务工作台","progress":{"completed":0,"total":2},"responsibleAgent":{"name":"月结主责"},"createdAt":"2026-11-30T01:01:00Z"}],"nextCursor":null}
+{
+  "scope": "STEP",
+  "stepId": "s-check",
+  "status": "WAITING_HUMAN",
+  "stepVersion": "4",
+  "waitEventId": "evt-step-wait",
+  "summary": null,
+  "operations": [],
+  "lastOutputSeq": "2",
+  "nextCursor": null,
+  "humanConfirmations": {
+    "pending": [{
+      "cardId": "transit-review-J17",
+      "waitEventId": "evt-step-wait",
+      "appId": "finance",
+      "cardType": "transitReview",
+      "cardUrl": "https://finance.example.invalid/cards/transit-review",
+      "title": "核实在途款登记号",
+      "status": "PENDING",
+      "canHandle": true,
+      "createdAt": "2026-12-31T07:20:00Z",
+      "data": {
+        "caseRef": "J17",
+        "prompt": "请核实在途款登记号",
+        "options": [
+          {"value": "matched", "label": "登记号一致"},
+          {"value": "need_voucher", "label": "退回补充凭证"}
+        ]
+      }
+    }],
+    "history": {"items": [], "nextCursor": null}
+  }
+}
 ```
 
-`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef` → `200`：
+`data` 是该卡最新的、授权用户可读的业务 JSON 对象，不是固定问卷 DTO。这里 `options[].label` 用来显示，`value` 才是财务产品识别的选项值；换一家产品不一定有 `options`。按 `appId/cardType` 选渲染器，`cardUrl` 可省略。保留换行、数组顺序和布尔值；未知卡型给出安全的只读提示，不执行自定义 HTML/脚本。用 `taskId + stepId + waitEventId + cardId` 标识一次待办；同一轮同卡刷新时替换，不新增第二张。
+
+**用户选择“登记号一致”。** 打开最新产品办理组件，由财务产品接收 `matched`、校验登录用户和业务权限、幂等保存，再由 Agent 同步回执。ChatService 前端没有通用的“提交卡片答案”接口，不要向 `/sync`、`/actions` 或聊天问卷发这个选项。产品地址和提交字段由该产品约定。产品返回成功后可显示“已提交，等待确认”并防止双击，但不能据此造一条历史、标记步骤完成或推断其他待办也已办。
+
+**在线收到什么？** 若 Agent 在同批既回报卡已办又恢复步骤，任务 topic 收到下面的公开通知；`objectId` 指向步骤，不是卡号。通知没有 `resultData`，也不会给任务所有成员广播答案：
 
 ```json
-{"taskId":"task_0123456789abcdef0123456789abcdef","title":"十一月月结账差复核","status":"RUNNING","owner":{"id":"u-lin","name":"林会计"},"appId":"finance","appName":"财务工作台","progress":{"completed":0,"total":2},"responsibleAgent":{"name":"月结主责"},"createdAt":"2026-11-30T01:01:00Z","locale":"zh","creator":{"type":"PRODUCT","id":"finance","name":"财务工作台"},"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"name":"对账助手"}],"executingAgents":[{"name":"月结主责"}],"recommendedSkills":[],"tags":[],"extensions":{"currency":"CNY"},"startedAt":"2026-11-30T01:03:00Z","elapsedSeconds":240,"taskVersion":"3","assignmentVersion":"1","feedSeq":"5","lastTaskOutputSeq":"2","groups":[{"groupId":"g1","title":"复核","sortOrder":1,"progress":{"completed":0,"total":2}}],"steps":[{"stepId":"s1","groupId":"g1","title":"核差","sortOrder":1,"status":"WAITING_HUMAN","waitEventId":"wait-1","stepVersion":"2","startedAt":"2026-11-30T01:03:00Z","lastOutputSeq":"5","plannedStart":"2026-11-30T09:03","plannedEnd":"2026-11-30T09:59","remainingSeconds":3120},{"stepId":"s2","groupId":"g1","title":"备款","sortOrder":2,"status":"RUNNING","stepVersion":"1","startedAt":"2026-11-30T01:03:00Z","lastOutputSeq":"0"}],"currentStepIds":["s1","s2"],"allowedActions":[],"plannedStart":"2026-11-30T00:00","plannedEnd":"2026-11-30T23:59","remainingSeconds":53520}
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "offset": "11",
+  "details": {"event": {
+    "kind": "STATE_CHANGE",
+    "taskVersion": "11",
+    "changes": [
+      {"type": "step.card_handled", "objectId": "s-check", "refresh": true},
+      {"type": "step.updated", "objectId": "s-check", "data": {"status": "RUNNING"}, "refresh": true}
+    ]
+  }}
+}
 ```
 
-`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/process?limit=50` → `200`：
+**办理后：重读同一个 GET。** 步骤恢复运行；这次只发生业务变化，没有新的步骤输出，`lastOutputSeq` 可以保持不变。
 
 ```json
-{"scope":"TASK","operations":[{"operationId":"op-plan","status":"COMPLETED","content":"先核差，再登记。","startedAt":"2026-11-30T01:02:00Z","finishedAt":"2026-11-30T01:02:00Z","parts":[{"partOrder":1,"partType":"ANSWER","sourceType":"message.snapshot","contentText":"先核差，再登记。","title":"最终回答","status":"COMPLETED","channel":"answer","displayHint":"hidden","visible":false,"payload":{"content":"先核差，再登记。","serverTimestampMs":1796000520000}}]}],"lastOutputSeq":"2","nextCursor":null}
+{
+  "scope": "STEP",
+  "stepId": "s-check",
+  "status": "RUNNING",
+  "stepVersion": "5",
+  "summary": null,
+  "operations": [],
+  "lastOutputSeq": "2",
+  "nextCursor": null,
+  "humanConfirmations": {
+    "pending": [],
+    "history": {
+      "items": [{
+        "cardId": "transit-review-J17",
+        "waitEventId": "evt-step-wait",
+        "appId": "finance",
+        "cardType": "transitReview",
+        "cardUrl": "https://finance.example.invalid/cards/transit-review",
+        "title": "核实在途款登记号",
+        "status": "HANDLED",
+        "canHandle": false,
+        "createdAt": "2026-12-31T07:20:00Z",
+        "displayData": {"caseRef": "J17", "prompt": "请核实在途款登记号"},
+        "handledBy": "u-lin",
+        "handledAt": "2026-12-31T07:30:00Z",
+        "resultSummary": "在途款登记号 J17 已核实",
+        "resultData": {
+          "selectedValue": "matched",
+          "selectedLabel": "登记号一致",
+          "checks": [{"itemCode": "VAT", "passed": true}]
+        }
+      }],
+      "nextCursor": null
+    }
+  }
+}
 ```
 
-`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/steps/s1/process?limit=50` → `200`：
+| 前端读取路径 | 含义与兼容处理 |
+|---|---|
+| `pending[].data` | 当前卡的业务输入/展示配置，不是用户答案。仅在当前等待轮次匹配且 `canHandle=true` 时启用办理入口 |
+| `history.items[].displayData` | **原卡的展示摘录**，仅复制原卡顶层 `caseRef/label/description/text/summary/amount/currency/prompt` 中的字符串、数字和布尔值；不是完整 `data`，不含选项数组 |
+| `history.items[].resultSummary` | Agent 提供的可选办理摘要。可以只有这一句，也可以没有；不是步骤的 `summary` |
+| `history.items[].resultData` | **办理结果对象**，不是把原卡 `data` 搬过来。仅已办且 Agent 确实上报时原样保留 JSON 结构、嵌套、类型和数组顺序。它已经是对象，不用再 `JSON.parse`。没上报（含旧记录）则省略；明确上报 `{}` 则为 `{}`。不从摘要解析结果，不由结构化结果拼造摘要 |
+| `history.items[].status` | `HANDLED` 已收到业务回执；`WITHDRAWN` 已撤回；`CLOSED_UNCONFIRMED` 办理入口已关闭但无确认回执。后两种不要写成“办理成功”。所有历史项只读，`canHandle=false`；未提供办理人或办理时间时不推测 |
 
+**同一步可能同时有待办和已办。** 以下为多卡场景的一整页 HTTP 响应：用户还能办理卡 B，已办卡 A 的结构化结果可展开，不能因 A 办完而关闭整个步骤。
+
+<!-- wire: multipleCards -->
 ```json
-{"scope":"STEP","stepId":"s1","summary":null,"operations":[{"operationId":"op-check","status":"COMPLETED","content":"差额 1,200 元。","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:06:00Z","parts":[{"partOrder":1,"partType":"THINKING","sourceType":"think","contentText":"核对两份账表","title":"思考过程","status":"STREAMING","channel":"thinking","displayHint":"collapsible","visible":true,"payload":{"source":"domain-agent","sourceType":"think","type":"think","thinkTitle":"核对两份账表","serverTimestampMs":1796000640000}},{"partOrder":2,"partType":"CARD","sourceType":"workbench.step_card","contentText":null,"title":"账差明细","status":"COMPLETED","channel":"card","displayHint":"card","visible":true,"payload":{"source":"domain-agent","sourceType":"workbench.step_card","cardId":"case-page","purpose":"SAAS","action":"UPSERT","appId":"finance","url":"https://finance.example.invalid/cases/17","outputSeq":"3"}},{"partOrder":3,"partType":"CARD","sourceType":"workbench.step_card","contentText":null,"title":"在途款复核","status":"COMPLETED","channel":"card","displayHint":"card","visible":true,"payload":{"source":"domain-agent","sourceType":"workbench.step_card","cardId":"transit-17","purpose":"HUMAN","action":"UPSERT","appId":"finance","cardType":"transit-review","data":{"caseRef":"case-17"},"waitEventId":"wait-1","outputSeq":"4"}},{"partOrder":4,"partType":"ANSWER","sourceType":"message.snapshot","contentText":"差额 1,200 元。","title":"最终回答","status":"COMPLETED","channel":"answer","displayHint":"hidden","visible":false,"payload":{"content":"差额 1,200 元。","serverTimestampMs":1796000760000}}]}],"lastOutputSeq":"5","nextCursor":null,"status":"WAITING_HUMAN","stepVersion":"2","waitEventId":"wait-1"}
+{
+  "scope": "STEP",
+  "stepId": "s1",
+  "status": "WAITING_HUMAN",
+  "stepVersion": "3",
+  "summary": null,
+  "waitEventId": "wait-1",
+  "lastOutputSeq": "4",
+  "operations": [
+    {
+      "operationId": "op-a",
+      "status": "COMPLETED",
+      "content": "登记第一笔在途款",
+      "startedAt": "2026-11-30T01:04:00Z",
+      "finishedAt": "2026-11-30T01:05:00Z",
+      "parts": []
+    }
+  ],
+  "nextCursor": "opaque-operation-cursor",
+  "humanConfirmations": {
+    "pending": [
+      {
+        "cardId": "card-b",
+        "waitEventId": "wait-1",
+        "appId": "finance",
+        "cardType": "transit-review",
+        "title": "复核第二笔在途款",
+        "status": "PENDING",
+        "canHandle": true,
+        "createdAt": "2026-11-30T01:06:00Z",
+        "data": {
+          "caseRef": "case-18"
+        }
+      }
+    ],
+    "history": {
+      "items": [
+        {
+          "cardId": "card-a",
+          "waitEventId": "wait-1",
+          "appId": "finance",
+          "cardType": "transit-review",
+          "title": "复核第一笔在途款",
+          "status": "HANDLED",
+          "canHandle": false,
+          "createdAt": "2026-11-30T01:04:00Z",
+          "handledAt": "2026-11-30T01:09:00Z",
+          "resultSummary": "登记号 J17 已核实",
+          "resultData": {
+            "decision": "matched",
+            "checks": [
+              {
+                "itemCode": "VAT",
+                "passed": true
+              }
+            ]
+          },
+          "displayData": {
+            "caseRef": "case-17"
+          }
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}
 ```
 
-**步骤完成后的业务动作（独立示例）。** 即使没有流式操作，Agent 上报的动作也独立存在。前端在步骤详情按数组顺序展示一次，result 缺失就只显示标题。没有 executionDetails 时不展示动作列表；不改变原摘要、正文和 Parts。
+`cursor/limit` 只翻 `operations`；`confirmationCursor/confirmationLimit` 只翻 `humanConfirmations.history.items`，二者的 nextCursor 不通用。历史默认 50 条，允许 1–200；翻历史时**继续带** `include=humanConfirmations` 和上页 `history.nextCursor`，如 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/steps/s1/process?include=humanConfirmations&confirmationLimit=20&confirmationCursor=ENCODED_CURSOR`（替换成真实响应游标）。`pending` 不受历史分页限制；刷新、受众或步骤变化使旧游标无效时从历史第一页重读。不加 include 不返回 `humanConfirmations`，不能据此断言任务没有待办。
 
+## 4. 在线看变化，断线后接着看
+
+**游标按用途收存。** 前端以登录用户和完整 topic 分开保存十进制字符串，不转 JS `Number` 丢精度（需比较时用 `BigInt`，不要按字典序比较）。
+
+| 名称 | 取自哪里 | 用在哪里 |
+|---|---|---|
+| `feedSeq` | 任务详情快照/任务 topic 信封 `offset` | `task:{taskId}` 的续订位置，业务变化和不归属步骤的输出共用它 |
+| `lastOutputSeq` | 步骤过程快照；同一步所有操作共用 | `task:{taskId}:step:{stepId}` 的续订位置；**不用任务详情的 feedSeq 当步骤游标** |
+| `lastTaskOutputSeq` | 任务详情，或任务级过程的 `lastOutputSeq` | 表示任务级展示输出的水位，不是任务 topic 的续订位置 |
+| `taskVersion` / `stepVersion` | 任务/步骤的业务快照 | 判断状态快照和控制请求版本；输出增量不一定改变业务版本 |
+| `assignmentVersion` | 当前主责指派版本 | 标识责任交接，不用来分页或订阅；原始输入 `frameNo` 是 Agent 内部协议，前端不用 |
+| Run `sequence` / `firstSeq` | 私聊 Run 启动和输出 | 只恢复自己的对话，不与任一工作台游标互换 |
+
+**建立连接。** 在已有登录态下打开 `/v1/chat/ws`，同一物理连接可承载多个订阅。没有必要为每一步新建连接。
+
+前端发送：
 ```json
-{"scope":"STEP","stepId":"s-review","status":"COMPLETED","stepVersion":"2","summary":"凭证已复核","executionDetails":[{"title":"查询凭证"},{"title":"复核","result":"账实相符"}],"operations":[],"lastOutputSeq":"0","nextCursor":null}
+{"id":"connect-wb","type":"connect","presence":"foreground"}
 ```
 
-上例没有结果链接。对于[提供结果链接的完成回调](workbench-task-redesign.md#step-result-url)，同一 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process` 返回下面的 JSON，无须额外的查询参数。
-
+收到：
 ```json
-{"scope":"STEP","stepId":"s-review","status":"COMPLETED","stepVersion":"2","summary":"凭证已复核","resultUrl":"https://finance.example.invalid/reviews/J17","operations":[],"lastOutputSeq":"0","nextCursor":null}
+{"id":"connect-wb","type":"reply","reply":{"type":"connect","connectionId":"conn-example","presence":"foreground"}}
 ```
 
-`resultUrl` 和 `summary`、`executionDetails`、按需查询的 `humanConfirmations` 同属步骤顶层，跨操作分页只展示一次。有链接时显示“查看步骤结果”，缺少该字段时隐藏入口。
+**任务订阅。** 以下从月结刚创建时的快照 `feedSeq="1"` 回放；若实际读到的是等待阶段的 `"5"`，应直接从 `"5"` 开始。`afterSeq` 不含该条；`reply` 只确认订阅，不是数据。
 
-**如何从执行过程得到当前页签：**
-
-1. **确定最新版。** 前端从空集合开始，取完同一快照的所有授权过程页，再应用实时增量；在本任务、本步骤内跨操作按十进制 outputSeq 数值排序、去重。同一 cardId 的 UPSERT 完整替换，REMOVE 撤下；不能因重放、分页或旧响应而复活。正文、其他卡和 message.completed 不撤卡。
-2. **决定是否能办。** 有可见的有效 SaaS 卡才显示 SaaS 页签。人工页签还要求当前步骤为 WAITING_HUMAN，且卡片 waitEventId 匹配该步最近一次**实际进入**此状态的已提交事件（从任务事件的 source_event_id 和该步状态迁移取得，不以最新 taskVersion 代替）。同状态补充说明不重开等待。卡先到，只作待生效描述；状态先到，只显示“待人工”，不造空表单。步骤详情以 [humanConfirmations.pending](workbench-task-redesign.md#human-confirmations) 中的可办理卡为准，同一轮已办卡进入只读历史。产品侧收到提交时再校验登录用户、业务权限、本轮待办有效性及幂等。办理成功后由执行 Agent 上报回执，需要推进步骤时再提交 step.updated。
-3. **失效与回顾。** 离开本轮等待即关闭人工入口；再次待人工必须有新轮次的卡。步骤移出/终态、执行授权或指派变化后禁用旧入口再取新过程。成员失权立即清缓存；不能用旧正文、卡片或历史 offset 重新办理。
-4. **刷新不依赖流仍在线。** 默认过程只提供经授权过滤的 Parts。使用 `include=humanConfirmations` 时，服务端还返回当前待办和只读历史。刷新时丢弃本地旧集合，重取授权快照，再从对应水位续订。waitEventId 仅在本步当前等待时提供，由最近一次真实进入等待的事件推导，不新增列。
-
-`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events?afterFeedSeq=4&limit=50` → `200`：
-
+客户端订阅：
+<!-- wire: ws0 -->
 ```json
-{"items":[{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"5","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"3","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"WAITING_HUMAN","waitEventId":"wait-1"}}]}}}],"nextAfterFeedSeq":"5","hasMore":false}
+{
+  "id": "sub-main",
+  "type": "subscribe",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "afterSeq": "1"
+}
 ```
 
-`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/logs?limit=1` → `200`：
-
+服务端确认：
+<!-- wire: ws1 -->
 ```json
-{"items":[{"auditId":"audit_007","actorType":"AGENT","actorName":"月结主责","objectType":"TASK","objectId":"task_0123456789abcdef0123456789abcdef","action":"APPLY_CHANGES","outcome":"APPLIED","occurredAt":"2026-11-30T01:07:00Z"}],"nextCursor":"opaque-log-page-2"}
+{
+  "id": "sub-main",
+  "type": "reply",
+  "reply": {
+    "type": "subscribe",
+    "topicId": "task:task_0123456789abcdef0123456789abcdef"
+  }
+}
 ```
 
-打开会话：`POST /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/sessions`，请求与 201 分别如下；同键重试 200，同一 sessionId。
-
+随后连续收到 F2、F3、F4。前两条是无步骤的正文与输出结束；第三条才是新增分组和两个步骤的业务变化：
+<!-- wire: ws2 -->
 ```json
-{"requestId":"open-zhou-1"}
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "offset": "2",
+  "details": {
+    "event": {
+      "kind": "TASK_OUTPUT",
+      "operationId": "op-plan",
+      "outputSeq": "1",
+      "type": "message.delta",
+      "payload": {
+        "sourceType": "domain-agent-content",
+        "delta": "先核差，再登记。"
+      }
+    }
+  }
+}
 ```
 
+<!-- wire: ws3 -->
 ```json
-{"sessionId":"session_00000000000000000000000000000031","taskId":"task_0123456789abcdef0123456789abcdef","relationType":"PERSONAL"}
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "offset": "3",
+  "details": {
+    "event": {
+      "kind": "TASK_OUTPUT",
+      "operationId": "op-plan",
+      "outputSeq": "2",
+      "type": "message.completed",
+      "payload": {
+        "status": "MESSAGE_COMPLETED",
+        "sourceType": "domain-agent-end"
+      }
+    }
+  }
+}
 ```
-`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/sessions?limit=50` → `200`：
 
+<!-- wire: ws4 -->
 ```json
-{"items":[{"sessionId":"session_00000000000000000000000000000031","taskId":"task_0123456789abcdef0123456789abcdef","relationType":"PERSONAL"}],"nextCursor":null}
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "offset": "4",
+  "details": {
+    "event": {
+      "kind": "STATE_CHANGE",
+      "taskVersion": "2",
+      "changes": [
+        {
+          "type": "task.updated",
+          "objectId": "task_0123456789abcdef0123456789abcdef",
+          "data": {
+            "status": "RUNNING"
+          },
+          "refresh": true
+        },
+        {
+          "type": "group.upsert",
+          "objectId": "g1",
+          "data": {
+            "groupId": "g1",
+            "title": "复核",
+            "sortOrder": 1
+          }
+        },
+        {
+          "type": "step.upsert",
+          "objectId": "s1",
+          "data": {
+            "groupId": "g1",
+            "title": "核差",
+            "sortOrder": 1,
+            "status": "RUNNING"
+          },
+          "refresh": true
+        },
+        {
+          "type": "step.upsert",
+          "objectId": "s2",
+          "data": {
+            "groupId": "g1",
+            "title": "备款",
+            "sortOrder": 2,
+            "status": "RUNNING"
+          },
+          "refresh": true
+        }
+      ]
+    }
+  }
+}
 ```
 
-**普通追问（事务 08 之后的旁路，不改变月结版本）。** `POST /v1/chat/runs` 请求与启动回执：
-
+**步骤订阅。** 建立 s1 时该步快照为 0；步骤已开始有输出则用实际快照值。
+<!-- wire: ws5 -->
 ```json
-{"sessionId":"session_00000000000000000000000000000031","message":"为什么核差步骤要人工确认？"}
+{
+  "id": "sub-step",
+  "type": "subscribe",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+  "afterSeq": "0"
+}
 ```
 
+<!-- wire: ws6 -->
 ```json
-{"runId":"run_00000000000000000000000000000041","sessionId":"session_00000000000000000000000000000031","userMessageId":"msg_user_00000000000000000000000000000041","firstSeq":12001,"createdAt":"2026-11-30T01:08:10Z","streamTopicId":"chat-run-run_00000000000000000000000000000041"}
-```
-按会话找可信任务关联，再选当前主责；不是调用参与人看到的任意技能。对话生成的私有 user/assistant 消息和 Run 事件沿用原有聊天表，不写工作台输出表。撤权、交接或任务归属失效须在发送前重新核实。无法找到租户映射时明确拒绝发给 Agent，不回退 Intent。
-
-**快捷控制**的完整 START 示例见后面的独立 CHAT 分支。workbenchAction={action,requestId,expectedTaskVersion} 均必填；动作 START/PAUSE/RESUME/TERMINATE/DELETE，START 仅 PENDING，PAUSE 仅 RUNNING，RESUME 仅 PAUSED，TERMINATE 仅非终态，DELETE 仅 COMPLETED/TERMINATED。仅当前责任人可请求。终止/删除须经服务端确认的用户意图；自然语言猜测不能作为授权。快捷点击和自然语言确认复用同一受控入口，经校验才生成携带可信上下文的 Run；Agent 端也必须验证控制上下文，不能因参与人自由输入“终止任务”而执行。DELETE 的 Agent 回报须引用原受权 requestId（task.deleted.data.requestId），服务端核对任务、操作者、动作、指派和有效期。改变权限/状态/指派后旧请求不放行。Run 准入失败、版本冲突、技能缺失均不发下游；未知是否已执行时按 requestId 查已有 Run/日志，不因重连自动重发。
-
-### 同时展示可办理卡和已办历史
-
-打开步骤详情使用 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。按步骤展示 `humanConfirmations.pending` 和 `humanConfirmations.history.items`。两组卡片的 `cardUrl` 均为可选顶层字段，省略时按 `cardType` 默认渲染。办理资格以 `canHandle` 为准。待办卡的 `data` 和授权步骤事件的 `runtime.card` 载荷中保留原始字符串，包括换行和 Markdown 格式。`displayData` 来自原卡；只有 `HANDLED` 项可以另外返回 Agent 上报的 `resultSummary` 和 `resultData`。两者都可省略，不合并、不互相推导；结构化结果保留 JSON 类型、嵌套和数组顺序。省略 `include` 时保留原过程响应。
-
-以下接上文同轮两张卡的例子。操作分页选取一条已结束的操作，卡片集合跨本步骤所有操作查询。即使旧操作的 Parts 中没有已办卡，仍可回看本轮已核实的登记号。
-
-```json
-{"scope":"STEP","stepId":"s1","status":"WAITING_HUMAN","stepVersion":"3","summary":null,"waitEventId":"wait-1","lastOutputSeq":"4","operations":[{"operationId":"op-a","status":"COMPLETED","content":"登记第一笔在途款","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:05:00Z","parts":[]}],"nextCursor":"opaque-operation-cursor","humanConfirmations":{"pending":[{"cardId":"card-b","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第二笔在途款","status":"PENDING","canHandle":true,"createdAt":"2026-11-30T01:06:00Z","data":{"caseRef":"case-18"}}],"history":{"items":[{"cardId":"card-a","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第一笔在途款","status":"HANDLED","canHandle":false,"createdAt":"2026-11-30T01:04:00Z","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","resultData":{"decision":"matched","checks":[{"itemCode":"VAT","passed":true}]},"displayData":{"caseRef":"case-17"}}],"nextCursor":null}}}
+{
+  "id": "sub-step",
+  "type": "reply",
+  "reply": {
+    "type": "subscribe",
+    "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1"
+  }
+}
 ```
 
-当前可办卡需同时满足当前任务可见、卡片受众可见、执行指派有效、等待轮次匹配、未办结、未撤回。前端仅对 pending 中 `canHandle=true` 的卡启用产品办理组件；业务提交时产品再校验权限与重复办理。历史按轮次和卡号区分，同轮重复更新卡面只展示一项。所有历史项只读，可展示授权的 `displayData`；办理摘要和结构化结果仅随已办项返回。`HANDLED` 有业务回执，`WITHDRAWN` 表示已撤回，`CLOSED_UNCONFIRMED` 表示该卡已无法办理且没有办理回执（包括等待结束或执行授权变更）。旧任务只能依据已有卡片和状态事件还原，不能据此推断办理人或时间。
+下面是周复核获准看见的 s1 完整展示序列（每块是一帧）。S1–S5 来自第一次操作，S6–S7 是办理后继续执行的新操作；换操作不重置步骤游标。按 `operationId` 分段、`message.delta` 追加正文、`message.snapshot` 替换该操作正文。`runtime.thinking/tool/progress/card/reference/agent` 按类型展示；`message.completed` 不结束步骤。
 
-随步骤进入待人工一起提交的卡片使用相同的读取方式。任务 topic 的 `STATE_CHANGE` 指出受影响的步骤并提示刷新，实际进入等待时会带上状态和 waitEventId。打开步骤的前端从 `task:{taskId}:step:{stepId}` 接收 `STEP_OUTPUT`，授权用户在 `runtime.card` 的 `payload.data` 中取得办理选项，在 `payload.cardUrl` 中取得可选的渲染地址。任务成员如果不在卡片受众中，只收到该步骤相同 offset 的 `refresh:true` 提示。首次打开、重连或收到刷新提示时，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`；当前用户可办理的卡在 `humanConfirmations.pending`，逐卡回执后在 `humanConfirmations.history.items` 只读展示。每张随状态提交的卡占一个步骤输出序号，独立于任务的 feedSeq；这些卡不新增前端执行历史中的 operation。
-
-`cursor/limit` 只控制执行过程分页。`confirmationCursor/confirmationLimit` 只控制历史卡分页，须与 `include=humanConfirmations` 一起使用；后者默认 50，范围 1–200。将 `humanConfirmations.history.nextCursor` 原样传给下一次查询；每次均重新校验当前成员和卡片受众，失权的用户不再看到相应历史。换执行方或主责指派会关闭旧办理入口，仍有读取权限的用户可继续查看旧卡的只读摘要。待办列表不会被历史分页截断。历史游标失效时重新读取第一页。收到步骤状态、卡片或办理回执刷新通知后重取详情；WS/SSE 不推送历史办理摘要或结构化结果。
-
-### 3.1 破坏性动作的确认
-
-以下为独立的契约示例，不接入月结主线。责任人在可信确认界面核对任务、版本和动作，明确确认后由服务端集成签发 5 分钟有效的 confirmationToken；没有公开签发 URL。前端在同一 Runs 请求的 workbenchAction 中提交凭据。下列示例只有格式，没有有效签名。不能用布尔值、自然语言、普通 metadata 或聊天问卷的 approved 替代。START/PAUSE/RESUME 不带此字段。
-
-已运行的任务，确认终止：
-
-```json
-{"sessionId":"session_owner_close","message":"确认终止本任务","workbenchAction":{"action":"TERMINATE","requestId":"ctl-stop-01","expectedTaskVersion":"3","confirmationToken":"1796001120.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}
-```
-
-已完成的任务，确认逻辑删除：
-
-```json
-{"sessionId":"session_owner_close","message":"确认删除已完成任务","workbenchAction":{"action":"DELETE","requestId":"ctl-delete-01","expectedTaskVersion":"8","confirmationToken":"1796001600.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"}}
-```
-
-签名绑定租户、责任人、真实 sessionId、taskId、动作、requestId、任务版本、指派代数和过期时刻。新请求缺失、过期、篡改或绑定不符返回 403 INVALID_CONTROL_CONFIRMATION；无可用签名配置则不投递。准入后审计只保存核验结果、有效期与关联 Run，不记录 token 原文，不发给下游。出站前复核归属、动作、指派和有效期。同键同内容的已准入请求仍须核验原绑定与签名，只取原 Run 回执，不重发；同键异内容返回 409。Agent 的删除回报引用原 requestId 供核验。受理 Run 不等于已经终止或删除。
-
-### 来源会话中点击启动
-
-### 17 · 独立分支：责任人在来源会话点击启动；只是向 Agent 下达指令
-
-**前端（林）→ ChatService → Agent A** · `POST /v1/chat/runs`
-
-请求：
-
-```json
-{"sessionId":"session_00000000000000000000000000000051","message":"请启动月结复核。","workbenchAction":{"action":"START","requestId":"ctl-chat-01","expectedTaskVersion":"1"}}
-```
-
-服务端处理：锁内核验责任人和状态/版本及原请求，选主责映射；控制审计与成功的 Run 准入绑定；网络调用在事务外。
-
-事务提交后的回执 · 200（Run 启动回执，不是任务状态回执）：
-
-```json
-{"runId":"run_00000000000000000000000000000052","sessionId":"session_00000000000000000000000000000051","userMessageId":"msg_user_00000000000000000000000000000052","firstSeq":12002,"createdAt":"2026-11-30T02:01:00Z","streamTopicId":"chat-run-run_00000000000000000000000000000052"}
-```
-
-另有既有聊天准入写入；这里仅展示工作台表的全部字段。只有 Agent 后续 /sync 报告 RUNNING 才增加任务版本。
-
-不产生工作台 topic 消息。
-
-
-
-## 4. 一个 WS、两种订阅；SSE 只做同一游标的替代传输
-
-| 值 | 分配单位 | 增长条件 | 不是 |
-|---|---|---|---|
-| taskVersion | 一份任务 | 接受一个业务变化批次，建单=1 | 原始帧数或 task topic offset |
-| assignmentVersion | 整单指派 | 主责交接才加 1；授权步骤另记发放时的代数 | 随每次输出变化的版本 |
-| frameNo | 一次操作 | 每个已接受原始输入，包括心跳；批内从 firstFrameNo 连续编号 | 展示序号 |
-| outputSeq | 一份任务的 TASK 范围或某个步骤 | 每个归一化展示事件加 1；同一步多操作共用 | 跨步全局号 |
-| feedSeq | 一份任务的统一详情 topic | 一个业务批或一个任务级展示事件加 1 | 步骤级输出游标 |
-
-**为什么可以合并。** 任务页订阅 `task:{taskId}` 即可同时接收 STATE_CHANGE 和 TASK_OUTPUT，外层 offset **永远**是 feedSeq。事务 01 建单 F1/V1；事务 02 连续两个展示事件 F2、F3，业务仍 V1；事务 03 一个含四个变化的批 F4/V2。步骤首批只走 `task:{taskId}:step:s1`，其 offset=该步 outputSeq，与 F4 无关。后续人工待办状态即使未展开 s1 也从 F5 可见；受限卡片取详情后按权限渲染。
-
-**快照、订阅与恢复示例（同笔作业，不是第三种 topic）**：
-
-1. 读任务详情，取得同一数据库快照的状态及 feedSeq；需无步骤历史则 include=taskProcess。展开 s1 时独立读步骤过程和 lastOutputSeq。订阅从已应用基线之后（不含基线），在开始读回放前注册唤醒并持续按序拉取，避免快照与订阅之间漏事件。
-2. 示例：建单基线 F1 已应用，原 `/v1/chat/ws` 上发送，服务端应答，再发首个展示事件与下一业务批（中间 F3 也列出）：
-
-```json
-{"id":"sub-main","type":"subscribe","topicId":"task:task_0123456789abcdef0123456789abcdef","afterSeq":"1"}
-```
-
-```json
-{"id":"sub-main","type":"reply","reply":{"type":"subscribe","topicId":"task:task_0123456789abcdef0123456789abcdef"}}
-```
-
-```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"2","details":{"event":{"kind":"TASK_OUTPUT","operationId":"op-plan","outputSeq":"1","type":"message.delta","payload":{"sourceType":"domain-agent-content","delta":"先核差，再登记。"}}}}
-```
-
-```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"3","details":{"event":{"kind":"TASK_OUTPUT","operationId":"op-plan","outputSeq":"2","type":"message.completed","payload":{"status":"MESSAGE_COMPLETED","sourceType":"domain-agent-end"}}}}
-```
-
-```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"4","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"2","changes":[{"type":"task.updated","objectId":"task_0123456789abcdef0123456789abcdef","data":{"status":"RUNNING"},"refresh":true},{"type":"group.upsert","objectId":"g1","data":{"groupId":"g1","title":"复核","sortOrder":1}},{"type":"step.upsert","objectId":"s1","data":{"groupId":"g1","title":"核差","sortOrder":1,"status":"RUNNING"},"refresh":true},{"type":"step.upsert","objectId":"s2","data":{"groupId":"g1","title":"备款","sortOrder":2,"status":"RUNNING"},"refresh":true}]}}}
-```
-3. 展开 s1 后以其基线 0 订阅，服务端回复后推第一段展示过程。收起时仅退订该步，任务继续运行：
-
-```json
-{"id":"sub-step","type":"subscribe","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1","afterSeq":"0"}
-```
-
-```json
-{"id":"sub-step","type":"reply","reply":{"type":"subscribe","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1"}}
-```
-
-```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1","offset":"1","details":{"event":{"kind":"STEP_OUTPUT","operationId":"op-check","outputSeq":"1","type":"runtime.thinking","payload":{"source":"domain-agent","sourceType":"think","type":"think","thinkTitle":"核对两份账表"}}}}
-```
-
-```json
-{"id":"unsub-step","type":"unsubscribe","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1"}
-```
-4. 若 WS 在应用 F4 后断开，任务详情降级到同一个 HTTP 路径，不并行消费 WS 与 SSE 的同一 topic。首连 GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events/stream?scope=TASK&afterSeq=4；以后用 Last-Event-ID: 4 优先于查询参数。服务器返回 Content-Type: text/event-stream，原业务信封不变：
-
-```text
-id: 5
-event: task-event
-data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"5","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"3","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"WAITING_HUMAN","waitEventId":"wait-1"}}]}}}
-
-```
-
-步骤降级只改查询为 scope=STEP&stepId=s1&afterSeq=1；其下一条 id 为 2，不沿用主 topic 的 5。游标仅在应用事件成功后保存；收到重复 offset 跳过，缺口从原游标补，不能跳过未收到的正文。WS 恢复后先关闭同范围 SSE，再以最后应用的位置订阅。慢消费者限队列，超限发 TASK_REFRESH_REQUIRED 后断开；SSE 已发送 200 时用 refresh-required 控制事件而非改状态码。回放请求的有效范围有缺失则 410（含需重读的 scope），从新快照及其游标重建，不以最新序号硬跳。
-
-**后端发送**：状态写和任务级输出写在同一任务行上分配互不重叠的 feedSeq；读取时把 event 表的单点和 TASK 输出批的序号区间按数值合并。对多展示事件的批，可从批中间回放，过滤已应用的 offset。步骤仅从该步输出范围取帧。首次订阅、断线及每次发送前复核当前成员可见性；撤权立即终止，不再返回内容，401/403 不切换 SSE 绕过。跨实例唤醒只携任务/范围提示；发不出去也可用持久化水位恢复，连接闲置不占事务/行锁。任务 topic 不发步骤卡片，即便卡片是全员可见。Run 的个人回答走原 Run topic，使用它自己的 afterSeq。
-
-**步骤卡片如何送达、撤下和恢复：**
-
-收到既有步骤的 executorsChanged:true 时先禁用该步受旧授权约束的卡，再从授权过程重建。refresh:true 只表示公开变化不完整，不能代替这个安全标记；若两者同在则既使旧授权失效，也重读快照。
-
-- 提交输出批后，卡片只走步骤 topic。在线 WS、SSE、历史回放与持久化 Parts 均按当前用户、任务成员和步骤卡片授权过滤，不原样返回存储行，也不公开接收人名单。整个步骤的输出序号不因用户不同而重编。
-- 对有权看步骤但无权看卡片的用户，同一 offset 只送下面的无内容刷新提示；同 ID 新版缩窄受众也适用。前端先禁用并清空旧入口，再重读所有授权过程页并从快照水位续订。不可见 Part 不给出卡片 ID、标题、URL 或业务数据。整份任务撤权时终止订阅并清缓存，不发此提示。
-
-```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1","offset":"4","details":{"event":{"kind":"STEP_OUTPUT","outputSeq":"4","refresh":true}}}
-```
-
-- 两条 topic 不保证跨流顺序。卡先到只暂存，状态先到只展示等待；步骤快照中的 waitEventId 与卡相符后才可办理。同状态描述更新不重开等待。状态、移除或指派变化先禁用受影响入口，再读过程。用 stepVersion 和 lastOutputSeq 拒绝过期响应；只浏览列表或未展开步骤时无须订阅步骤。
-
-### 4.1 变化通知中的刷新与执行授权
-
-事务 13 提交后，`GET /v1/chat/tasks/{taskId}/events?afterFeedSeq=7&limit=1` 的一页如下。两个变化都要重读，但只有既有 s2 真正换了执行授权。判断依据是执行者 ID 集合或授权代数变化，不是数组顺序或显示名。不能把普通 refresh 当成授权变化，也不能从通知得到执行者名单。
-
-```json
-{"items":[{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"8","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"6","changes":[{"type":"step.updated","objectId":"s2","refresh":true,"executorsChanged":true},{"type":"task.updated","objectId":"task_0123456789abcdef0123456789abcdef","refresh":true}]}}}],"nextAfterFeedSeq":"8","hasMore":false}
-```
-
-事务 03 同时给新步骤上报标题和执行方，通知保留标题等公开 data 并标 refresh:true，但不标 executorsChanged。事务 10 的 status 与 statusDescription 混合上报：data 只含 status，仍须 refresh。类似地，task.updated 同时改变 title 和 participants 时，data 保留 title，顶层 refresh:true；成员名单只从授权快照读取。
-
-### 4.2 撤卡旁路：同一游标在实时与回读中的含义
-
-接 §2.2 的 REMOVE 备选批：它替换事务 06 的位置，不与主线的 S5 尾帧同时发生。有权看原卡的用户收到 S5 撤卡，只移除 case-page；transit-17 的状态仍由本轮等待决定。撤卡不重发旧 URL、标题或表单内容。
-
-```json
-{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1","offset":"5","details":{"event":{"kind":"STEP_OUTPUT","operationId":"op-check","outputSeq":"5","type":"runtime.card","payload":{"source":"domain-agent","sourceType":"workbench.step_card","cardId":"case-page","purpose":"SAAS","action":"REMOVE","outputSeq":"5"}}}}
-```
-
-刷新时同一个 CARD Part 的公开 payload 如下。撤回标记继承原受众，不是给新用户的内容授权；未获准的用户只能收到相同 offset 的无内容刷新。按步骤游标取最新描述，不按相邻 Part 或最新操作猜测。
-
-```json
-{"source":"domain-agent","sourceType":"workbench.step_card","cardId":"case-page","purpose":"SAAS","action":"REMOVE","outputSeq":"5"}
-```
-
-## 展开 s1 后看到的完整授权流
-
-以下为周复核的步骤事件；同一 offset 的无内容刷新示例见前节。跨操作继续上一个步骤序号，不按 operationId 重置。
-
+<!-- wire: step1 -->
 ```json
 {
   "type": "task-event",
@@ -297,6 +753,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 }
 ```
 
+<!-- wire: step2 -->
 ```json
 {
   "type": "task-event",
@@ -317,6 +774,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 }
 ```
 
+<!-- wire: step3 -->
 ```json
 {
   "type": "task-event",
@@ -342,6 +800,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 }
 ```
 
+<!-- wire: step4 -->
 ```json
 {
   "type": "task-event",
@@ -371,6 +830,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 }
 ```
 
+<!-- wire: step5 -->
 ```json
 {
   "type": "task-event",
@@ -391,6 +851,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 }
 ```
 
+<!-- wire: step6 -->
 ```json
 {
   "type": "task-event",
@@ -411,6 +872,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 }
 ```
 
+<!-- wire: step7 -->
 ```json
 {
   "type": "task-event",
@@ -430,3 +892,433 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
   }
 }
 ```
+
+**卡片与状态可能先后到达。** 任务 topic 只通知步骤已进入等待，不展示步骤卡内容；步骤 topic 的授权 `runtime.card` 才携带业务数据。先到卡时暂存，先到状态时只画“待人工”，读到同轮可办卡再启用按钮。卡撤回例（替代情形，不是上述序列之后又来一条 S5）：
+
+<!-- wire: retraction -->
+```json
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+  "offset": "5",
+  "details": {
+    "event": {
+      "kind": "STEP_OUTPUT",
+      "operationId": "op-check",
+      "outputSeq": "5",
+      "type": "runtime.card",
+      "payload": {
+        "source": "domain-agent",
+        "sourceType": "workbench.step_card",
+        "cardId": "case-page",
+        "purpose": "SAAS",
+        "action": "REMOVE",
+        "outputSeq": "5"
+      }
+    }
+  }
+}
+```
+
+有任务访问权但无该卡权限时，同一个 S4 位置只收到下面这帧。不要从其他成员、本地旧卡或私聊恢复业务内容。先禁用并清旧卡，再读取授权快照；整份任务撤权时直接停止订阅、清缓存。
+
+<!-- wire: ws9 -->
+```json
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1",
+  "offset": "4",
+  "details": {
+    "event": {
+      "kind": "STEP_OUTPUT",
+      "outputSeq": "4",
+      "refresh": true
+    }
+  }
+}
+```
+
+既有步骤的 `executorsChanged:true` 表示执行授权已变，应立即禁用旧入口；`refresh:true` 只表示通知不完整，不能据此猜成员、执行人或卡内容。快照重建时，若需合并多页 Parts，使用同一范围和水位；分页中状态或水位变化则重读，不用过期 HTTP 响应覆盖已应用的新数据。收起步骤只退订，不会停止后台执行：
+
+<!-- wire: ws8 -->
+```json
+{
+  "id": "unsub-step",
+  "type": "unsubscribe",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef:step:s1"
+}
+```
+
+```json
+{"id":"unsub-step","type":"reply","reply":{"type":"unsubscribe","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1"}}
+```
+
+## 5. 刷新、断线、切设备
+
+有本地基线且只缺任务通知时，可有限补读。例如已应用 F4：
+
+`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events?afterFeedSeq=4&limit=50` → `200`
+
+<!-- wire: events -->
+```json
+{
+  "items": [
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef",
+      "offset": "5",
+      "details": {
+        "event": {
+          "kind": "STATE_CHANGE",
+          "taskVersion": "3",
+          "changes": [
+            {
+              "type": "step.updated",
+              "objectId": "s1",
+              "data": {
+                "status": "WAITING_HUMAN",
+                "waitEventId": "wait-1"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "nextAfterFeedSeq": "5",
+  "hasMore": false
+}
+```
+
+若 `hasMore=true`，把 `nextAfterFeedSeq` 原样放到下一请求的 `afterFeedSeq`；只应用本 topic 中尚未应用的帧。此接口包含任务级输出，不返回步骤流。另一页示例为既有步骤更换执行人：`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events?afterFeedSeq=7&limit=1`。
+
+<!-- wire: executorChange -->
+```json
+{
+  "items": [
+    {
+      "type": "task-event",
+      "topicId": "task:task_0123456789abcdef0123456789abcdef",
+      "offset": "8",
+      "details": {
+        "event": {
+          "kind": "STATE_CHANGE",
+          "taskVersion": "6",
+          "changes": [
+            {
+              "type": "step.updated",
+              "objectId": "s2",
+              "refresh": true,
+              "executorsChanged": true
+            },
+            {
+              "type": "task.updated",
+              "objectId": "task_0123456789abcdef0123456789abcdef",
+              "refresh": true
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "nextAfterFeedSeq": "8",
+  "hasMore": false
+}
+```
+
+**WS 不可用时用 SSE。** 先停止同一 topic 的旧消费者，带登录态发起以下请求。这里延续已应用 F4 的客户端；若已用 HTTP 补至 F5，就从 5 开始。首次用 `afterSeq`，重连时 `Last-Event-ID` 优先。
+
+```http
+GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events/stream?scope=TASK&afterSeq=4 HTTP/1.1
+Accept: text/event-stream
+```
+
+`200 text/event-stream`，一条完整事件：
+
+```text
+id: 5
+event: task-event
+data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"5","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"3","changes":[{"type":"step.updated","objectId":"s1","data":{"status":"WAITING_HUMAN","waitEventId":"wait-1"}}]}}}
+
+```
+
+只恢复核差步骤则用 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/events/stream?scope=STEP&stepId=s1&afterSeq=1`。`scope=TASK` 不带 `stepId`；`scope=STEP` 必须带。下一条的 `id` 为该步骤的 2，即使另一条任务流已经到 5。SSE 的 `data` 与 WS 的业务信封一致；保活注释不是业务数据。SSR/客户端解析 SSE 时按空行切分事件，不能把每个网络 chunk 当作完整 JSON。
+
+**恢复算法：**
+1. 首次进入或换设备没有已渲染快照：重新获取任务快照；若已展开步骤，再取该步过程快照；分别订阅各自水位之后的数据。单有游标而没有状态，不能从游标凭空重建页面。
+2. 短暂断开：仅在事件应用成功后推进并保存该 topic 的 offset。重复不重复追加；发现缺口停止追加，从最后连续应用的水位补。不从“当前最大 offset”直接跳过。重取快照时丢弃旧订阅晚到的响应。
+3. WS 恢复时关闭同一范围的 SSE，从 SSE 最后成功应用的游标续订。限流或网络故障退避重连，不并发开同一条恢复流。
+
+初次订阅被拒的实际信封形状：
+```json
+{"id":"sub-step","type":"error","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1","code":"TASK_SUBSCRIBE_REJECTED","message":"Task subscription unavailable"}
+```
+
+缺少连续回放或消费过慢时，不能继续套用本地增量：
+```json
+{"id":"sub-step","type":"error","topicId":"task:task_0123456789abcdef0123456789abcdef:step:s1","code":"TASK_REFRESH_REQUIRED","message":"Task subscription unavailable"}
+```
+
+HTTP 建流前游标过期可返回 `410`；已发 `200` 的 SSE 不能改变状态码，步骤的控制事件如下。停止旧订阅，重新读 s1 的授权 `process`（人工页加 include）并用新 `lastOutputSeq` 续接；任务范围则重读任务详情用 `feedSeq` 续接。被拒或失去成员资格时先重新验证身份和 HTTP 访问权限，不换 SSE 绕过校验。
+
+```text
+event: refresh-required
+data: {"code":"TASK_REFRESH_REQUIRED","scope":"STEP","stepId":"s1"}
+
+```
+
+## 6. 个人会话、追问与控制
+
+**创建自己的会话。** `POST /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/sessions`，请求体只传非空 `requestId`（最多 128 字符）：
+
+<!-- wire: open -->
+```json
+{
+  "requestId": "open-zhou-1"
+}
+```
+
+首次 `201`，同用户、同任务、同键重发 `200`，均返回以下关联。网络超时重用原键，只有用户明确要另开私聊时才换键。
+
+<!-- wire: session -->
+```json
+{
+  "sessionId": "session_00000000000000000000000000000031",
+  "taskId": "task_0123456789abcdef0123456789abcdef",
+  "relationType": "PERSONAL"
+}
+```
+
+**查我的关联会话。** `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/sessions?limit=50` → `200`。`PERSONAL` 是个人开启的会话；`SOURCE` 是从对话建单的来源会话，两者都不是所有成员共享的群聊。
+
+<!-- wire: sessions -->
+```json
+{
+  "items": [
+    {
+      "sessionId": "session_00000000000000000000000000000031",
+      "taskId": "task_0123456789abcdef0123456789abcdef",
+      "relationType": "PERSONAL"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+**普通追问。** `POST /v1/chat/runs`；提供关联的 `sessionId` 即可。服务端按当前责任 Agent 选技能，前端不传目标技能。私聊正文和附件不广播到任务 topic。
+
+<!-- wire: question -->
+```json
+{
+  "sessionId": "session_00000000000000000000000000000031",
+  "message": "为什么核差步骤要人工确认？"
+}
+```
+
+`200` 回执：
+<!-- wire: run -->
+```json
+{
+  "runId": "run_00000000000000000000000000000041",
+  "sessionId": "session_00000000000000000000000000000031",
+  "userMessageId": "msg_user_00000000000000000000000000000041",
+  "firstSeq": 12001,
+  "createdAt": "2026-11-30T01:08:10Z",
+  "streamTopicId": "chat-run-run_00000000000000000000000000000041"
+}
+```
+
+用返回的 `streamTopicId` 订阅，首次可从 `firstSeq` 起步：
+```json
+{"id":"sub-private","type":"subscribe","topicId":"chat-run-run_00000000000000000000000000000041","afterSeq":12001}
+```
+
+Run 流不是 `task-event`，它推 `type=message` 的对话信封。下面是一次正文增量的示例；读 `payload.payload.encodedItem.data`，按 `sessionId + sequence` 去重，再追加 `data.payload.delta`。
+
+```json
+{
+  "type":"message",
+  "topicId":"chat-run-run_00000000000000000000000000000041",
+  "offset":"12002",
+  "payload":{"type":"conversation-turn-stream","payload":{
+    "type":"stream-item","conversationId":"session_00000000000000000000000000000031",
+    "turnId":"run_00000000000000000000000000000041","streamItemId":"evt_12002",
+    "serverTimestampMs":1796000891000,"encodedItem":{"encoding":"chat-event-json-v1","event":"message.delta",
+      "data":{"runId":"run_00000000000000000000000000000041","sessionId":"session_00000000000000000000000000000031",
+        "sequence":12002,"type":"message.delta","payload":{"sourceType":"domain-agent-content","delta":"有一笔在途款需要核实。"}}}
+  }}
+}
+```
+
+该轮在其他设备上仍在输出时，先 `GET /v1/chat/sessions/{sessionId}/messages` 读个人历史，再 `GET /v1/chat/sessions/{sessionId}/stream-status` 确认活动 Run。无本地位置时用 `activeRunFirstSeq - 1`，已有同轮状态则用最后应用的 Run 序号。例：`GET /v1/chat/runs/run_00000000000000000000000000000041/events/resume?afterSeq=12002`，接受 `text/event-stream`，将对话数据交给同一渲染器。恢复期间不再同时订阅该 Run。`POST /v1/chat/runs/{runId}/stop`（无请求体）仅停止本轮聊天，不暂停或终止整单。
+
+若从普通对话建单，原对话经核验可收到 `runtime.card`，其公开 payload 如下。用返回的 `taskId` 读任务详情；不再新建任务，也不保存或索取建单凭据。
+
+```json
+{"source":"domain-agent","sourceType":"task.reference","cardType":"task.reference","taskId":"task_0123456789abcdef0123456789abcdee"}
+```
+
+**负责人控制。** 以下为不同状态下的独立示例，不能向同一状态的任务依次重放。仍调用 `POST /v1/chat/runs`；每次用新的业务 `requestId` 标识一次用户决策，网络重试沿用同键同内容，`expectedTaskVersion` 取当前详情（字符串）。不在前端直调 Agent，不因回执成功直接改状态。
+
+| 详情状态 | 责任人可请求的动作 |
+|---|---|
+| `PENDING` | `START`、`TERMINATE` |
+| `RUNNING` | `PAUSE`、`TERMINATE` |
+| `PAUSED` | `RESUME`、`TERMINATE` |
+| `WAITING_HUMAN`、`FAILED` | `TERMINATE` |
+| `COMPLETED`、`TERMINATED` | `DELETE` |
+
+启动来源会话的任务，请求及 `200` 回执（其他动作也返回 Run 准入结构）：
+
+<!-- wire: start -->
+```json
+{
+  "sessionId": "session_00000000000000000000000000000051",
+  "message": "请启动月结复核。",
+  "workbenchAction": {
+    "action": "START",
+    "requestId": "ctl-chat-01",
+    "expectedTaskVersion": "1"
+  }
+}
+```
+
+<!-- wire: started -->
+```json
+{
+  "runId": "run_00000000000000000000000000000052",
+  "sessionId": "session_00000000000000000000000000000051",
+  "userMessageId": "msg_user_00000000000000000000000000000052",
+  "firstSeq": 12002,
+  "createdAt": "2026-11-30T02:01:00Z",
+  "streamTopicId": "chat-run-run_00000000000000000000000000000052"
+}
+```
+
+暂停与恢复分别在对应状态、读到示例版本时才可发：
+
+```json
+{"sessionId":"session_owner_close","message":"请暂停月结复核。","workbenchAction":{"action":"PAUSE","requestId":"ctl-pause-01","expectedTaskVersion":"3"}}
+```
+
+```json
+{"sessionId":"session_owner_close","message":"请恢复月结复核。","workbenchAction":{"action":"RESUME","requestId":"ctl-resume-01","expectedTaskVersion":"4"}}
+```
+
+终止与删除还要求可信确认界面取得与此次操作绑定的短期 `confirmationToken`（5 分钟）。无公开签发 URL；未接入签发流程则不启用这两个动作，不能用 `approved=true` 或自由文本替代。以下签名仅示意，不能用于调用：
+
+<!-- wire: terminate -->
+```json
+{
+  "sessionId": "session_owner_close",
+  "message": "确认终止本任务",
+  "workbenchAction": {
+    "action": "TERMINATE",
+    "requestId": "ctl-stop-01",
+    "expectedTaskVersion": "3",
+    "confirmationToken": "1796001120.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}
+```
+
+<!-- wire: delete -->
+```json
+{
+  "sessionId": "session_owner_close",
+  "message": "确认删除已完成任务",
+  "workbenchAction": {
+    "action": "DELETE",
+    "requestId": "ctl-delete-01",
+    "expectedTaskVersion": "8",
+    "confirmationToken": "1796001600.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+  }
+}
+```
+
+## 7. 任务结束、操作日志和联调验收
+
+回到十一月月结主线：核差已经完成。收到 F9 时只把备款步骤更新为完成。此时两个步骤均已完成，但不能把顶部任务状态改成“已完成”：
+
+<!-- wire: lastStepCompleted -->
+```json
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "offset": "9",
+  "details": {
+    "event": {
+      "kind": "STATE_CHANGE",
+      "taskVersion": "7",
+      "changes": [
+        {
+          "type": "step.updated",
+          "objectId": "s2",
+          "data": {
+            "status": "COMPLETED",
+            "summary": "备款核对完成。"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+收到 F10 才有整单完成的事实。这里 `refresh:true`，重取 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef` 获取最终状态、进度和当前用户可用动作；需要步骤结果则分别读取步骤过程。月结主线最终业务版本是 8，任务订阅水位是 10，核差步骤订阅水位是 7，三者不相互覆盖。
+
+<!-- wire: taskCompleted -->
+```json
+{
+  "type": "task-event",
+  "topicId": "task:task_0123456789abcdef0123456789abcdef",
+  "offset": "10",
+  "details": {
+    "event": {
+      "kind": "STATE_CHANGE",
+      "taskVersion": "8",
+      "changes": [
+        {
+          "type": "task.updated",
+          "objectId": "task_0123456789abcdef0123456789abcdef",
+          "data": {
+            "status": "COMPLETED"
+          },
+          "refresh": true
+        }
+      ]
+    }
+  }
+}
+```
+
+`GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/logs?limit=50` → `200`。`items` 是倒序公开审计记录，按 `nextCursor` 翻页，不是卡片答案、聊天记录或步骤增量。不要把某个 `outcome` 当作整单状态。
+
+<!-- wire: logs -->
+```json
+{
+  "items": [
+    {
+      "auditId": "audit_007",
+      "actorType": "AGENT",
+      "actorName": "月结主责",
+      "objectType": "TASK",
+      "objectId": "task_0123456789abcdef0123456789abcdef",
+      "action": "APPLY_CHANGES",
+      "outcome": "APPLIED",
+      "occurredAt": "2026-11-30T01:07:00Z"
+    }
+  ],
+  "nextCursor": "opaque-log-page-2"
+}
+```
+
+| 遇到的现象 | 前端如何处置 |
+|---|---|
+| HTTP 400 参数或游标不合法 / WS `INVALID_TASK_CURSOR` | 检查枚举、include、分页组合。HTTP 游标原样回传；工作台 WS 的 afterSeq 传非负十进制**字符串**，不要传 JSON 数字。分页条件变了就舍弃旧游标 |
+| 401 未登录；403 不允许的操作；404 `TASK_RESOURCE_NOT_FOUND` | 401 恢复登录；403 不重试写操作；跨租户、非成员、记录不存在等均可能表现为不可见，404 时清理该任务或步骤的旧数据 |
+| 控制请求 409 版本冲突 / 503 技能未映射 | 重读任务并让用户重新决策，不用新版本静默重放旧命令。未配置目标技能时提示暂不可调用，读任务不需要因此停用 |
+| 卡片没出现，或办理后还在等待 | 先读步骤 `status/waitEventId` 和 `include=humanConfirmations`。不在受众、不在本轮、被撤回或已办都可能不在 pending；另一张卡仍可待办。产品提交成功但 Agent 未报回执时不造历史 |
+| 看到了“已办”但没有结构化结果 | 先确认读取的是授权历史的 `HANDLED` 条目，而非 WS 或 `displayData`；兼容旧记录，只展示实际存在的摘要/办理时间，不把缺失解释为失败 |
+| 已收 `message.completed` 或所有步骤已完成，整单仍运行 | 渲染实际状态。只有 Agent 同步整单完成后才把整单展示为已完成；不要用计数、按钮点击或流关闭代替 |
+
+**建议联调顺序**：周复核进入列表并展开 s1，验证任务仍运行、s1 等人工、s2 并行；用获授权账号办理 J17，比较办理前后两次 GET，再用无卡权限的成员确认看不到选项和结果；在步骤输出到一半断开 WS，改用同游标 SSE 再切回，确认正文无丢失或重复；最后在个人会话追问并停止本轮，确认任务状态不被聊天操作改写。

@@ -1,5 +1,6 @@
 // Reader-oriented views of the same ledger. HTML is self-contained and needs no JS or CDN.
-import { sections, tx, sample, reads, live } from './workbench-baseline.mjs';
+import { readFileSync } from 'node:fs';
+import { blocks, dir, sections, tx, sample, reads, live } from './workbench-baseline.mjs';
 const design = 'workbench-task-redesign.md';
 const link = s => s.replaceAll('](#', ']('+design+'#');
 const code = value => '```json\n'+JSON.stringify(value,null,2)+'\n```';
@@ -39,10 +40,21 @@ const agent = page('产品与领域 Agent 接入手册','[Agent Swagger](../../o
   '下游只接受服务端构造的业务上下文，不能依赖自然语言或用户 metadata 授权。START 的目标投递报文：',
   code(tx[17].relatedChatExamples[0]),'CHAT 建单成功后回原 Run 展示的输入与公开输出：',
   ...tx[16].relatedChatExamples.map(code),link(sections.acceptance));
-const frontend = page('工作台前端：HTTP、WS、SSE 与任务私聊','[前端 Swagger](../../openapi/workbench-frontend-v1.json) · [总 Swagger](../../openapi/workbench-tasks-v1.json) · [离线数据流](agent-task-dataflow.html)',
-  link(sections.read),link(sections['human-confirmations']),link(sections.confirm),'### 来源会话中点击启动',brief(tx[17]),link(sections.live),link(sections.projection),link(sections.retraction),
-  '## 展开 s1 后看到的完整授权流','以下为周复核的步骤事件；同一 offset 的无内容刷新示例见前节。跨操作继续上一个步骤序号，不按 operationId 重置。',
-  ...tx.slice(0,16).flatMap(t=>t.events).filter(e=>e.details.event.kind==='STEP_OUTPUT').map(code));
+// The frontend handbook owns its narrative; refresh only its named wire examples.
+const frontendExamples = new Map(Object.entries({
+  ...reads, multipleCards: blocks(sections['human-confirmations'])[0], executorChange: sample.executorPage,
+  start: tx[17].request, started: tx[17].response,
+  terminate: sample.confirmedRuns[0], delete: sample.confirmedRuns[1], retraction: sample.retraction[0],
+  lastStepCompleted: tx[14].events[0], taskCompleted: tx[15].events[0],
+  ...Object.fromEntries(live.map((frame, i) => ['ws' + i, frame])),
+  ...Object.fromEntries(tx.slice(0,16).flatMap(t => t.events)
+    .filter(e => e.details.event.kind === 'STEP_OUTPUT').map(e => ['step' + e.offset, e])),
+}));
+const frontend = readFileSync(new URL('workbench-frontend-integration.md', dir), 'utf8')
+  .replace(/^(<!-- wire: (\w+) -->)\n```json\n[\s\S]*?^```$/gm, (_, marker, key) => {
+    if (!frontendExamples.has(key)) throw new Error('Unknown frontend wire example: ' + key);
+    return marker + '\n' + code(frontendExamples.get(key));
+  });
 const fields = page('月结字段字典：13 张工作台表','主表 39 列，步骤 22 列。逐表给出键、列、可空性、默认行为和写入时点。新增的人工确认卡表保存按等待轮次归档的卡实例。',
   link(sections.tables),'[原始 67 项字段说明](workbench-task-fields.md) · [需求逐项映射]('+design+'#mapping)');
 const lifecycle = page('工作台任务生命周期',link(sections.model),'## 同一笔账里的三种结束',

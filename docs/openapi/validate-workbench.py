@@ -1,5 +1,6 @@
 """Validate generated workbench contracts and their examples (openapi-spec-validator 0.7.x)."""
 import json
+import re
 from pathlib import Path
 
 from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
@@ -80,6 +81,29 @@ def validate_confirmations(spec, schemas):
             raise ValueError(f"Invalid history card accepted: {bad}")
 
 
+def validate_frontend_handbook(spec):
+    path = ROOT.parent / "architecture/workbench/workbench-frontend-integration.md"
+    book = path.read_text(encoding="utf-8")
+    assert not re.search(r"\]\(|<a\s", book), "The frontend guide must be usable without following links"
+    examples = [json.loads(raw) for raw in re.findall(r"^```json\n([\s\S]*?)^```$", book, re.M)]
+    examples += [json.loads(raw) for raw in re.findall(r"^data: (\{.*\})$", book, re.M)]
+    schemas = spec["components"]["schemas"]
+    step = OAS30ReadValidator(local_schema(spec, schemas["StepProcess"]))
+    event = OAS30ReadValidator(local_schema(spec, schemas["Event"]))
+    for example in examples:
+        if example.get("scope") == "STEP" and "operations" in example:
+            step.validate(example)
+        if example.get("type") == "task-event":
+            event.validate(example)
+    # The same business card is shown before and after handling, not two unrelated fixtures.
+    cards = [e["humanConfirmations"] for e in examples if e.get("stepId") == "s-check" and "humanConfirmations" in e]
+    before, after = cards
+    pending, handled = before["pending"][0], after["history"]["items"][0]
+    assert not after["pending"] and not before["history"]["items"]
+    assert (pending["waitEventId"], pending["cardId"]) == (handled["waitEventId"], handled["cardId"])
+    assert handled["resultData"]["selectedValue"] in [o["value"] for o in pending["data"]["options"]]
+
+
 def validate_edition(path):
     spec = json.loads(path.read_text(encoding="utf-8"))
     validate(spec)
@@ -98,6 +122,8 @@ def validate_edition(path):
                             raise ValueError(f"{method} {route} ({name}): {errors[0].message}")
                         count += 1
     schemas = spec["components"]["schemas"]
+    if path.name == "workbench-frontend-v1.json":
+        validate_frontend_handbook(spec)
     if "Change" in schemas:
         strict = OAS30WriteValidator(local_schema(spec, schemas["StateBatch"]))
         relaxed = OAS30WriteValidator(local_schema(spec, schemas["RelaxedStateBatch"]))
