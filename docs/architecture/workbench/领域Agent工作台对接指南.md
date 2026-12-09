@@ -174,6 +174,17 @@
 
 ### 人工待办与逐卡回执
 
+**先区分问题和答案。** 发卡时用 `step.updated` 告诉工作台“现在需要谁处理什么”；业务产品核实办理成功后，用 `step.card_handled` 告诉工作台“这张卡实际办出了什么结果”。两次均调用 `POST /v1/internal/tasks/{taskId}/sync`，但不是把原卡原样发两遍。
+
+| 字段（相对单个 `changes[]` 元素） | 谁定义、是否必填 | 前端从哪里读、如何用 |
+| --- | --- | --- |
+| `data` | 工作台协议对象，必填；允许的字段由变化类型决定，不是任意业务 JSON。 | 这里只是请求外层；不要把选项、答案放在与 `stepId` 同层的位置。 |
+| `data.humanConfirmations[].data` | 发卡时每张卡必填的**业务对象**，允许 `{}`。`caseRef`、`prompt`、`options` 以及选项里的 `value/label` 都是示例约定，不是协议必填键。 | 获授权的用户从 `humanConfirmations.pending[].data` 取得完整对象，按 `cardType` 渲染问题和选项。工作台不会推断选中哪一项。 |
+| `data.resultData` | **仅办理回执**可选。Agent 填写已确认的结构化结果，例如选中的业务值、显示名称、逐项核对结果。可与原卡结构完全不同。 | 获授权的用户从 `humanConfirmations.history.items[].resultData` 读取，仅 `HANDLED` 项且 Agent 上报过才有。不会从原卡的选项自动生成。 |
+| `data.resultSummary` | 回执中的可选非空白字符串，给人读的一句结论；与 `resultData` 独立。 | 已办历史的 `resultSummary`。只传摘要、只传结果对象、两者都传或都不传，均不改变办结语义。 |
+
+两个业务对象都可嵌套对象和数组，内部可有字符串、数字、布尔值和 null。**顶层必须是对象，而不是字符串化的 JSON。** 对可选的 `resultData`，省略表示没有结构化结果，显式传 `{}` 会返回 `{}`，传 null、数组或标量会拒绝整批。只放允许卡片受众看到的数据，不传凭据；渲染地址用卡片顶层的 `cardUrl`，不塞进业务对象。
+
 在 `type="step.updated"` 的变更项中，将非空卡片数组放入 `data.humanConfirmations`。发卡 Agent 必须已在该步当前指派代数的执行名单中，主责如要发卡也需满足这一条件。数组省略表示此次不发卡；整批所有步骤的卡数总计受配置限制，默认最多 128 张。
 
 | 卡片字段 | 必填 | 说明 |
@@ -490,6 +501,8 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 
 对账助手发现一笔在途款，请任务责任人林会计核实登记号。一个请求同时将步骤置为 `WAITING_HUMAN` 并发出一张带两个选项的卡。步骤详情中，`u-lin` 能在 `humanConfirmations.pending` 的这张卡下读取 `data.options`。整单仍处于 `RUNNING`。
 
+**调用前提。** J、J2、K 均由步骤当前执行方 `recon-agent` 向同一个 `POST /v1/internal/tasks/{taskId}/sync` 发送 `Content-Type: application/json`。本例开始时步骤为 RUNNING、任务版本为 `"8"`、指派代数为 `"1"`。版本均为字符串；即使在联调模式，发卡和逐卡回执也要传当前任务版本。路径用建单返回的真实 taskId。
+
 ```json
 {
   "kind": "STATE_CHANGE",
@@ -539,7 +552,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 
 ### J2　同轮更新待办卡的选项
 
-同一轮等待中，产品将第二个选项细化为“退回补充凭证”。保留原 `cardId`，用新的 `eventId` 和完整卡片内容更新。这次请求省略步骤状态。步骤详情仍只有一张待办，后续办理引用首次进入等待的 `evt-step-wait`。原样重发这次请求返回同一回执。示例同时指定了渲染地址。发送时将 `<HUMAN_CARD_RENDER_URL>` 换为实际 HTTPS 地址；更新卡片时省略该字段会恢复默认渲染。
+同一轮等待中，产品将第二个选项细化为“退回补充凭证”。保留原 `cardId`，用新的 `eventId` 和完整卡片内容更新。这次请求省略步骤状态。步骤详情仍只有一张待办，后续办理引用首次进入等待的 `evt-step-wait`。原样重发这次请求返回同一回执。示例渲染地址使用保留的示例域名，联调时替换为实际 HTTPS 地址；无自定义渲染器时省略整个 `cardUrl`。
 
 ```json
 {
@@ -556,7 +569,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
         "humanConfirmations": [
           {
             "cardId": "transit-review-J17",
-            "cardUrl": "<HUMAN_CARD_RENDER_URL>",
+            "cardUrl": "https://finance.example.invalid/cards/transit-review",
             "cardType": "transitReview",
             "title": "核实在途款登记号",
             "visibleUserIds": ["u-lin"],
@@ -589,7 +602,30 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 
 ### K　登记卡片已办理并恢复步骤
 
+**办理前对账。** J2 提交成功后，林会计用自己的登录态调用 `GET /v1/chat/tasks/{taskId}/steps/s-check/process?include=humanConfirmations`。以下仅列响应的 `humanConfirmations` 对象，时间为示例。注意第二个选项已更新，等待轮仍是 J 的事件号。
+
+```json
+{
+  "pending": [{
+    "cardId": "transit-review-J17", "waitEventId": "evt-step-wait",
+    "appId": "finance", "cardType": "transitReview", "title": "核实在途款登记号",
+    "cardUrl": "https://finance.example.invalid/cards/transit-review",
+    "createdAt": "2026-12-31T07:20:00Z", "status": "PENDING", "canHandle": true,
+    "data": {
+      "caseRef": "J17", "prompt": "请核实在途款登记号",
+      "options": [
+        {"value": "matched", "label": "登记号一致"},
+        {"value": "need_voucher", "label": "退回补充凭证"}
+      ]
+    }
+  }],
+  "history": {"items": [], "nextCursor": null}
+}
+```
+
 林会计在业务产品中核实登记号。产品确认办理成功后，对账助手先登记该卡的业务回执，再在同一批恢复步骤。此例只有一张待办。刷新步骤详情后，该卡从待办移入 `humanConfirmations.history.items`，状态为 `HANDLED`，`canHandle` 为 `false`。
+
+本例用户选择 `matched`。选项先由产品办理接口保存，不是前端向工作台提交 `ANSWER`。Agent 用**新的** `eventId` 上报，引用**原** `waitEventId` 和 `cardId`，并带上产品生成的稳定 `receiptId`。示例中的 `selectedValue/selectedLabel` 表示实选项，`checks[].itemCode/passed` 表示业务核对项及其布尔结果，均可按产品约定替换。若跳过 J2 且没有并发更新，下面的 `expectedTaskVersion` 应为 J 回执中的 `"9"`，不是 `"10"`。
 
 ```json
 {
@@ -609,7 +645,10 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
         "handledBy": "u-lin",
         "handledAt": "2026-12-31T07:30:00Z",
         "resultSummary": "在途款登记号 J17 已核实",
-        "resultData": {"selectedValue": "matched", "checks": [{"itemCode": "VAT", "passed": true}]}
+        "resultData": {
+          "selectedValue": "matched", "selectedLabel": "登记号一致",
+          "checks": [{"itemCode": "VAT", "passed": true}]
+        }
       }
     },
     {
@@ -634,6 +673,34 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
   "feedSeq": "11"
 }
 ```
+
+**办理后对账。** 再用林会计的登录态调用同一 GET，以下仍仅列 `humanConfirmations`。通知只提示刷新；办理结果从授权查询读取，不从 WS/SSE 的状态通知读取。
+
+```json
+{
+  "pending": [],
+  "history": {
+    "items": [{
+      "cardId": "transit-review-J17", "waitEventId": "evt-step-wait",
+      "appId": "finance", "cardType": "transitReview", "title": "核实在途款登记号",
+      "cardUrl": "https://finance.example.invalid/cards/transit-review",
+      "createdAt": "2026-12-31T07:20:00Z", "status": "HANDLED", "canHandle": false,
+      "displayData": {"caseRef": "J17", "prompt": "请核实在途款登记号"},
+      "handledBy": "u-lin", "handledAt": "2026-12-31T07:30:00Z",
+      "resultSummary": "在途款登记号 J17 已核实",
+      "resultData": {
+        "selectedValue": "matched", "selectedLabel": "登记号一致",
+        "checks": [{"itemCode": "VAT", "passed": true}]
+      }
+    }],
+    "nextCursor": null
+  }
+}
+```
+
+- **原问题与实际结果分开读。** `displayData` 是工作台从原卡挑出的展示字段，不是答案。仅保留原卡顶层 `caseRef/label/description/text/summary/amount/currency/prompt` 中的字符串、数字或布尔值，不会带回整个 `options`。要展示实选项或逐项结果，让 Agent 在 `resultData` 明确上报。它保留 JSON 类型、嵌套和数组顺序，不承诺字节格式或对象键顺序。
+- **多卡时逐张办结。** 若步骤仍有其他卡等待办理，K 的请求只保留 `step.card_handled`，不要发送第二项 `step.updated`。只报步骤恢复或完成也不能替代办理回执。撤回、等待关闭但未确认办理、旧回执未传结果时，均不返回 `resultData`。
+- **回执丢失与更正不同。** HTTP 超时应原样重发 K 的整个状态批，沿用原事件号、版本和回执号。同事件号改结果为 `409 EVENT_CONFLICT`；新事件再次办理已办卡或复用已用的回执号，在通过版本等前置校验后为 `409 CARD_RECEIPT_CONFLICT`。不能用重试覆盖历史。
 
 ### L　完成步骤，提交执行结果和可选的 SaaS 结果页
 
