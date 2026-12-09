@@ -10,6 +10,7 @@ import com.huawei.it.ex.one.domain.observation.TurnTraceContext;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -51,6 +52,26 @@ public record AgentRuntimeInteractionResponseRequest(
         @JsonIgnore RuntimeInteractionDispatchState dispatchState,
         @JsonIgnore TurnTraceContext turnTraceContext
 ) {
+    /** Transient routing fact from the stored Interaction, never client metadata. */
+    public static final String ASK_USER = "askUserQuestionnaire";
+
+    public boolean askUserQuestionnaire() {
+        return Boolean.TRUE.equals(runtimeMetadata.get(ASK_USER));
+    }
+
+    public Map<String, Object> questionnaireMetadata() {
+        if (!askUserQuestionnaire() || !(responsePayload.get("metadata") instanceof Map<?, ?> values)) {
+            return Map.of();
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        values.forEach((key, value) -> {
+            if (key instanceof String name) {
+                metadata.put(name, value);
+            }
+        });
+        return metadata;
+    }
+
     /** 保留旧内部调用构造方式；新观测上下文不序列化为业务报文。 */
     public AgentRuntimeInteractionResponseRequest(
             String tenantId,

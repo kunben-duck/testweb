@@ -4,6 +4,7 @@
 
 package com.huawei.it.ex.one.application.service.chat;
 
+import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
 import com.huawei.it.ex.one.application.integration.agent.IntentExpertContext;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
@@ -276,6 +277,8 @@ final class RuntimeInteractionContinuationCoordinator {
     private Flux<ChatEvent> runtimeEvents(InteractionExecution execution, InteractionBindingLifecycle bindingLifecycle) {
         RuntimeBinding binding = bindingLifecycle.binding();
         Map<String, Object> metadata = new LinkedHashMap<>(runtimeMetadata(binding, execution.route()));
+        metadata.put(AgentRuntimeInteractionResponseRequest.ASK_USER,
+                RuntimeQuestionnaireAnswerValidator.isQuestionnaire(execution.interaction()));
         if (domainAgent(execution.interaction())) {
             metadata.put("userMessageId", execution.interaction().userMessageId());
             metadata.put("skillId", execution.route().selectedAgentCode());

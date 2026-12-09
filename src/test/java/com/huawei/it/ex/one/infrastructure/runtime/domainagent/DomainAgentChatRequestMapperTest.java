@@ -31,15 +31,23 @@ class DomainAgentChatRequestMapperTest {
             new DomainAgentChatRequestMapper(properties);
 
     @Test
-    void questionnaireControlUsesOnlyTrustedIdsAndNeverResendsQueryOrFiles() {
+    void questionnaireForwardsSubmittedBusinessFieldsWithoutOverridingControlOrReplayingQuery() {
+        Map<String, Object> scene = Map.of("period", "2026-11", "docList", List.of(Map.of("docId", "D1")));
+        Map<String, Object> metadata = Map.ofEntries(Map.entry("type", "bad"), Map.entry("runId", "bad"),
+                Map.entry("messageId", "bad"), Map.entry("sessionId", "bad"), Map.entry("skillId", "bad"),
+                Map.entry("request_id", "bad"), Map.entry("approved", false), Map.entry("scope", "bad"),
+                Map.entry("questionnaire_answers", "bad"), Map.entry("query", "bad"), Map.entry("messages", "bad"),
+                Map.entry("attachments", "bad"), Map.entry("approval_id", "bad"),
+                Map.entry("_turnObservation", "bad"), Map.entry("sceneParam", scene));
         Map<String, Object> response = Map.of("approved", true, "scope", "once",
                 "questionnaireAnswers", Map.of("label", Map.of("期间", "本月")),
-                "metadata", Map.of("skillId", "forged", "runId", "forged", "query", "forged"));
+                "metadata", metadata);
         assertThat(mapper.toInteractionWireRequest(interaction(response)))
                 .containsExactlyInAnyOrderEntriesOf(Map.of("type", "approval-response", "runId", "run-b",
                         "messageId", "user-message", "sessionId", "runtime-session", "skillId", "skill-a",
                         "request_id", "q1", "approved", true, "scope", "once",
-                        "questionnaire_answers", Map.of("label", Map.of("期间", "本月"), "ignore", false)));
+                        "questionnaire_answers", Map.of("label", Map.of("期间", "本月"), "ignore", false),
+                        "sceneParam", scene));
         assertThat(mapper.toInteractionWireRequest(interaction(Map.of("approved", false,
                 "questionnaireAnswers", Map.of("ignore", true)))))
                 .containsEntry("approved", false).containsEntry("questionnaire_answers", Map.of("ignore", true));
@@ -52,7 +60,8 @@ class DomainAgentChatRequestMapperTest {
         return new AgentRuntimeInteractionResponseRequest("tenant", "user", "user", null, "session", "run-b",
                 "runtime-session", "domain-agent", "interaction", "CLARIFICATION", "q1", response,
                 RuntimeForwardHeaders.empty(), TraceContext.empty(),
-                Map.of("userMessageId", "user-message", "skillId", "skill-a"), RuntimeInteractionDispatchState.tracked());
+                Map.of("userMessageId", "user-message", "skillId", "skill-a",
+                        AgentRuntimeInteractionResponseRequest.ASK_USER, true), RuntimeInteractionDispatchState.tracked());
     }
 
     @Test

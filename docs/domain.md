@@ -427,7 +427,8 @@ data: {"type":"approval-request","approval_id":"approval_001","operation_type":"
   也不是后台异步任务。Binding 保持 ACTIVE，HTTP、执行心跳和本机运行许可释放。
 - 普通卡片不会触发等待；异步任务结果回调不允许包含问卷控制帧。
 
-前端回答后，ChatService 向**相同的 chat HTTP 地址**发送控制请求，不再发送普通 query、附件或 messages：
+前端回答或忽略后，ChatService 向**相同的 chat HTTP 地址**发送控制请求。仅本次提交的业务 metadata
+展开到顶层，不继承前一轮；显式提交的 `sceneParam.docList` 沿用直连结构校验，不重发普通 query、标准附件或 messages：
 
 ```json
 {

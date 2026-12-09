@@ -59,7 +59,13 @@ public class DomainAgentChatRequestMapper {
     }
 
     public Map<String, Object> toInteractionWireRequest(AgentRuntimeInteractionResponseRequest request) {
-        Map<String, Object> body = new LinkedHashMap<>();
+        Map<String, Object> body = new LinkedHashMap<>(
+                deepCopyMap(ObservationMetadata.remove(request.questionnaireMetadata())));
+        validateDocListStructure(body);
+        body.remove("query");
+        body.remove("messages");
+        body.remove("attachments");
+        body.remove("approval_id");
         body.put("type", "approval-response");
         body.put("runId", requiredText(request.runId()));
         body.put("messageId", requiredText(request.runtimeMetadata().get("userMessageId")));

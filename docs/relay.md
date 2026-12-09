@@ -191,8 +191,9 @@ Delegate转专家、不同角色及跨聚合专家范围仍不交叉恢复；没
 | approved | bool | 是 | 是否批准 |
 | scope | string | 是 | 当前固定为 `"once"` |
 | questionnaire_answers | object | 是 | 正常回答包含 `label` 和 `ignore=false`；整份忽略包含 `ignore=true`；可选 `ignored_questions` 记录逐题忽略原因 |
+| metadata | object | 否 | 过滤后的本次业务字段，并补充当前登录上下文中的 userAccount/globalUserId；合并后为空则省略 |
 
-> ChatService 不发送 `approval_id`、扁平答案、`metadata` 或 `timestamp`。完整问卷协议以
+> ChatService 不发送 `approval_id`、扁平答案或 `timestamp`。完整问卷协议以
 > [ask_user 交互文档](relay-clarify.md)为准。
 
 逐题忽略与 DomainAgent 使用相同协议，前端的 `questionnaireAnswers.ignoredQuestions` 映射为

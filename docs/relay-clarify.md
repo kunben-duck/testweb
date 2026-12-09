@@ -130,6 +130,7 @@
 | approved | boolean | 是 | 是否批准/响应 |
 | scope | string | 是 | 作用域，固定值 "once" |
 | questionnaire_answers | object | 是 | 问卷答案对象 |
+| metadata | object | 否 | 本次提交的业务字段按普通问答过滤；userAccount/globalUserId 仅来自当前登录上下文，合并后为空才省略 |
 
 **questionnaire_answers 参数说明**
 

@@ -1648,7 +1648,9 @@ curl -X POST http://localhost:8080/v1/chat/runs \
 `bizContext`；Relay Delegate在`user-message.metadata.bizContext`中携带，Domain Expert在
 `chat_expert.metadata.bizContext`中携带。前端必须在每个需要下游使用该信息的run中显式提交：拒答后的
 `ROUTE_SWITCH_CONFIRMATION`确认请求只使用本次`CONTINUE_INTERACTION`重新提交的metadata和attachments，不继承第一轮；
-Relay问卷续接只发送`approval-response`控制帧，不携带普通metadata。
+Ask User 回答或忽略沿用本次 `CONTINUE_INTERACTION` 顶层 `metadata`，不从原 Run 继承。
+例如 `{"metadata":{"sceneParam":{"period":"2026-11"}}}`：DomainAgent 在问卷回包顶层收到 `sceneParam`，
+Relay 在 `approval-response.metadata` 收到过滤后的字段和当前可信身份。答案仍放在 `questionnaireAnswers`。
 
 `bizContext`不得包含Cookie、Token、Authorization、密码或其他凭据，也不要放入带鉴权参数的完整页面URL。
 

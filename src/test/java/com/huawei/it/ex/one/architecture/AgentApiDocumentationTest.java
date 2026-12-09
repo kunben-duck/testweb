@@ -94,7 +94,8 @@ class AgentApiDocumentationTest {
         var request = new AgentRuntimeInteractionResponseRequest("tenant_demo", "user_demo", "demo_account", null,
                 "session_demo", "run_B", "domain_session_demo", "domain-agent", "interaction_questionnaire_001",
                 "AGENT_CLARIFICATION", "approval_demo", response, RuntimeForwardHeaders.empty(), TraceContext.empty(),
-                Map.of("userMessageId", "msg_user_demo", "skillId", "skill_A"), RuntimeInteractionDispatchState.tracked());
+                Map.of("userMessageId", "msg_user_demo", "skillId", "skill_A",
+                        AgentRuntimeInteractionResponseRequest.ASK_USER, true), RuntimeInteractionDispatchState.tracked());
         assertThat(json.<JsonNode>valueToTree(mapper.toInteractionWireRequest(request)))
                 .isEqualTo(documentedExamples().get(wireName));
     }

@@ -185,7 +185,9 @@ Intent请求顶层的用户偏好另有可选字段`userPreferenceCorrections[].
 
 仅可信 `approval-request + operation_type=questionnaire` 进入问卷续跑。前端提交的是 Interaction ID，
 服务端从持久化 Interaction/Binding 恢复原 approval_id、技能和下游 session，不能由答案覆盖。
-DomainAgent 仍 `POST {chatUrl}`，请求头同普通 query；**不重发 query、messages、附件或业务 metadata**。
+DomainAgent 仍 `POST {chatUrl}`，请求头同普通 query。只把**本次问卷提交**的业务 metadata 展开到顶层，
+不继承原 Run，不重发 query、messages 或标准 attachments。前端显式传的 `sceneParam.docList` 按直连规则校验结构，
+不据此查文件归属。下表中的问卷协议字段始终由服务端组装，不能通过 metadata 覆盖。
 
 | DomainAgent 字段 | 类型 / 条件 | 来源 |
 | --- | --- | --- |
@@ -279,6 +281,7 @@ Interaction 保存的 autoActionAt，且保存的 autoActionType=IGNORE_QUESTION
 ```json
 {
   "type": "approval-response", "runId": "run_B", "messageId": "msg_user_demo",
+  "sceneParam": {"period": "2026-11"},
   "sessionId": "domain_session_demo", "skillId": "skill_A", "request_id": "approval_demo",
   "approved": true, "scope": "once",
   "questionnaire_answers": {"label": {"请选择分析期间": "本月"}, "ignore": false,
@@ -423,37 +426,39 @@ Delegate/专家、NEW/RESUME 及拒答重路由共用此规则；DomainAgent 的
 
 先按原 Binding 档案发上面的 RESUME config（Delegate 或专家），再等 session-ready。
 **随后发送 approval-response，而不是 user-message/chat_expert**。问卷业务帧没有 runId、messageId、
-sessionId、skillId、roleName、metadata、timestamp 或 traceId；会话/身份通过 config 关联。
-request_id 使用原 approval_id。以下与 DomainAgent 六种场景逐一对应：
+sessionId、skillId、roleName、timestamp 或顶层 traceId；会话通过 config 关联。仅本次提交的业务字段进入
+`metadata`，沿用直连的递归过滤，保留 `sceneParam.docList`。用户账号与全局用户 ID 只取当前登录上下文，
+没有可信值时不采用前端同名值。未传业务字段也补可信身份；两者均为空才省略 metadata。
+request_id 使用原 approval_id。以下与 DomainAgent 六种场景逐一对应，当前账号为 demo_account：
 
 <!-- contract: relay-answer -->
 ```json
-{"type":"approval-response","request_id":"approval_demo","approved":true,"scope":"once","questionnaire_answers":{"label":{"请选择分析期间":"本月","请选择部署环境":["测试环境"]},"ignore":false}}
+{"type":"approval-response","request_id":"approval_demo","approved":true,"scope":"once","metadata":{"userAccount":"demo_account"},"questionnaire_answers":{"label":{"请选择分析期间":"本月","请选择部署环境":["测试环境"]},"ignore":false}}
 ```
 
 <!-- contract: relay-ignore-user -->
 ```json
-{"type":"approval-response","request_id":"approval_demo","approved":false,"scope":"once","questionnaire_answers":{"ignore":true,"ignored_questions":[{"question":"请选择分析期间","reason":"USER"},{"question":"请选择部署环境","reason":"USER"}]}}
+{"type":"approval-response","request_id":"approval_demo","approved":false,"scope":"once","metadata":{"userAccount":"demo_account"},"questionnaire_answers":{"ignore":true,"ignored_questions":[{"question":"请选择分析期间","reason":"USER"},{"question":"请选择部署环境","reason":"USER"}]}}
 ```
 
 <!-- contract: relay-ignore-timeout -->
 ```json
-{"type":"approval-response","request_id":"approval_demo","approved":false,"scope":"once","questionnaire_answers":{"ignore":true,"ignored_questions":[{"question":"请选择分析期间","reason":"TIMEOUT"},{"question":"请选择部署环境","reason":"TIMEOUT"}]}}
+{"type":"approval-response","request_id":"approval_demo","approved":false,"scope":"once","metadata":{"userAccount":"demo_account"},"questionnaire_answers":{"ignore":true,"ignored_questions":[{"question":"请选择分析期间","reason":"TIMEOUT"},{"question":"请选择部署环境","reason":"TIMEOUT"}]}}
 ```
 
 <!-- contract: relay-ignore-mixed -->
 ```json
-{"type":"approval-response","request_id":"approval_demo","approved":false,"scope":"once","questionnaire_answers":{"ignore":true,"ignored_questions":[{"question":"请选择分析期间","reason":"USER"},{"question":"请选择部署环境","reason":"TIMEOUT"}]}}
+{"type":"approval-response","request_id":"approval_demo","approved":false,"scope":"once","metadata":{"userAccount":"demo_account"},"questionnaire_answers":{"ignore":true,"ignored_questions":[{"question":"请选择分析期间","reason":"USER"},{"question":"请选择部署环境","reason":"TIMEOUT"}]}}
 ```
 
 <!-- contract: relay-partial -->
 ```json
-{"type":"approval-response","request_id":"approval_demo","approved":true,"scope":"once","questionnaire_answers":{"label":{"请选择分析期间":"本月"},"ignore":false,"ignored_questions":[{"question":"请选择部署环境","reason":"USER"}]}}
+{"type":"approval-response","request_id":"approval_demo","approved":true,"scope":"once","metadata":{"userAccount":"demo_account","sceneParam":{"period":"2026-11"}},"questionnaire_answers":{"label":{"请选择分析期间":"本月"},"ignore":false,"ignored_questions":[{"question":"请选择部署环境","reason":"USER"}]}}
 ```
 
 <!-- contract: relay-ignore-only -->
 ```json
-{"type":"approval-response","request_id":"approval_demo","approved":true,"scope":"once","questionnaire_answers":{"ignore":false,"ignored_questions":[{"question":"请选择部署环境","reason":"USER"}]}}
+{"type":"approval-response","request_id":"approval_demo","approved":true,"scope":"once","metadata":{"userAccount":"demo_account"},"questionnaire_answers":{"ignore":false,"ignored_questions":[{"question":"请选择部署环境","reason":"USER"}]}}
 ```
 
 旧整份忽略仍为 approved=false、questionnaire_answers 仅 `{"ignore":true}`，不新增明细。

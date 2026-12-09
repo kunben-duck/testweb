@@ -933,6 +933,16 @@ public class RelayWebSocketRuntimeAdapter implements RelayRuntimeProtocolAdapter
         } else {
             message.put("questionnaire_answers", Map.of());
         }
+        if (request.askUserQuestionnaire()) {
+            Map<String, Object> submitted = new LinkedHashMap<>(request.questionnaireMetadata());
+            submitted.remove("userAccount");
+            submitted.remove("globalUserId");
+            Map<String, Object> metadata = RelayRuntimeWireRequestMapper.relayMetadata(
+                    submitted, request.userAccount(), request.globalUserId());
+            if (!metadata.isEmpty()) {
+                message.put("metadata", metadata);
+            }
+        }
         return toJson(message);
     }
 

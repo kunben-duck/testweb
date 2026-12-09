@@ -478,6 +478,8 @@ paths:
                   interactionId: interaction_questionnaire_001
                   approved: true
                   scope: once
+                  metadata:
+                    sceneParam: {period: '2026-11'}
                   questionnaireAnswers:
                     label:
                       请选择分析期间: 本月
@@ -3207,6 +3209,8 @@ components:
             当前应用服务和页面业务上下文，不表示浏览器、操作系统或部署环境。
             NEXT、EDIT_USER和普通Intent澄清新建user消息时，清理后的metadata随原消息INSERT保存；
             复用历史user消息的请求不会覆盖原消息metadata，空metadata保存为null。
+            Ask User 回答/忽略只转发本次提交的业务字段：DomainAgent 放在请求体顶层，Relay 过滤后放在 metadata，
+            并只从当前登录上下文补充 userAccount/globalUserId。均不继承发问 Run 的 metadata。
         appId:
           type: string
           maxLength: 128
@@ -4144,9 +4148,11 @@ components:
         notes: |
           run-B 跳过 Intent，使用原 Relay runtimeSessionId 执行 RESUME，等待 session-ready 后发送
           approval-response。request_id 的值来源于入站 approval-request.approval_id；当前协议不发送
-          approval_id、metadata 或 timestamp。正常回答由后端补充 questionnaire_answers.ignore=false。
+          approval_id 或 timestamp。可选 metadata 包含过滤后的本次业务字段和可信身份；合并结果为空才省略。
+          正常回答由后端补充 questionnaire_answers.ignore=false。
           可选ignoredQuestions映射为ignored_questions；没有答案的逐题提交省略label，ignore=false。
-          新字段需下游支持后启用，不传时出站报文保持不变。DomainAgent使用相同答案映射，但仍使用原HTTP请求。
+          未传 ignoredQuestions 不新增答案明细。即使未传业务 metadata，Relay 也会发送当前可用的可信身份。
+          DomainAgent 使用相同答案映射，但本次业务字段展开在原 HTTP 请求体顶层。
 
     RelayQuestionnaireQuestion:
       type: object

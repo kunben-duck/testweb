@@ -817,6 +817,27 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
     }
 
     @Test
+    void invalidSubmittedDocListDoesNotDispatchAndCorrectedAnswerUsesOnlyCurrentMetadata() {
+        var waiting = start();
+        var mapper = new DomainAgentChatRequestMapper(new DomainAgentProperties());
+        var send = answer;
+        answer = request -> {
+            mapper.toInteractionWireRequest(request);
+            return send.apply(request);
+        };
+        Map<String, Object> ignored = Map.of("ignore", true);
+        var failed = startResponse(waiting, false, ignored, Map.of("sceneParam", Map.of("docList", "invalid")));
+        assertThat(awaitTerminal(failed).getLast().type()).isEqualTo("run.failed");
+        assertThat(submitted.get().dispatchState().responseDispatched()).isFalse();
+        assertThat(interactions.requests.get(waiting.id()).status()).isEqualTo(ChatInteractionStatus.WAITING);
+
+        var corrected = startResponse(waiting, false, ignored, Map.of("period", "2026-11"));
+        assertThat(awaitTerminal(corrected).getLast().type()).isEqualTo("run.completed");
+        assertThat(mapper.toInteractionWireRequest(submitted.get())).containsEntry("period", "2026-11")
+                .doesNotContainKeys("business", "sceneParam");
+    }
+
+    @Test
     void failureBeforeSubmissionRestoresWaitingAndRetryCompletesWithTheSavedAnswer() {
         try (var observation = new ObservationTestFixture()) {
             observation.wire(service);
@@ -939,8 +960,13 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
     }
 
     private ChatRunStartResult startResponse(ChatInteractionRequest waiting, boolean approved, Map<String, Object> answers) {
+        return startResponse(waiting, approved, answers, Map.of());
+    }
+
+    private ChatRunStartResult startResponse(ChatInteractionRequest waiting, boolean approved, Map<String, Object> answers,
+                                             Map<String, Object> metadata) {
         var started = service.startRun(user, new ChatCommand(null, null, null, waiting.sessionId(), null, "mobile", null,
-                List.of(), Map.of(), null, null, ChatRunMode.CONTINUE_INTERACTION, null, null, null,
+                List.of(), metadata, null, null, ChatRunMode.CONTINUE_INTERACTION, null, null, null,
                 null, waiting.id(), approved, "once", answers), RuntimeForwardHeaders.empty())
                 .block(Duration.ofSeconds(10));
         assertThat(started.userMessageId()).isEqualTo(waiting.userMessageId());

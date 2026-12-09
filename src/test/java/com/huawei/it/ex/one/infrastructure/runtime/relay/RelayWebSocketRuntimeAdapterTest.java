@@ -61,6 +61,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -164,7 +165,8 @@ class RelayWebSocketRuntimeAdapterTest {
                 new com.fasterxml.jackson.core.type.TypeReference<>() { });
         var request = new AgentRuntimeInteractionResponseRequest("tenant_demo", "user_demo", "demo_account", null,
                 "session_demo", "run_B", "relay_session_demo", "relay", "interaction_questionnaire_001",
-                "AGENT_CLARIFICATION", "approval_demo", response, RuntimeForwardHeaders.empty());
+                "AGENT_CLARIFICATION", "approval_demo", response, RuntimeForwardHeaders.empty(), TraceContext.empty(),
+                Map.of(AgentRuntimeInteractionResponseRequest.ASK_USER, true), RuntimeInteractionDispatchState.tracked());
         FakeWebSocketClient client = new FakeWebSocketClient(List.of(
                 "{\"type\":\"session-ready\",\"session_id\":\"relay_session_demo\"}",
                 "{\"type\":\"session-state\",\"state\":\"completed\",\"session_id\":\"relay_session_demo\"}"));
@@ -1421,8 +1423,48 @@ class RelayWebSocketRuntimeAdapterTest {
         assertThat(response.path("questionnaire_answers").has("ignore")).isTrue();
         assertThat(response.path("questionnaire_answers").path("ignore").asBoolean()).isFalse();
         assertThat(response.has("approval_id")).isFalse();
-        assertThat(response.has("metadata")).isFalse();
+        assertThat(response.path("metadata")).isEqualTo(objectMapper.valueToTree(
+                Map.of("clientTraceId", "trace-1", "userAccount", "account1", "globalUserId", 1001)));
         assertThat(response.has("timestamp")).isFalse();
+    }
+
+    @Test
+    void questionnaireMetadataUsesCurrentIdentityOnlyAndKeepsLegacyInteractionsUnchanged() throws Exception {
+        Map<String, Object> forged = Map.of("userAccount", "untrusted", "globalUserId", 42);
+        var scene = Map.of("docList", List.of(Map.of("docId", "D1", "token", "untrusted")));
+        var submitted = new LinkedHashMap<>(forged);
+        submitted.put("sceneParam", scene);
+        submitted.put("traceId", "untrusted");
+        var onlyScene = Map.of("docList", List.of(Map.of("docId", "D1")));
+        assertThat(responseMetadata(true, submitted, null, null)).isEqualTo(objectMapper.valueToTree(
+                Map.of("sceneParam", onlyScene)));
+        assertThat(responseMetadata(true, forged, "current", null))
+                .isEqualTo(objectMapper.valueToTree(Map.of("userAccount", "current")));
+        assertThat(responseMetadata(true, forged, null, 17L))
+                .isEqualTo(objectMapper.valueToTree(Map.of("globalUserId", 17)));
+        assertThat(responseMetadata(true, null, "current", null))
+                .isEqualTo(objectMapper.valueToTree(Map.of("userAccount", "current")));
+        assertThat(responseMetadata(true, forged, " ", null)).isNull();
+        assertThat(responseMetadata(false, submitted, "current", 17L)).isNull();
+    }
+
+    private JsonNode responseMetadata(boolean questionnaire, Map<String, Object> metadata, String account, Long id)
+            throws Exception {
+        var client = new FakeWebSocketClient(List.of(
+                "{\"type\":\"session-ready\",\"session_id\":\"relay-session-1\"}",
+                "{\"type\":\"session-state\",\"state\":\"completed\",\"session_id\":\"relay-session-1\"}"));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("approved", false);
+        payload.put("questionnaireAnswers", Map.of("ignore", true));
+        if (metadata != null) {
+            payload.put("metadata", metadata);
+        }
+        var request = new AgentRuntimeInteractionResponseRequest("t", "u", account, id, "s", "run",
+                "relay-session-1", "relay", "i", "AGENT_CLARIFICATION", "q1", payload, RuntimeForwardHeaders.empty(),
+                TraceContext.empty(), Map.of(AgentRuntimeInteractionResponseRequest.ASK_USER, questionnaire),
+                RuntimeInteractionDispatchState.untracked());
+        StepVerifier.create(adapter(client).continueWithUserResponse(request)).expectNextCount(3).verifyComplete();
+        return objectMapper.readTree(client.sent().get(1)).get("metadata");
     }
 
     @Test
@@ -1536,6 +1578,7 @@ class RelayWebSocketRuntimeAdapterTest {
             JsonNode response = objectMapper.readTree(client.sent().get(1));
             assertThat(response).isEqualTo(objectMapper.valueToTree(Map.of("type", "approval-response",
                     "request_id", "approval-1", "approved", i >= 3, "scope", "once",
+                    "metadata", Map.of("clientTraceId", "trace-1", "userAccount", "account1", "globalUserId", 1001),
                     "questionnaire_answers", expected.get(i))));
         }
     }
@@ -2045,6 +2088,7 @@ class RelayWebSocketRuntimeAdapterTest {
                 ),
                 RuntimeForwardHeaders.empty(),
                 new TraceContext("interaction-trace-1"),
+                Map.of(AgentRuntimeInteractionResponseRequest.ASK_USER, true),
                 dispatchState
         );
     }
@@ -2054,6 +2098,10 @@ class RelayWebSocketRuntimeAdapterTest {
     }
 
     private AgentRuntimeInteractionResponseRequest expertInteractionRequest(AgentRuntimeInteractionResponseRequest delegate) {
+        var runtimeMetadata = new LinkedHashMap<>(RuntimeProfileMetadata.runMetadataOverlay(
+                RuntimeProfileMetadata.bindingMetadata(RuntimeProfile.DOMAIN_EXPERT, "delegate",
+                        "domain_expert", "system-awareness"), "delegate", "domain_expert"));
+        runtimeMetadata.putAll(delegate.runtimeMetadata());
         return new AgentRuntimeInteractionResponseRequest(
                 delegate.tenantId(),
                 delegate.userId(),
@@ -2069,14 +2117,7 @@ class RelayWebSocketRuntimeAdapterTest {
                 delegate.responsePayload(),
                 delegate.forwardHeaders(),
                 delegate.traceContext(),
-                RuntimeProfileMetadata.runMetadataOverlay(
-                        RuntimeProfileMetadata.bindingMetadata(
-                                RuntimeProfile.DOMAIN_EXPERT,
-                                "delegate",
-                                "domain_expert",
-                                "system-awareness"),
-                        "delegate",
-                        "domain_expert"),
+                runtimeMetadata,
                 delegate.dispatchState());
     }
 

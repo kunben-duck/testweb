@@ -156,9 +156,11 @@ class ConfiguredDomainAgentClientTest {
                 new DomainAgentChatRequestMapper(properties), new DomainAgentResponseNormalizer(objectMapper));
         var request = new AgentRuntimeInteractionResponseRequest("t", "u", "u", null, "session", "run-b",
                 "domain-session", "domain-agent", "interaction", "CLARIFICATION", "q1",
-                Map.of("approved", false, "questionnaireAnswers", Map.of("ignore", true)),
+                Map.of("approved", false, "questionnaireAnswers", Map.of("ignore", true),
+                        "metadata", Map.of("bizContext", Map.of("period", "2026-11"))),
                 RuntimeForwardHeaders.fromCookieHeader("sid=abc", 8192), TraceContext.empty(),
-                Map.of("userMessageId", "msg-u", "skillId", "skill-a"), dispatch);
+                Map.of("userMessageId", "msg-u", "skillId", "skill-a",
+                        AgentRuntimeInteractionResponseRequest.ASK_USER, true), dispatch);
         StepVerifier.create(client.continueWithUserResponse(request))
                 .assertNext(event -> assertThat(event.payload()).containsEntry("delta", "before"))
                 .assertNext(event -> assertThat(event.type()).isEqualTo("runtime.card"))
@@ -170,7 +172,8 @@ class ConfiguredDomainAgentClientTest {
                 .isEqualTo(objectMapper.readTree("""
                         {"type":"approval-response","runId":"run-b","messageId":"msg-u",
                          "sessionId":"domain-session","skillId":"skill-a","request_id":"q1",
-                         "approved":false,"scope":"once","questionnaire_answers":{"ignore":true}}
+                         "approved":false,"scope":"once","questionnaire_answers":{"ignore":true},
+                         "bizContext":{"period":"2026-11"}}
                         """));
     }
 
