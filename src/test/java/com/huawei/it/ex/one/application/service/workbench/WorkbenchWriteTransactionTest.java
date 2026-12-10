@@ -83,22 +83,19 @@ class WorkbenchWriteTransactionTest {
 
     @Test
     void concurrentProductCreateReturnsOneTaskAndOriginalReceipt() throws Exception {
-        concurrentCreate(false);
+        concurrentCreate(createBody(uuid()));
     }
 
-    @Test
-    void concurrentChatCreateRereadsReceiptAfterWaitingForSourceSession() throws Exception {
-        concurrentCreate(true);
+    @ParameterizedTest
+    @ValueSource(strings = {"sessionId", "taskCreationContext"})
+    void concurrentChatCreateRereadsReceiptAfterWaitingForSourceSession(String sourceField) throws Exception {
+        String sessionId = uuid();
+        jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES (?,'demo','owner','ACTIVE')", sessionId);
+        concurrentCreate(chatBody(uuid()).put(sourceField, sessionId));
     }
 
-    private void concurrentCreate(boolean chat) throws Exception {
-        String request = uuid();
-        var body = createBody(request);
-        if (chat) {
-            jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES (?,'demo','owner','ACTIVE')", request);
-            body.put("channel", "CHAT").put("taskCreationContext", request);
-            body.putObject("creator").put("type", "USER").put("id", "owner").put("name", "Owner");
-        }
+    private void concurrentCreate(ObjectNode body) throws Exception {
+        String request = body.required("requestId").asText();
         try (var winner = sessions.openSession(false)) {
             var first = services(winner).creation.create(body);
             var retry = contend(winner, s -> services(s).creation.create(body.deepCopy()));
@@ -108,8 +105,53 @@ class WorkbenchWriteTransactionTest {
             String id = first.response().path("taskId").textValue();
             assertThat(value("SELECT count(*) FROM fin_ex_wb_task_t WHERE create_request_id=?", request)).isEqualTo("1");
             assertLedger(id, 1);
+            boolean chat = "CHAT".equals(body.required("channel").asText());
             assertThat(value("SELECT count(*) FROM fin_ex_wb_task_session_t WHERE task_id=?", id)).isEqualTo(chat ? "1" : "0");
         }
+    }
+
+    @Test
+    void directChatCreateUsesTheOwnedSessionForTenantAndCanOnlyBindItOnce() {
+        String request = uuid();
+        String session = uuid();
+        String otherSession = uuid();
+        var body = chatBody(request).put("sessionId", session);
+        jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES "
+                + "(?,'session-tenant','owner','ACTIVE'),(?,'session-tenant','owner','ACTIVE')", session, otherSession);
+
+        var first = tx(s -> services(s).creation.create(body));
+        String id = first.response().required("taskId").asText();
+        assertThat(first.created()).isTrue();
+        assertThat(value("SELECT tenant_id FROM fin_ex_wb_task_t WHERE task_id=?", id)).isEqualTo("session-tenant");
+        assertThat(jdbc.queryForMap("SELECT session_id, tenant_id, user_id, relation_type FROM fin_ex_wb_task_session_t WHERE task_id=?", id))
+                .containsEntry("session_id", session).containsEntry("tenant_id", "session-tenant")
+                .containsEntry("user_id", "owner").containsEntry("relation_type", "SOURCE");
+
+        var retry = body.deepCopy().put("tenantId", "session-tenant").put("taskCreationContext", "expired");
+        var replay = tx(s -> services(s).creation.create(retry));
+        assertThat(replay.created()).isFalse();
+        assertThat(replay.response()).isEqualTo(first.response());
+        assertThatThrownBy(() -> tx(s -> services(s).creation.create(body.deepCopy().put("sessionId", otherSession))))
+                .hasMessage("CREATE_KEY_CONFLICT");
+        assertThatThrownBy(() -> tx(s -> services(s).creation.create(body.deepCopy().put("requestId", uuid()))))
+                .hasMessage("SESSION_ALREADY_LINKED");
+    }
+
+    @Test
+    void directChatCreateRejectsMissingDeletedForeignOrTenantMismatchedSourcesWithoutWritingATask() {
+        String request = uuid();
+        String session = uuid();
+        var body = chatBody(request).put("sessionId", session);
+        assertThatThrownBy(() -> tx(s -> services(s).creation.create(body))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES (?,'session-tenant','other','ACTIVE')", session);
+        assertThatThrownBy(() -> tx(s -> services(s).creation.create(body))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        jdbc.update("UPDATE fin_ex_chat_session_t SET user_id='owner',status='DELETED' WHERE id=?", session);
+        assertThatThrownBy(() -> tx(s -> services(s).creation.create(body))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        jdbc.update("UPDATE fin_ex_chat_session_t SET status='ACTIVE' WHERE id=?", session);
+        assertThatThrownBy(() -> tx(s -> services(s).creation.create(body.deepCopy().put("tenantId", "other-tenant"))))
+                .hasMessage("TASK_ACCESS_DENIED");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_t WHERE create_request_id=?", request)).isEqualTo("0");
+        assertThat(value("SELECT count(*) FROM fin_ex_wb_task_session_t WHERE session_id=?", session)).isEqualTo("0");
     }
 
     @Test
@@ -507,6 +549,12 @@ class WorkbenchWriteTransactionTest {
                  "creator":{"type":"PRODUCT","id":"finance","name":"Finance"},
                  "responsibleAgent":{"id":"lead","name":"Lead"},"executingAgents":[],"agentExecutionStatus":"IDLE"}
                 """.formatted(id));
+    }
+
+    private ObjectNode chatBody(String request) {
+        var body = createBody(request).put("channel", "CHAT");
+        body.putObject("creator").put("type", "USER").put("id", "owner").put("name", "Owner");
+        return body;
     }
 
     private ObjectNode batch(String event, int version, String... changes) {

@@ -12,7 +12,7 @@ import java.util.Set;
 public record WorkbenchAction(String action, String requestId, String expectedTaskVersion,
                               @com.fasterxml.jackson.annotation.JsonIgnore String confirmationToken) {
     private static final Set<String> ACTIONS = Set.of("START", "PAUSE", "RESUME", "TERMINATE", "DELETE");
-    private static final Set<String> RESERVED = Set.of("workbenchAction", "workbenchCommand", "taskCreationContext",
+    private static final Set<String> RESERVED = Set.of("workbenchAction", "workbenchCommand", "taskCreationContext", "chatSessionId",
             "taskActionContext", "referenceToken", "taskId", "taskVersion", "expectedTaskVersion",
             "assignmentVersion", "actorUserId", "taskAllowedActions", "confirmationToken");
 

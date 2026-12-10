@@ -42,6 +42,18 @@ def validate_identity(spec, route, op):
         return
     if headers or op.get("security"):
         raise ValueError(f"{route}: machine writes must accept JSON without request identity headers")
+    if route == CREATE:
+        request = op["requestBody"]["content"]["application/json"]
+        chat = next(ex["value"] for ex in request["examples"].values() if ex["value"]["channel"] == "CHAT")
+        assert chat["sessionId"] and "taskCreationContext" not in chat
+        base = {k: v for k, v in chat.items() if k != "sessionId"}
+        validator = OAS30WriteValidator(local_schema(spec, request["schema"]))
+        validator.validate({**base, "taskCreationContext": "legacy-token"})
+        validator.validate({**chat, "taskCreationContext": "unused-token"})
+        for invalid in (base, {**chat, "sessionId": ""}, {**chat, "sessionId": "bad id"},
+                        {**chat, "creator": {**chat["creator"], "type": "PRODUCT"}},
+                        {**chat, "channel": "AGENT"}, {**base, "channel": "AGENT", "taskCreationContext": "token"}):
+            assert not validator.is_valid(invalid), invalid
     if route == SYNC:
         missing = local_schema(spec, op["responses"]["404"])["content"]["application/json"]
         error = missing["examples"]["invisibleTask"]["value"]

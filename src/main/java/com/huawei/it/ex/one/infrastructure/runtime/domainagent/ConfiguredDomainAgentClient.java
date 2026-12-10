@@ -106,7 +106,6 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
     private Flux<ChatEvent> exchange(ExchangeRequest request) {
         String runId = request.runId();
         String sessionId = request.sessionId();
-        Map<String, Object> body = request.body();
         return Flux.defer(() -> {
             var observation = observations.begin(request.context(), request.target());
             Flux<ChatEvent> source = Flux.defer(() -> {
@@ -124,8 +123,10 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
                         .timeout(properties.getStreamIdleTimeout(), Flux.error(domainAgentTimeout(
                                 "IDLE", properties.getStreamIdleTimeout())))
                         .map(utf8Decoder::decode);
-                // A signed task.reference requires an ownership query. Never run JDBC on the HTTP event loop.
-                if (body.containsKey("taskCreationContext")) response = response.publishOn(Schedulers.boundedElastic(), 1);
+                // Any workbench chat response can reference a task and require an ownership query.
+                if (requestMapper.checksTaskOwnership()) {
+                    response = response.publishOn(Schedulers.boundedElastic(), 1);
+                }
                 return response
                         .concatWith(Mono.fromSupplier(utf8Decoder::finish))
                         .flatMapIterable(chunk -> responseNormalizer.normalize(

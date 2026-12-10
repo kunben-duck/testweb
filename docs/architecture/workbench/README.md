@@ -2,7 +2,7 @@
 
 本目录包含工作台接口契约、部署说明和月结示例。月结账差 1,200 元从无步骤规划开始，经过双步并行、周复核办理在途款、登记 J17 和主责交接，最后由 Agent 显式完成整单。终点是 **V8/F10，s1 S7、s2 S0**；CHAT 来源建单和 START Run 是独立分支，不加到这笔账上。
 
-**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。启用前先由 DBA 按下文完成数据库安装或升级。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。登记企业 SDK 使用的租户下的 Agent 到 Skill 映射，设置跨实例一致的签名密钥，再按接入方灰度开启。CHAT 建单另需接入 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)，仅用于授权为原 Run 签发绑定应用的建单凭据，不是机器入口鉴权。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。办理卡片时由业务产品核验实际权限。
+**本分支的启用条件**：默认 `financeex.workbench.enabled=false`。启用前先由 DBA 按下文完成数据库安装或升级。用户入口复用对话实际选用的 `AuthContextProvider` Bean，无须工作台专用身份接口，不信浏览器租户头。固定 `1111` 无法区分真实用户；生产必须选用解析真实登录身份的 Provider。登记企业 SDK 使用的租户下的 Agent 到 Skill 映射，设置跨实例一致的签名密钥，再按接入方灰度开启。使用短期建单凭据的旧 CHAT 调用依赖 [WorkbenchAuthorizationPort.creationApp](../../../src/main/java/com/huawei/it/ex/one/application/integration/identity/WorkbenchAuthorizationPort.java)。按平台会话 ID 建单可直接使用来源会话。密钥不下发给浏览器；终止和删除需要对精确动作签发短期确认凭据。办理卡片时由业务产品核验实际权限。
 
 工作台联调部署可将 `financeex.workbench.relaxed-workflow-validation`（环境变量 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION`）设为 `true` 并重启所有实例。默认 `false`。开关覆盖整套部署：普通进度可跳级上报；两种人工卡上报方式都容忍缺失或无效的接收人，无有效接收人时无人可见。人工卡 `data` 和办理回执 `resultData` 在两种模式下都支持自定义业务 JSON 对象及多行 Markdown。发卡授权和指派仍生效。具体适用范围见[领域 Agent 工作台对接指南第 3 节](领域Agent工作台对接指南.md)。
 
@@ -15,7 +15,7 @@
 | 对照完整请求、回执和订阅 | [Markdown 数据流](agent-task-dataflow.md) · [离线 HTML](agent-task-dataflow.html) |
 | 对照普通聊天 | [前端集成](../../frontend-integration.md) · [Agent 转发](../../agent-runtime-forwarding.md) |
 
-主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。企业网关负责调用方鉴权。`CHAT` 建单使用已验证的原 Run 凭据中的用户租户，独立建单直接传与企业 SDK 一致的 `tenantId`，普通任务不需要为应用预置字典或租户映射。已有唯一字典登记的旧建单请求仍可省略 tenantId。非空扩展字段需要对应的字段字典。同步按建单回执的 `taskId` 读取原任务归属，再校验新批次的业务指派和版本。已有任务沿用其入库值，升级不会修正历史归属。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
+主表 39 列、步骤表 22 列，工作台之外的聊天及产品流水不计入。服务间写入口只有创建和同步。企业网关负责调用方鉴权。`CHAT` 建单将 Agent 入参的 `chatSessionId` 填入建单请求的 `sessionId`，使用来源会话的租户，独立建单直接传与企业 SDK 一致的 `tenantId`，普通任务不需要为应用预置字典或租户映射。已有唯一字典登记的旧建单请求仍可省略 tenantId。非空扩展字段需要对应的字段字典。同步按建单回执的 `taskId` 读取原任务归属，再校验新批次的业务指派和版本。已有任务沿用其入库值，升级不会修正历史归属。用户动作走真实任务会话的 Runs；产品办理提交给产品，任务变化只认已提交的 Agent 同步。
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 

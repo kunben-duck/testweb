@@ -48,7 +48,7 @@ public interface WorkbenchMapper extends WorkbenchTaskRepository {
      */
     int audit(Map<String, Object> args);
 
-    /** 锁定未删除且归属一致的来源会话。
+    /** 锁定未删除且归属一致的来源会话，返回该会话的租户。
      * @param args 本操作的可信关联键及行字段
      */
     String lockSourceSession(Map<String, Object> args);
@@ -62,6 +62,11 @@ public interface WorkbenchMapper extends WorkbenchTaskRepository {
      * @param args 本操作的可信关联键及行字段
      */
     int insertSource(Map<String, Object> args);
+
+    /** 查找来源会话在建单时已启动、当前仍活跃的 Run，供原对话展示任务卡。
+     * @param taskId 任务标识
+     */
+    String activeSourceRun(String taskId);
 
     /** 读取当前参与人身份和展示名称。
      * @param args 本操作的可信关联键及行字段

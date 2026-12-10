@@ -22,7 +22,7 @@
 | 物理列 | 类型 | 可空 | 默认 | 含义、来源与写入点 |
 |---|---|---|---|---|
 | `task_id` | NVARCHAR2(64) | 否 | 必供 | 服务端建单生成的全局 ID |
-| `tenant_id` | NVARCHAR2(128) | 否 | 必供 | 独立建单使用请求中的 tenantId，旧请求可使用应用的唯一登记归属；CHAT 取自已验证的原 Run，建单后固定 |
+| `tenant_id` | NVARCHAR2(128) | 否 | 必供 | 独立建单使用请求中的 tenantId，旧请求可使用应用的唯一登记归属；CHAT 取自来源会话，建单后固定 |
 | `owner_id` | NVARCHAR2(128) | 否 | 必供 | 唯一责任用户；建单/授权变更 |
 | `owner_name` | NVARCHAR2(256) | 否 | 必供 | 责任人展示名，与 ID 同批更新 |
 | `creator_type` | NVARCHAR2(32) | 否 | 必供 | 原始创建者 USER/PRODUCT，建单固定 |

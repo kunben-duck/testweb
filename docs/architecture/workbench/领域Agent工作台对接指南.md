@@ -13,7 +13,7 @@
 
 **接入与身份。** 平台开启工作台后，产品和 Agent 通过企业网关调用以上相对路径，请求头使用 `Content-Type: application/json`。企业网关负责调用方鉴权。工作台用请求中的业务 `agentId` 和任务记录校验谁能改计划、报进度、发卡或登记回执。若需限制某调用服务只能代表指定应用，这一对应关系由网关控制。两个接口均无需 `X-Tenant-Id`。
 
-**租户归属。** 独立建单传企业 SDK 用户上下文使用的实际 `tenantId`。CHAT 建单由原会话签名凭据确定归属。同步只把建单回执中的 `taskId` 填入路径，服务从原任务获取归属；同步请求体不接受 `taskId` 或 `tenantId`。
+**租户归属。** 独立建单传企业 SDK 用户上下文使用的实际 `tenantId`。CHAT 建单使用来源聊天会话的租户。同步只把建单回执中的 `taskId` 填入路径，服务从原任务获取归属；同步请求体不接受 `taskId` 或 `tenantId`。
 
 **标识与数值。** 平台生成 `taskId`。主责 Agent 给任务内的分组和步骤指定稳定的 `groupId`、`stepId`，后续更新沿用原 ID。机器标识为 1–128 个 ASCII 字母、数字、下划线、点或短横线；SDK 租户值另按第 2 节规则。版本、游标、帧号用十进制**字符串**，如 `"1"`。排序 `sortOrder` 用非负 JSON 整数，如 `1`。
 
@@ -23,7 +23,7 @@
 
 ### 请求字段
 
-`POST /v1/internal/tasks` 接收 12 个各渠道共用的必填字段。独立渠道通常另传 `tenantId`，CHAT 渠道另传 `taskCreationContext`。
+`POST /v1/internal/tasks` 接收 12 个各渠道共用的必填字段。独立渠道通常另传 `tenantId`，CHAT 渠道另传 `sessionId`。
 
 | 必填字段 | 类型 | 用途与约束 |
 | --- | --- | --- |
@@ -41,8 +41,9 @@
 
 | 条件或可选字段 | 类型 | 用途与约束 |
 | --- | --- | --- |
-| `tenantId` | string | 独立建单直接传 SDK 使用的原始值。必须是有效 Unicode 字符串，非空白，最多 128 个码点，不能含 NUL。CHAT 可以省略；传入时须与签名租户完全一致，否则返回 `403 TASK_ACCESS_DENIED`。 |
-| `taskCreationContext` | string | 仅 CHAT 必填。原样回传原 Run 下发的短期签名凭据，最多 4096 个字符。此时 `creator.type="USER"`，`creator.id` 与 `owner.id` 都必须是凭据中的用户。其他渠道省略此字段。 |
+| `tenantId` | string | 独立建单直接传 SDK 使用的原始值。必须是有效 Unicode 字符串，非空白，最多 128 个码点，不能含 NUL。CHAT 可以省略；传入时须与来源会话的租户完全一致，否则返回 `403 TASK_ACCESS_DENIED`。 |
+| `sessionId` | string | CHAT 建单时填写本轮 Agent 请求顶层的 `chatSessionId`。平台按该会话确定租户，同时把新任务绑定到该会话。其他渠道省略此字段。 |
+| `taskCreationContext` | string | 兼容已有 CHAT 调用。仅在缺少 `sessionId` 时使用原 Run 的有效签名凭据，最多 4096 个字符。其他渠道省略此字段。 |
 | `description`、`progressSummary` | string 或 null | 分别为任务说明、用户可见的进展摘要，各最多 1000 个字符。 |
 | `businessCode`、`statusDescription` | string 或 null | 外部业务编码最多 128 个字符；业务状态说明最多 8192 个字符。 |
 | `tags` | array | 最多 128 个非空白标签，同一标签保留首次出现的位置。 |
@@ -57,7 +58,7 @@
 
 ### 建单回执与重试
 
-首次创建返回 HTTP 201。业务幂等键为 `(tenantId, appId, requestId)`。以相同键、相同业务内容重发时返回 HTTP 200 和原始建单回执，即使任务已推进也仍返回建单时的版本。显式传租户与兼容方式省略租户，只要解析为同一租户且其余内容相同，就命中同一请求。相同键对应不同内容返回 `409 CREATE_KEY_CONFLICT`。CHAT 重试仍须有有效的原 Run 凭据。
+首次创建返回 HTTP 201。业务幂等键为 `(tenantId, appId, requestId)`。以相同键、相同业务内容重发时返回 HTTP 200 和原始建单回执，即使任务已推进也仍返回建单时的版本。显式传租户与兼容方式省略租户，只要解析为同一租户且其余内容相同，就命中同一请求。相同键对应不同内容返回 `409 CREATE_KEY_CONFLICT`。CHAT 重试沿用首次建单的来源字段。升级前仅凭 `taskCreationContext` 发起的请求，重试时仍使用有效凭据并保持原业务请求体。改用 `sessionId` 会改变请求指纹，同一建单键将返回 `409 CREATE_KEY_CONFLICT`。
 
 | 回执字段 | 用途 |
 | --- | --- |
@@ -65,7 +66,7 @@
 | `taskVersion` | 初始 `"1"`。下一次状态批用作 `expectedTaskVersion`。 |
 | `assignmentVersion` | 初始 `"1"`。每次状态或输出回调都传当前指派代数，主责实际交接后使用新值。 |
 | `feedSeq` | 初始 `"1"`。任务事件流的游标，供读取与续订使用。 |
-| `referenceToken` | 仅 CHAT 建单返回，供原 Run 展示任务引用。 |
+| `referenceToken` | CHAT 建单按需返回。平台已配置签名密钥，且建单时来源会话正在执行的 Run 在返回回执时仍活跃，才为该 Run 签发短期展示凭据。 |
 
 ### A　领域 Agent 最小建单
 
@@ -808,7 +809,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 
 ### 5.1　从已有对话创建任务
 
-准备一条尚未绑定任务的原聊天会话。用户 `u-lin` 在该会话启动 Run，领域 Agent 已从原 Run 获得用于 `finance` 和 `close-lead` 的有效 `taskCreationContext`。请求中的 `owner.id` 和 `creator.id` 都填写该用户，`creator.type` 为 `USER`。本例从签名凭据取得租户，省略 `tenantId`。
+用户 `u-lin` 在已有对话中请求创建任务。Agent 读取 ChatService 调用请求顶层的 `chatSessionId`，原样赋给建单请求的 `sessionId`。调用请求中另一个字段 `sessionId` 用于领域 Agent 自身的对话续接，值可能与平台会话 ID 不同。本例由平台会话确定租户，`creator.type` 填 `USER`，`creator.id` 和 `owner.id` 都填该会话的用户。
 
 **请求**　`POST /v1/internal/tasks`
 
@@ -826,7 +827,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
   "executingAgents": [],
   "status": "PENDING",
   "agentExecutionStatus": "IDLE",
-  "taskCreationContext": "<原 Run 下发的建单凭据>"
+  "sessionId": "session_00000000000000000000000000000051"
 }
 ```
 
@@ -843,7 +844,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 }
 ```
 
-建单和来源会话绑定在同一事务提交。Agent 可在原聊天响应流返回下列任务引用帧。联调时用实际回执替换 `taskId` 和展示凭据。
+建单和来源会话绑定在同一事务提交。若回执含 `referenceToken`，Agent 可在对应 Run 的响应流中返回下列任务引用帧。省略该展示凭据时，任务和会话绑定仍已创建。
 
 ```json
 {
@@ -959,8 +960,8 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 字段与标识 | 建单或状态批多传字段返回 `400 INVALID_<字段名>`。机器 ID 限 1–128 个 ASCII 字母、数字、下划线、短横线或点。命名对象的 `name` 须非空白且最多 256 个码点。命名对象多传属性、缺少 ID/名称，分别按实际字段报错；名单超过 128 项或同一名单 ID 重复，按名单字段报错。 |
 | 渠道、语言与初态 | 按第 2 节提交必填字段。渠道、语言或业务执行状态格式错误分别返回 `400 INVALID_channel`、`INVALID_locale`、`INVALID_agentExecutionStatus`。业务状态拼写错误返回 `400 INVALID_status`；合法枚举用于建单时仅接受 `PENDING`，例如直接传 `RUNNING` 返回 `400 INVALID_INITIAL_STATUS`。 |
 | 创建者与租户 | `creator.type` 限 `PRODUCT` 或 `USER`，其他值返回 `400 INVALID_creator`。`PRODUCT` 的 `creator.id` 须等于 `appId`，误填租户 ID 会返回 `403 TASK_ACCESS_DENIED`。独立渠道显式传 SDK 的 `tenantId`；值无效或省略后按应用查不到租户返回 `400 INVALID_TENANT_ID`，查到多个不同租户返回 `409 APP_TENANT_AMBIGUOUS`。 |
-| CHAT 凭据 | 仅 CHAT 接收且必填 `taskCreationContext`，渠道使用有误、CHAT 漏填、空白或超长返回 `400 INVALID_taskCreationContext`。CHAT 须由 `USER` 创建且 `creator.id=owner.id`；签名、有效期、应用、用户、主责 Agent、Agent 对应技能或显式租户不匹配，返回 `403 TASK_ACCESS_DENIED`。请回传原 Run 签发的有效凭据。 |
-| CHAT 来源会话 | 首次绑定时，签名租户和用户下找不到有效来源会话返回 `404 TASK_RESOURCE_NOT_FOUND`。会话已关联任务时，用另一建单请求再次绑定会返回 `409 SESSION_ALREADY_LINKED`。 |
+| CHAT 建单参数 | 仅 CHAT 接收 `sessionId` 和兼容字段 `taskCreationContext`。同时提交时以 `sessionId` 为准。两者均未提交或会话 ID 格式有误返回 `400 INVALID_sessionId`。仅提交旧凭据时仍校验签名、有效期、应用、用户和 Agent/Skill 绑定。 |
+| CHAT 来源会话 | `creator.type` 必须为 `USER`，`creator.id` 与 `owner.id` 相同。该用户下找不到有效会话返回 `404 TASK_RESOURCE_NOT_FOUND`。显式租户与会话租户不符返回 `403 TASK_ACCESS_DENIED`。另一建单请求重复绑定同一会话返回 `409 SESSION_ALREADY_LINKED`。 |
 | 扩展字段 | `extensions` 可省略或填 `{}`。传入时须为对象，最多 64 个键，类型或数量超限可返回 `400 INVALID_extensions`。无对应字典返回 `400 INVALID_SCHEMA_REQUIRED`，键未登记返回 `400 INVALID_UNREGISTERED_FIELD`。已登记键可传 null。TEXT 须为至多 300 个码点的字符串，NUMBER 为 JSON 数值，BOOLEAN 为 JSON 布尔值，TIME 为可解析的时间点（如 `2026-12-07T01:20:00Z`）。字典的类型定义本身不受支持时返回 `400 INVALID_extensionType`；字段值类型不符分别返回 `400 INVALID_extensionText`、`INVALID_extensionNumber`、`INVALID_extensionBoolean`、`INVALID_extensionTime`。 |
 | 计划时间与幂等 | `plannedStart`、`plannedEnd` 可独立省略或传 null。格式或日期错误返回 `400 INVALID_PLAN_TIME`；合并已有值后开始晚于结束返回 `400 INVALID_PLAN_INTERVAL`。同一租户、应用、`requestId` 的内容须一致，重试返回原建单回执和 HTTP 200；键已接受又改变内容，返回 `409 CREATE_KEY_CONFLICT`。 |
 
@@ -1044,7 +1045,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 
 | 请求 | 应保留的标识 | 原请求重放结果 |
 | --- | --- | --- |
-| 建单 | 同一租户、`appId`、`requestId` 及原建单内容。CHAT 仍需原 Run 的有效建单凭据。 | 首次 `201`，成功重试 `200`，返回原任务 ID、建单版本和水位。CHAT 在通过校验后签发展示凭据。 |
+| 建单 | 同一租户、`appId`、`requestId` 及原建单内容。按 `sessionId` 建单时重传同一平台会话 ID。 | 首次 `201`，成功重试 `200`，返回原任务 ID、建单版本和水位。CHAT 的展示凭据可能重新签发。 |
 | 状态批，包括发卡、更新卡和逐卡回执 | 同一任务、同一 `eventId` 及原完整请求，保留原 `expectedTaskVersion`、`assignmentVersion` 和变更顺序。 | 返回原 `200` 回执。任务版本、任务流水、步骤卡片输出均只推进一次。仅想确认原办理回执是否已登记时，重放原事件即可。 |
 | 输出批 | 同一任务及原 `operationId`、`firstFrameNo`、作用域、执行方、指派版本和完整帧数组。 | 返回原批回执，正文和尾帧只写入一次。未收到回执时保留原批边界，收到回执后再计算下一批首帧号。 |
 

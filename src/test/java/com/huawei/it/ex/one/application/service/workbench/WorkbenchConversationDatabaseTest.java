@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository.*;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchConversationMapper;
+import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchMapper;
 
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.time.Instant;
+import java.util.List;
 
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
 class WorkbenchConversationDatabaseTest {
@@ -25,9 +27,11 @@ class WorkbenchConversationDatabaseTest {
     void privateLinksControlsAndFirstReceiptUseRealOwnerAndRunRows() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture()) {
             var cfg = new Configuration(new Environment("chat", new JdbcTransactionFactory(), pg.dataSource));
-            String xml = "mapper/persistence/WorkbenchConversationMapper.opengauss.xml";
-            try (var stream = getClass().getClassLoader().getResourceAsStream(xml)) {
-                new XMLMapperBuilder(stream, cfg, xml, cfg.getSqlFragments()).parse();
+            for (String mapper : List.of("WorkbenchConversationMapper", "WorkbenchMapper")) {
+                String xml = "mapper/persistence/" + mapper + ".opengauss.xml";
+                try (var stream = getClass().getClassLoader().getResourceAsStream(xml)) {
+                    new XMLMapperBuilder(stream, cfg, xml, cfg.getSqlFragments()).parse();
+                }
             }
             try (var sql = new SqlSessionFactoryBuilder().build(cfg).openSession(false);
                  var setup = sql.getConnection().createStatement()) {
@@ -43,9 +47,12 @@ class WorkbenchConversationDatabaseTest {
                         INSERT INTO fin_ex_chat_session_t VALUES ('S','t','u','ACTIVE'),('P','t','u','ACTIVE'),
                             ('M','t','m','ACTIVE'),('free','t','u','ACTIVE');
                         INSERT INTO fin_ex_wb_task_session_t VALUES ('S','T','t','u','SOURCE','create',now(),now());
-                        CREATE TABLE fin_ex_chat_run_t (id text,tenant_id text,user_id text,session_id text,
-                            first_seq bigint,user_message_id text);
-                        INSERT INTO fin_ex_chat_run_t VALUES ('run','t','u','S',5,'msg');
+                        INSERT INTO fin_ex_chat_run_t
+                            (id,tenant_id,user_id,session_id,status,created_at,first_seq,user_message_id)
+                        VALUES ('run','t','u','S','RUNNING',now() - interval '1 second',5,'msg'),
+                            ('other-owner','t','m','S','RUNNING',now(),NULL,NULL),
+                            ('other-tenant','other','u','S','RUNNING',now(),NULL,NULL),
+                            ('personal','t','u','P','RUNNING',now(),NULL,NULL);
                         CREATE TABLE fin_ex_chat_event_t (run_id text,seq bigint,created_at timestamptz);
                         INSERT INTO fin_ex_chat_event_t VALUES ('run',5,'2026-11-30T01:00:00Z');
                         """);
@@ -59,6 +66,15 @@ class WorkbenchConversationDatabaseTest {
                 assertThat(db.sourceMatches(new ReferenceKey("S","run","T"))).isOne();
                 db.insertPersonal(new NewLink("t","u","T","P","open",when));
                 db.insertPersonal(new NewLink("t","m","T","M","open",when));
+                var tasks = sql.getMapper(WorkbenchMapper.class);
+                assertThat(tasks.activeSourceRun("T")).isEqualTo("run");
+                setup.execute("""
+                        UPDATE fin_ex_chat_run_t SET status='COMPLETED' WHERE id='run';
+                        INSERT INTO fin_ex_chat_run_t (id,tenant_id,user_id,session_id,status,created_at)
+                        VALUES ('next','t','u','S','RUNNING',now() + interval '1 minute');
+                        """);
+                sql.clearCache();
+                assertThat(tasks.activeSourceRun("T")).isNull();
                 assertThat(db.findOpen(new OpenKey("t","u","T","open"))).isEqualTo(new Link("P","T","PERSONAL"));
                 assertThat(db.page(new PageKey("t","m","T",null,null,2)))
                         .containsExactly(new PageItem("M","T","PERSONAL",when));

@@ -7,8 +7,10 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -30,6 +32,8 @@ import reactor.test.StepVerifier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.web.reactive.context.ReactiveWebApplicationContext;
@@ -168,6 +172,51 @@ class WorkbenchAuthorizationBoundaryTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void directChatCreationUsesTheOwnedSessionAndOnlySignsForItsActiveRunWhenConfigured(boolean signing) {
+        if (!signing) config.setSigningKey("");
+        var access = access();
+        var body = json.read("""
+                {"channel":"CHAT","appId":"app","appName":"App","requestId":"request","locale":"en","title":"Review",
+                 "status":"PENDING","agentExecutionStatus":"IDLE","owner":{"id":"user","name":"User"},
+                 "creator":{"type":"USER","id":"user","name":"User"},"responsibleAgent":{"id":"A","name":"Agent"},
+                 "executingAgents":[]}
+                """);
+        var store = mock(WorkbenchTaskRepository.class);
+        var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
+                new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json), json);
+        assertThatThrownBy(() -> create.create(body)).hasMessage("INVALID_sessionId");
+        body.put("sessionId", "session");
+        assertThatThrownBy(() -> create.create(body.deepCopy().put("channel", "AGENT"))).hasMessage("INVALID_sessionId");
+        var wrongCreator = body.deepCopy();
+        wrongCreator.withObject("/creator").put("id", "other-user");
+        assertThatThrownBy(() -> create.create(wrongCreator)).hasMessage("TASK_ACCESS_DENIED");
+        verifyNoInteractions(store, port);
+
+        when(store.lockSourceSession(any())).thenReturn(user.tenantId());
+        when(store.activeSourceRun(anyString())).thenReturn("active-run");
+        when(store.insertTask(any())).thenReturn(1);
+        var result = create.create(body);
+        assertThat(result.created()).isTrue();
+        String taskId = result.response().required("taskId").asText();
+        if (signing) {
+            String receipt = result.response().required("referenceToken").textValue();
+            assertThat(access.validReference(taskId, "active-run", "session", receipt)).isTrue();
+            assertThat(access.validReference(taskId, "different-run", "session", receipt)).isFalse();
+            assertThat(access.validReference(taskId, "active-run", "different-session", receipt)).isFalse();
+        } else {
+            assertThat(result.response().has("referenceToken")).isFalse();
+            verify(store, never()).activeSourceRun(anyString());
+        }
+        ArgumentCaptor<Map<String, Object>> source = ArgumentCaptor.captor();
+        verify(store).insertSource(source.capture());
+        assertThat(source.getValue()).containsEntry("task_id", taskId)
+                .containsEntry("tenant_id", user.tenantId()).containsEntry("user_id", "user")
+                .containsEntry("session_id", "session").containsEntry("relation_type", "SOURCE");
+        verifyNoInteractions(port);
+    }
+
     @Test
     void chatCreationAndReplayUseOnlyTheScopeOfTheVerifiedCredential() {
         var access = access();
@@ -183,7 +232,7 @@ class WorkbenchAuthorizationBoundaryTest {
         var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
                 new WorkbenchTaskLedger(store, signals, json), json);
         when(store.creationReceipt(any())).thenReturn(null);
-        when(store.lockSourceSession(any())).thenReturn("session");
+        when(store.lockSourceSession(any())).thenReturn(user.tenantId());
         when(store.schema(any())).thenReturn(Map.of("schema_version", "1", "definition_json", "{}"));
         when(store.insertTask(any())).thenReturn(1);
 

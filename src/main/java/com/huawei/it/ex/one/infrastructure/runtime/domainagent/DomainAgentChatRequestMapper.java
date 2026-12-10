@@ -23,7 +23,8 @@ import java.util.Map;
  * DomainAgent chat wire DTO 映射器。
  *
  * <p>DomainAgent 的请求体以前端 {@code metadata} 作为业务扩展，但 {@code messageId/skillId/query/sessionId}
- * 是会话绑定正确性的保留字段，必须由服务端按当前绑定强制覆盖。标准附件由应用层独立完成权限校验；
+ * 是会话绑定正确性的保留字段，必须由服务端按当前绑定强制覆盖。工作台开启时，
+ * {@code chatSessionId} 另行传递建单所用的平台会话标识。标准附件由应用层独立完成权限校验；
  * {@code docList} 作为业务 metadata 只在此检查基本结构。</p>
  */
 @Component
@@ -67,6 +68,7 @@ public class DomainAgentChatRequestMapper {
         next.put("query", request.query());
         next.put("sessionId", sessionId(request));
         if (workbenchTaskBinding != null) workbenchTaskBinding.decorate(request, next);
+        addWorkbenchSession(next, request.sessionId());
         return Collections.unmodifiableMap(next);
     }
 
@@ -76,6 +78,7 @@ public class DomainAgentChatRequestMapper {
         body.put("runId", requiredText(request.runId()));
         body.put("messageId", requiredText(request.runtimeMetadata().get("userMessageId")));
         body.put("sessionId", requiredText(request.runtimeSessionId()));
+        addWorkbenchSession(body, request.sessionId());
         body.put("skillId", requiredText(request.runtimeMetadata().get("skillId")));
         body.put("request_id", requiredText(request.approvalId()));
         Object approved = request.responsePayload().get("approved");
@@ -115,6 +118,13 @@ public class DomainAgentChatRequestMapper {
         return request.runtimeSessionId() == null || request.runtimeSessionId().isBlank()
                 ? request.sessionId()
                 : request.runtimeSessionId();
+    }
+
+    // A domain runtime may use its own session ID. Workbench links use the platform chat session.
+    private void addWorkbenchSession(Map<String, Object> body, String chatSessionId) {
+        if (workbenchTaskBinding != null && chatSessionId != null && !chatSessionId.isBlank()) {
+            body.put("chatSessionId", chatSessionId);
+        }
     }
 
     private void validateAttachmentCount(List<UploadedDocument> documents) {

@@ -3456,10 +3456,10 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 请求：
 
 ```json
-{"requestId":"chat-close-1","channel":"CHAT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"USER","id":"u-lin","name":"林会计"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"taskCreationContext":"<原Run短期建单凭据>"}
+{"requestId":"chat-close-1","channel":"CHAT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"USER","id":"u-lin","name":"林会计"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"sessionId":"session_00000000000000000000000000000051"}
 ```
 
-服务端处理：验证短期签名、有效期及其与该租户、业务 appId、原用户、会话、Run、业务 Agent 和实际技能的绑定；锁读会话校验归属/未删除/未关联别的任务。
+服务端锁定来源会话，确认会话有效、会话属于该用户且尚未关联其他任务，使用会话所属租户创建任务。
 
 事务提交后的回执 · 201：
 
@@ -3467,7 +3467,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 {"taskId":"task_0123456789abcdef0123456789abcdee","status":"PENDING","taskVersion":"1","assignmentVersion":"1","feedSeq":"1","referenceToken":"<原Run短期展示凭据>"}
 ```
 
-原聊天会话已存在，不再创建会话。重复建单时按 `(demo, finance, chat-close-1)` 找回此任务，读取它自己的版本 1 事件；验签确认仍为原 Run 且指纹一致，才在原公开回执上附上新签发的 referenceToken，不重复关联会话。此分支不计入上方主案例的 F10/V8。
+原聊天会话已存在。重复建单时按 `(demo, finance, chat-close-1)` 找回此任务。指纹一致时返回版本 1 的原始公开回执。按 sessionId 建单时，平台须已配置签名密钥，且建单时来源会话正在执行的 Run 在返回回执时仍活跃，才为该 Run 返回 referenceToken。来源会话只绑定一次。此分支不计入主案例的 F10/V8。
 
 提交后前端收到的完整事件，按发送顺序：
 

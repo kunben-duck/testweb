@@ -27,7 +27,7 @@ const tenantId = { ...text, maxLength:128,
   pattern:String.raw`[^\u0009-\u000d\u001c-\u0020\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]`,
   // Some JSON parsers accept isolated UTF-16 surrogates. A high/low pair encodes one valid character.
   not:{pattern:String.raw`\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]`},
-  description:'企业 SDK 的原始 Unicode 字符串，最多 128 个码点，非空白，不含 NUL（U+0000）或未配对的代理码元。独立建单直接传入，旧请求可使用应用的唯一登记归属。CHAT 仅接受与签名凭据一致的值。' };
+  description:'企业 SDK 的原始 Unicode 字符串，最多 128 个码点，非空白，不含 NUL（U+0000）或未配对的代理码元。独立建单直接传入，旧请求可使用应用的唯一登记归属。CHAT 仅接受与来源会话租户一致的值。' };
 const create = { ...edit, tenantId, status: enums('PENDING'), requestId: id, locale: enums('zh','en'), appId: id, appName:{...text,maxLength:256}, creator, responsibleAgent: named };
 const createRequired = 'requestId channel locale appId appName owner responsibleAgent creator title status agentExecutionStatus executingAgents'.split(' ');
 const action = enums('START','PAUSE','RESUME','TERMINATE','DELETE');
@@ -92,8 +92,11 @@ const process = { operations: arr(ref('Operation')), lastOutputSeq: seq, nextCur
 const wait = { status: stepStatus, stepVersion: positive, waitEventId: nullable(str) };
 const schema = {
   Create: one(obj({ ...create, channel: enums('EXTERNAL','AGENT','SCHEDULED') }, createRequired),
-    obj({ ...create, channel: enums('CHAT'), taskCreationContext:{...text,maxLength:4096} }, [...createRequired, 'taskCreationContext'])),
-  CreateAck: obj({taskId:id, status:enums('PENDING'), taskVersion:positive, assignmentVersion:positive, feedSeq:positive, referenceToken:text},
+    { ...obj({ ...create, channel: enums('CHAT'), creator:obj({...creator.properties,type:enums('USER')}),
+        sessionId:{...id,description:'来源平台会话 ID，取 ChatService 发给 Agent 的 chatSessionId。'},
+        taskCreationContext:{deprecated:true,description:'兼容旧请求。提供 sessionId 时忽略此字段。'} }, createRequired),
+      anyOf:[{required:['sessionId']}, {required:['taskCreationContext'],properties:{taskCreationContext:{...text,maxLength:4096}}}] }),
+  CreateAck: obj({taskId:id, status:enums('PENDING'), taskVersion:positive, assignmentVersion:positive, feedSeq:positive, referenceToken:{...text,description:'CHAT 来源任务的短期展示凭据。按会话建单时，平台须已配置签名密钥，且建单时来源会话正在执行的 Run 在返回回执时仍活跃。'}},
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
   Change: {allOf:[ref('RelaxedChange'), {properties:{data:{...strictInlineAudience,anyOf:[noCompletionFields,{...completedStatus,required:['status']}]}}}]},
   RelaxedChange: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
@@ -175,7 +178,7 @@ function operation(path, method, operationId, summary, description, parameters, 
   const tag = path.includes('/internal/') ? 'Agent' : '前端';
   const params = [...path.matchAll(/{(\w+)}/g)].map(m=>p(m[1],id,true,'path')).concat(parameters);
   (paths[path] ??= {})[method] = {tags:[tag],operationId,summary,description,
-    'x-enterprise-authentication': tag === 'Agent' ? '企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。工作台校验 CHAT 来源凭据及同步的业务指派和版本。' :
+    'x-enterprise-authentication': tag === 'Agent' ? '企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。CHAT 建单核对来源会话与用户归属，同步时校验业务指派和版本。' :
       '复用对话 AuthContextProvider Bean 的登录身份，无须工作台专用接口，不信浏览器租户头。按当前租户和用户检查成员、会话及动作权限；固定 1111 无法区分真实用户，仅供本地调试。',
     ...(params.length && {parameters:params}), ...(requestBody && {requestBody}), responses:{...responses,...Object.fromEntries(errors.map(n=>[n,{$ref:'#/components/responses/E'+n}]))}};
 }
@@ -186,7 +189,7 @@ const [waitWithCards, waitWithCardsAck, addWaitCard, addWaitCardAck] = blocks(se
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
-operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单使用原 Run 的 taskCreationContext 中的用户租户，可省略 tenantId，传入时必须与凭据一致。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。',[],
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。creator.type 为 USER，owner.id 和 creator.id 填会话用户。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。',[],
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
     400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
     409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);

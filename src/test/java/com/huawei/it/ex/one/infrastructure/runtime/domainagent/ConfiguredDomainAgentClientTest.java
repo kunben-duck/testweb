@@ -5,6 +5,8 @@
 package com.huawei.it.ex.one.infrastructure.runtime.domainagent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
@@ -13,6 +15,8 @@ import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
 import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskAccess;
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 
@@ -20,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
 import org.junit.jupiter.api.Test;
@@ -49,6 +54,30 @@ import java.util.concurrent.atomic.AtomicReference;
 
 class ConfiguredDomainAgentClientTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void checksTaskReferenceOffHttpThreadWithoutCreationContext() {
+        var bindings = mock(WorkbenchTaskChatBinding.class);
+        var access = mock(WorkbenchTaskAccess.class);
+        when(access.validReference("task", "run1", "session1", "receipt")).thenReturn(true);
+        when(bindings.sourceMatches("task", "run1", "session1")).thenAnswer(invocation -> {
+            assertThat(Schedulers.isInNonBlockingThread()).isFalse();
+            return true;
+        });
+        var properties = properties();
+        var mapper = new DomainAgentChatRequestMapper(properties);
+        mapper.setWorkbenchTaskBinding(bindings);
+        var normalizer = new DomainAgentResponseNormalizer(objectMapper);
+        normalizer.setWorkbench(bindings);
+        normalizer.setWorkbenchTaskAccess(access);
+        String frame = "data: {\"type\":\"task.reference\",\"taskId\":\"task\",\"referenceToken\":\"receipt\"}\n\n";
+        DataBuffer buffer = new DefaultDataBufferFactory().wrap(frame.getBytes(StandardCharsets.UTF_8));
+        var builder = WebClient.builder().exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.OK)
+                .body(Flux.just(buffer).publishOn(Schedulers.parallel())).build()));
+        var client = new ConfiguredDomainAgentClient(builder, properties, mapper, normalizer);
+        StepVerifier.create(client.query(queryRequest(RuntimeForwardHeaders.empty())))
+                .assertNext(event -> assertThat(event.payload()).containsEntry("taskId", "task")).verifyComplete();
+    }
 
     @ParameterizedTest
     @ValueSource(ints = {200, 204, 302, 400, 500})

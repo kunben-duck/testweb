@@ -4148,7 +4148,7 @@
         "extensions": {
           "currency": "CNY"
         },
-        "taskCreationContext": "<原Run短期建单凭据>"
+        "sessionId": "session_00000000000000000000000000000051"
       },
       "response": {
         "taskId": "task_0123456789abcdef0123456789abcdee",

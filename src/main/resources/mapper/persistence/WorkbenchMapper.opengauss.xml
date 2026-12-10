@@ -87,9 +87,12 @@
             #{detail_json}, #{creation_date}, #{last_update_date})
     </insert>
 
-    <!-- 锁定未删除且归属一致的来源会话。入参：tenant_id、user_id、session_id。 -->
-    <select id="lockSourceSession" resultType="string">
-        SELECT id FROM fin_ex_chat_session_t WHERE tenant_id=#{tenant_id} AND user_id=#{user_id} AND id=#{session_id} AND status!='DELETED' FOR UPDATE
+    <!-- 锁定用户的来源会话并读取租户。旧签名凭证的租户参与查询。 -->
+    <select id="lockSourceSession" resultType="string" flushCache="true" useCache="false">
+        SELECT tenant_id FROM fin_ex_chat_session_t
+        WHERE id=#{session_id} AND user_id=#{user_id} AND status!='DELETED'
+        <if test="tenant_id != null">AND tenant_id=#{tenant_id}</if>
+        FOR UPDATE
     </select>
 
     <!-- 校验来源会话未被占用。入参：session_id。 -->
@@ -106,6 +109,14 @@
             #{task_id}, #{tenant_id}, #{session_id}, #{user_id}, #{relation_type},
             #{open_request_id}, #{creation_date}, #{last_update_date})
     </insert>
+
+    <!-- 入参：taskId。重放回执时仅给建单时已启动的原 Run 签发展示凭据。 -->
+    <select id="activeSourceRun" resultType="string">
+        SELECT r.id FROM fin_ex_wb_task_session_t l
+        JOIN fin_ex_chat_run_t r ON r.session_id=l.session_id AND r.tenant_id=l.tenant_id AND r.user_id=l.user_id
+        WHERE l.task_id=#{taskId} AND l.relation_type='SOURCE'
+          AND r.status IN ('RUNNING','CANCELLING') AND r.created_at &lt;= l.creation_date
+    </select>
 
     <!-- 读取当前参与人身份和展示名称。入参：task_id。 -->
     <select id="members" resultType="map">

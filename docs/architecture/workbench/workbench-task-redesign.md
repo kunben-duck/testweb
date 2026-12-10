@@ -44,11 +44,11 @@
 <a id="write"></a>
 ## 2. Agent / 产品写接口
 
-产品和 Agent 通过企业网关向 `POST /v1/internal/tasks` 或 `POST /v1/internal/tasks/{taskId}/sync` 提交 JSON。网关负责调用方鉴权。接入方若要求某个服务只能代表指定应用建单，在网关按调用方身份限制允许的 `appId`。建单方在 JSON 顶层传 `tenantId` 指明任务归属。回调沿用已存归属，拒绝传入 `tenantId`。两个接口都无需传 `X-Tenant-Id`。
+产品和 Agent 通过企业网关向 `POST /v1/internal/tasks` 或 `POST /v1/internal/tasks/{taskId}/sync` 提交 JSON。网关负责调用方鉴权。接入方若要求某个服务只能代表指定应用建单，在网关按调用方身份限制允许的 `appId`。独立建单方在 JSON 顶层传 `tenantId` 指明任务归属。回调沿用已存归属，拒绝传入 `tenantId`。两个接口都无需传 `X-Tenant-Id`。
 
 `AGENT`、`EXTERNAL` 和 `SCHEDULED` 建单在请求体传企业 SDK 使用的 `tenantId`，无需为应用登记租户映射。为兼容旧请求，省略此字段时使用应用现有字典登记的唯一租户。查不到归属返回 `400 INVALID_TENANT_ID`，找到多个不同租户返回 `409 APP_TENANT_AMBIGUOUS`。同一租户的多个字典版本只算一个归属。
 
-`CHAT` 建单及重试使用原 Run 的 `taskCreationContext` 验证并确定用户租户。此时可省略顶层 `tenantId`，传入时必须与凭据中的租户完全一致，否则返回 `403 TASK_ACCESS_DENIED`。
+`CHAT` 建单时，将本轮 ChatService 投递给 Agent 的顶层 `chatSessionId` 原样填入建单请求的 `sessionId`。Agent 请求上的 `sessionId` 用来续接领域运行时会话，可能与平台会话 ID 不同。服务从有效来源会话读取租户，若同时传入 `tenantId` 则须与会话租户一致，否则返回 `403 TASK_ACCESS_DENIED`。
 
 同步用全局唯一的 `taskId` 锁定原任务，沿用任务保存的租户查幂等回执、应用状态变化或追加输出。新写入按业务主责、步骤执行方、指派代数及相应版本校验。
 
@@ -64,12 +64,13 @@
 | tenantId（顶层 string） | 独立建单传企业 SDK 使用的原始 Unicode 字符串，非空白，最多 128 个 Unicode 码点，不含 NUL（U+0000）或未配对的代理码元。兼容旧请求和 CHAT 的规则见上文。 |
 | appId、appName（顶层 string） | 均必填。appId 与 tenantId 共同确定应用和建单幂等范围。appName 用于展示。 |
 | owner、responsibleAgent（{id,name}） | 必填；分别指定任务责任用户和初始主责 Agent |
-| creator（{type,id,name}）、title、status、agentExecutionStatus | 必填；创建者是产品或用户；PRODUCT 的 id 与 appId 一致，CHAT 须为 USER，creator 和 owner 均与签名用户一致；任务名称 ≤300 字，初态 PENDING；机机状态按产品登记字典，不对前端展示 |
+| creator（{type,id,name}）、title、status、agentExecutionStatus | 必填；创建者是产品或用户；PRODUCT 的 id 与 appId 一致，CHAT 须为 USER，creator 和 owner 均与来源会话用户一致；任务名称 ≤300 字，初态 PENDING；机机状态按产品登记字典，不对前端展示 |
 | executingAgents（对象数组） | 必传，允许 []；参与人 participants、协作 collaboratingAgents、recommendedSkills 同为 {id,name} 数组但可省略 |
 | businessCode、tags、description、statusDescription、progressSummary | 可选；分别为业务编码、标签字符串数组、描述、状态说明和进展简述；描述/进展简述 ≤1000 字 |
 | plannedStart、plannedEnd（string） | 分别可选；任务和步骤均使用北京时间的分钟字符串，例如 `2026-11-30T09:03`。不另传精度、时区或偏移量 |
 | taskContext、extensions | 可选对象。extensions 缺省或为 {} 时无需应用字典，写入扩展字段前须发布相应字段定义 |
-| taskCreationContext（string） | 仅 CHAT 必填；从原 Run 取得，验签后建立会话关联，不接受客户端传 sessionId 来替代 |
+| sessionId（string） | CHAT 建单填写来源平台会话 ID，取本轮 Agent 请求顶层的 chatSessionId。其他渠道省略。 |
+| taskCreationContext（string） | 兼容旧 CHAT 建单。仅在缺少 sessionId 时验证原 Run 签发的短期凭据。其他渠道省略。 |
 
 **任务和步骤的计划时间**统一按北京时间（Asia/Shanghai）传输和展示，格式为 `YYYY-MM-DDTHH:mm`。只传日期或小时、带秒、带偏移量或传对象，均按格式错误返回 400，不补齐、不截断。服务端将所填分钟换算为确定时刻写入 TIMESTAMPTZ，按实际填写的截止分钟计算剩余时间；读取时返回同格式北京时间字符串，前端不按设备时区二次换算。开始和截止可独立省略；更新时缺失表示不修改，显式 null 表示清空。实际启动、完成和审计时间不变。
 
@@ -77,7 +78,7 @@
 
 重试命中已有任务时，用其 `task_id` 和固定的 `task_version=1` 读取创建事件，而不是读取最新事件或用当前主表状态拼回执。指纹相同返回 200 和事件中的原回执；指纹不同返回 409 CREATE_KEY_CONFLICT。两者都不写表、不推送。并发首次提交由主表唯一约束裁决，命中已提交的同键任务走同一重试路径。
 
-指纹使用规范化 JSON（UTF-8、递归对象键排序、数组保序、按数值规范化：RDB NUMBER 的 1 与 1.0 指纹相同，字符串 "1" 不等于数值 1），不含 HTTP 头。显式传入 tenantId 与兼容方式省略 tenantId，只要解析为同一租户且其他内容相同，就返回同一建单回执。CHAT 比较验签后的身份和绑定关系，不比较凭据字节；原 Run 的展示凭据另行签发，不存入事件回执。
+指纹使用规范化 JSON（UTF-8、递归对象键排序、数组保序、按数值规范化：RDB NUMBER 的 1 与 1.0 指纹相同，字符串 "1" 不等于数值 1），不含 HTTP 头。显式传入 tenantId 与兼容方式省略 tenantId，只要解析为同一租户且其他内容相同，就返回同一建单回执。按 sessionId 建单的 CHAT 重试使用同一平台会话 ID；旧凭据方式继续比较验签后的身份和绑定关系。升级前只使用 taskCreationContext 的请求，重试时保留原业务请求体和有效凭据。两种方式的指纹不同，在同一建单键下切换会返回 409 CREATE_KEY_CONFLICT。短期 referenceToken 单独签发，不存入事件回执。
 
 ### 2.2 POST /v1/internal/tasks/{taskId}/sync
 
@@ -562,7 +563,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 | 物理列 | 类型 | 可空 | 默认 | 含义、来源与写入点 |
 |---|---|---|---|---|
 | `task_id` | NVARCHAR2(64) | 否 | 必供 | 服务端建单生成的全局 ID |
-| `tenant_id` | NVARCHAR2(128) | 否 | 必供 | 独立建单使用请求中的 tenantId，旧请求可使用应用的唯一登记归属；CHAT 取自已验证的原 Run，建单后固定 |
+| `tenant_id` | NVARCHAR2(128) | 否 | 必供 | 独立建单使用请求中的 tenantId，旧请求可使用应用的唯一登记归属；CHAT 取自来源会话，建单后固定 |
 | `owner_id` | NVARCHAR2(128) | 否 | 必供 | 唯一责任用户；建单/授权变更 |
 | `owner_name` | NVARCHAR2(256) | 否 | 必供 | 责任人展示名，与 ID 同批更新 |
 | `creator_type` | NVARCHAR2(32) | 否 | 必供 | 原始创建者 USER/PRODUCT，建单固定 |
@@ -1258,7 +1259,7 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 
 | # | 原字段 | 原必填 | 接口输入/来源 | 列或路径 | 输出/计算 |
 |---:|---|---|---|---|---|
-| 58 | 新增 | 未指定 | POST internal/tasks，CHAT 附上下文 | task + event + session(SOURCE) | 任务 ID 回执、原 Run 展示 task.reference |
+| 58 | 新增 | 未指定 | POST internal/tasks，CHAT 附 sessionId | task + event + session(SOURCE) | 任务 ID 回执、原 Run 展示 task.reference |
 | 59 | 查看 | 未指定 | GET tasks / 详情 | 只读 task、member、group、step | 按成员关系显示我的任务；不写访问记录 |
 | 60 | 启动 | 未指定 | 私聊 Run START | audit.REQUESTED；task.updated 才写 task.status | PENDING → RUNNING |
 | 61 | 暂停 | 未指定 | 私聊 Run PAUSE | audit.REQUESTED；task.updated 才写 task.status | RUNNING → PAUSED；按钮不先改状态 |
@@ -4737,7 +4738,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 <a id="chatcreate"></a>
 ### 对话建单旁路：不重复建单、不共享原会话
 
-主线是无会话建单。以下用**另一份任务**演示 CHAT 渠道，以免误读为已存在的月结任务又创建一次。ChatService 在真实领域聊天请求签发短期 taskCreationContext；只为获准建单的真实 Run 签发，绑定 tenant、appId、user、session、run、业务 agentId 和实际 skillId。Agent 持原凭据走相同 HTTP create，等数据库提交取得 taskId，再在原 Run 流里返回 task.reference。SSE 中断只影响入口展示，不回滚已创建任务。
+本例使用一份独立任务演示 CHAT 渠道。Agent 把本轮请求中的 chatSessionId 作为 sessionId 提交给建单接口。任务创建和来源会话绑定在同一事务提交。若回执含有 referenceToken，Agent 可在对应 Run 的响应流中返回 task.reference。SSE 中断仅影响任务卡展示。
 
 <a id="tx16"></a>
 #### 16 · 独立分支：原对话创建另一份任务，并原子绑定来源会话
@@ -4747,10 +4748,10 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 请求：
 
 ```json
-{"requestId":"chat-close-1","channel":"CHAT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"USER","id":"u-lin","name":"林会计"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"taskCreationContext":"<原Run短期建单凭据>"}
+{"requestId":"chat-close-1","channel":"CHAT","locale":"zh","appId":"finance","appName":"财务工作台","title":"十一月月结账差复核","status":"PENDING","owner":{"id":"u-lin","name":"林会计"},"creator":{"type":"USER","id":"u-lin","name":"林会计"},"responsibleAgent":{"id":"close-lead","name":"月结主责"},"executingAgents":[],"participants":[{"id":"u-zhou","name":"周复核"}],"collaboratingAgents":[{"id":"recon-agent","name":"对账助手"}],"agentExecutionStatus":"IDLE","extensions":{"currency":"CNY"},"sessionId":"session_00000000000000000000000000000051"}
 ```
 
-服务端处理：验证短期签名、有效期及其与该租户、业务 appId、原用户、会话、Run、业务 Agent 和实际技能的绑定；锁读会话校验归属/未删除/未关联别的任务。
+服务端锁定来源会话，确认会话有效、会话属于该用户且尚未关联其他任务，使用会话所属租户创建任务。
 
 事务提交后的回执 · 201：
 
@@ -4758,7 +4759,7 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
 {"taskId":"task_0123456789abcdef0123456789abcdee","status":"PENDING","taskVersion":"1","assignmentVersion":"1","feedSeq":"1","referenceToken":"<原Run短期展示凭据>"}
 ```
 
-原聊天会话已存在，不再创建会话。重复建单时按 `(demo, finance, chat-close-1)` 找回此任务，读取它自己的版本 1 事件；验签确认仍为原 Run 且指纹一致，才在原公开回执上附上新签发的 referenceToken，不重复关联会话。此分支不计入上方主案例的 F10/V8。
+原聊天会话已存在。重复建单时按 `(demo, finance, chat-close-1)` 找回此任务。指纹一致时返回版本 1 的原始公开回执。按 sessionId 建单时，平台须已配置签名密钥，且建单时来源会话正在执行的 Run 在返回回执时仍活跃，才为该 Run 返回 referenceToken。来源会话只绑定一次。此分支不计入主案例的 F10/V8。
 
 提交后前端收到的完整事件，按发送顺序：
 

@@ -23,7 +23,7 @@
 
 | 请求 | 服务端如何确定租户 |
 |---|---|
-| `CHAT` 建单 | Agent 原样回传原 Run 的 `taskCreationContext`。服务端验证签名、有效期及用户、应用、Agent 绑定后，使用凭据内的 SDK 用户租户。请求体可以省略 tenantId；若传入，必须与签名值完全一致。 |
+| `CHAT` 建单 | Agent 将本轮 ChatService 请求顶层的 `chatSessionId` 填入建单请求的 `sessionId`。服务端取来源会话的租户。若同时传入 `tenantId`，必须与会话租户一致。 |
 | `AGENT`、`EXTERNAL`、`SCHEDULED` 建单 | 使用调用方提交的 `tenantId`。旧请求省略时，按 `appId` 查已有登记，合并同一租户的多个字典版本。缺少归属或归属有歧义时，需要补传 tenantId。 |
 | 状态或输出回调 | 仅用建单回执中的 `taskId` 定位任务，沿用已保存的租户。回调请求体禁止携带 tenantId。新批次继续校验 Agent 指派和版本。 |
 
@@ -48,7 +48,8 @@
 | title | string | 是 | 任务名，非空白，≤300。 |
 | status | string | 是 | 首次只能 `PENDING`；启动要另报 `task.updated`。 |
 | agentExecutionStatus | string | 是 | 产品机机状态，非空白、≤128；例如 IDLE、BUSY，它们不是 ChatService 枚举，不代替 status。 |
-| taskCreationContext | string | 仅 CHAT | 原 Run 下发的短期签名凭据，≤4096；不是自制 JSON。其他渠道禁止出现此键，包括 null。 |
+| sessionId | id | CHAT 推荐 | 来源平台会话 ID，取 Agent 请求顶层的 `chatSessionId`，建单时关联该会话。其他渠道省略。 |
+| taskCreationContext | string | CHAT 兼容 | 缺少 `sessionId` 时使用旧的原 Run 签名凭据，最多 4096 个字符。同时提交两个字段时，以 `sessionId` 为准。其他渠道省略。 |
 | participants | 身份对象数组 | 否 | 任务参与人；仅列协作人，责任人已由 owner 表达。 |
 | collaboratingAgents / recommendedSkills | 身份对象数组 | 否 | 分别是协作 Agent、推荐技能；都不自动授予步骤执行权限。 |
 | description / progressSummary | string 或 null | 否 | 任务说明 / 当前进展简述，各 ≤1000。 |
@@ -65,11 +66,11 @@
 |---|---|---|---|
 | taskId | string | 总是 | ChatService 生成的任务 ID，后续放进同步路径。 |
 | status / taskVersion / assignmentVersion / feedSeq | string | 总是 | 分别为初始 `PENDING`、业务版本 `"1"`、责任指派版本 `"1"`、任务订阅游标 `"1"`。重发返回建单时的值，并非当前任务详情。 |
-| referenceToken | string | 仅 CHAT | 供原 Run 展示任务入口的短期凭据，不是 /sync 的授权凭据；重发时可能重新签发。 |
+| referenceToken | string | 仅 CHAT | 用于在对应的 Run 展示任务入口。按会话建单时，平台须已配置签名密钥，且建单时来源会话正在执行的 Run 在返回回执时仍活跃。 |
 
 ### 2.3 四种建单请求
 
-四例独立。AGENT 例是下文主线；假设应用已登记 `currency` 为 TEXT。示例中的 demo 应替换为企业 SDK 的实际租户值。样例任务 ID 仅用于说明，实际取响应。CHAT 示例尖括号中的值必须用原 Run 的真实短期凭据替换，不记录到普通日志。
+四例独立。AGENT 例是下文主线；假设应用已登记 `currency` 为 TEXT。示例中的 demo 应替换为企业 SDK 的实际租户值。样例任务 ID 仅用于说明，实际取响应。CHAT 示例中的平台会话 ID 请替换为实际收到的 `chatSessionId`。
 
 <a id="ex-tx01"></a>
 ### 2.3.1 AGENT：领域 Agent 自主建单
@@ -181,7 +182,7 @@ HTTP 201：
 <a id="ex-tx16"></a>
 ### 2.3.4 CHAT：在已有对话中建单
 
-creator 必须是 USER 且等于 owner。服务会核验原 Run、用户、租户、应用、Agent/Skill 绑定及原会话；只有这种建单会自动关联来源会话。
+传 `creator.type=USER`，`creator.id` 和 `owner.id` 均填写来源会话所属用户。取 Agent 入参的 `chatSessionId` 作为建单的 `sessionId`。Agent 入参的 `sessionId` 用于领域侧会话续接，可能与平台会话 ID 不同。服务在同一事务内建单并绑定来源会话。
 
 请求：
 
@@ -202,7 +203,7 @@ creator 必须是 USER 且等于 owner。服务会核验原 Run、用户、租�
   "collaboratingAgents": [{"id":"recon-agent","name":"对账助手"}],
   "agentExecutionStatus": "IDLE",
   "extensions": {"currency":"CNY"},
-  "taskCreationContext": "<原Run短期建单凭据>"
+  "sessionId": "session_00000000000000000000000000000051"
 }
 ```
 
@@ -212,7 +213,7 @@ HTTP 201：
 {"taskId":"task_0123456789abcdef0123456789abcdee","status":"PENDING","taskVersion":"1","assignmentVersion":"1","feedSeq":"1","referenceToken":"<原Run短期展示凭据>"}
 ```
 
-CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧，以展示已创建的任务；它不是第三个 HTTP 接口，也不要把它发进 `/sync`。没有映射、未获签发或超时凭据不能自行补造。
+CHAT 建单成功且回执含 `referenceToken` 时，Agent 可在**对应 Run 的响应流**中发送下列帧，使用回执中的值展示已创建的任务。省略展示凭据时，任务和来源会话绑定仍已创建。
 
 ```json
 {"type":"task.reference","taskId":"task_0123456789abcdef0123456789abcdee","referenceToken":"<原Run短期展示凭据>"}
@@ -1374,7 +1375,7 @@ HTTP 200：
 | 400 INVALID_TENANT_ID | 独立建单未传 tenantId 且无兼容登记，或所传值不合法 | 提交 SDK 实际使用的非空白租户字符串。 |
 | 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 提交了非空 extensions，但缺少应用字段字典或字段未登记 | 发布相应字段定义，或移除这些扩展字段。 |
 | 400 INVALID_MIXED_BATCH、INVALID_INITIAL_STATUS、INVALID_PLAN_INTERVAL | 混合两种回调、新建就报完成、计划时间倒置 | 改正请求。交接必须在最后、删除必须单独成批。 |
-| 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符（含请求 tenantId 与凭据不一致）或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
+| 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符（例如请求 tenantId 与来源会话租户不一致）或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
 | 404 TASK_RESOURCE_NOT_FOUND | 路径中的任务或新变化引用的计划对象不存在 | 核对建单回执中的 taskId 和计划对象 ID。 |
 | 409 APP_TENANT_AMBIGUOUS | 旧的独立建单请求省略了 tenantId，appId 现有登记包含多个不同租户 | 补传实际 tenantId，用原 requestId 重试。 |
 | 409 CREATE_KEY_CONFLICT / EVENT_CONFLICT / BATCH_CONFLICT | 同一个建单/状态事件/已接受输入批次键，但内容不同 | 不覆盖原记录。网络重试须原样；确实是新业务事实才使用新事件号或下一个输入位置。 |
@@ -1391,7 +1392,7 @@ HTTP 200：
 
 **三个容易混淆的重试：**
 
-1. **建单 ACK 丢失**：同租户、同 appId 原样重发原 requestId。首次 201，重发 200，taskId 相同；即使任务已经推进也不会以当前任务版本替换原始回执。显式与省略 tenantId 的请求解析到同一租户时，只要其他内容一致，就可取回同一回执。CHAT 重发仍需合法凭据。
+1. **建单 ACK 丢失**：同租户、同 appId 原样重发原 requestId。首次 201，重发 200，taskId 相同；即使任务已经推进也不会以当前任务版本替换原始回执。显式与省略 tenantId 的请求解析到同一租户时，只要其他内容一致，就可取回同一回执。CHAT 重发沿用首次建单的来源字段。升级前只传 `taskCreationContext` 的旧请求，重发时仍使用有效凭据并保持原业务请求体。切换为 `sessionId` 会改变请求指纹。
 2. **状态 ACK 丢失**：原样重发同 taskId、eventId 和原正文（包括旧 expectedTaskVersion），命中返回原回执，不新增长版本。不要修改期望版本后仍使用旧事件号；同号不同内容会冲突。
 3. **输出 ACK 丢失**：保留原 operationId、scope、stepId（如有）、agentId、assignmentVersion、firstFrameNo 和完整 frames 原样重发。幂等按**批**，不把已接收帧改成不同批界或补发整个操作全文。展示回放有保留期，回放内容过期不等于该批可以再次追加。
 

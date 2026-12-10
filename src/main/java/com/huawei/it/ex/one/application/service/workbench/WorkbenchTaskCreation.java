@@ -23,10 +23,13 @@ public class WorkbenchTaskCreation {
     public record Result(boolean created, ObjectNode response) {
     }
 
+    private record ChatSource(String sessionId, ObjectNode signedClaims) {
+    }
+
     static final Set<String> FIELDS = Set.of("requestId", "title", "description", "locale", "channel", "owner", "appId",
             "appName", "tags", "participants", "creator", "responsibleAgent", "executingAgents", "collaboratingAgents",
             "recommendedSkills", "agentExecutionStatus", "taskContext", "extensions", "plannedStart", "plannedEnd",
-            "businessCode", "status", "progressSummary", "statusDescription", "taskCreationContext", "tenantId");
+            "businessCode", "status", "progressSummary", "statusDescription", "sessionId", "taskCreationContext", "tenantId");
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskAccess access;
     private final WorkbenchTaskExtensions extensions;
@@ -50,21 +53,20 @@ public class WorkbenchTaskCreation {
         if (body.has("participants")) {
             WorkbenchSnapshotFields.names(body, "participants");
         }
-        var context = verifiedContext(body, task);
-        task.put("tenant_id", resolveTenant(body, context, (String) task.get("app_id")));
-        String hash = fingerprint(body, context);
+        ChatSource source = chatSource(body, task);
+        task.put("tenant_id", resolveTenant(body, source, task));
+        String hash = fingerprint(body, source);
         var prior = store.creationReceipt(task);
         if (prior != null) {
-            return replay(prior, hash, context);
+            return replay(prior, hash, source);
         }
-        if (context != null) {
-            var link = link(task, context);
-            if (store.lockSourceSession(link) == null) {
-                throw WorkbenchTaskJson.missing();
-            }
-            prior = store.creationReceipt(task);
-            if (prior != null) {
-                return replay(prior, hash, context);
+        if (source != null) {
+            var link = link(task, source);
+            // Direct callers already locked the session to obtain the tenant.
+            if (source.signedClaims() != null) {
+                lockSourceTenant(link);
+                prior = store.creationReceipt(task);
+                if (prior != null) return replay(prior, hash, source);
             }
             if (store.sessionTask(link) != null) {
                 throw WorkbenchTaskJson.conflict("SESSION_ALREADY_LINKED");
@@ -76,7 +78,7 @@ public class WorkbenchTaskCreation {
             if (prior == null) {
                 throw WorkbenchTaskJson.conflict("CREATE_KEY_CONFLICT");
             }
-            return replay(prior, hash, context);
+            return replay(prior, hash, source);
         }
         if (body.has("participants")) {
             ledger.replaceMembers(task, body.get("participants"));
@@ -84,27 +86,34 @@ public class WorkbenchTaskCreation {
         if (body.has("extensions")) {
             extensions.replace(task, dictionary, body.get("extensions"));
         }
-        if (context != null) {
-            store.insertSource(link(task, context));
+        if (source != null) {
+            store.insertSource(link(task, source));
         }
-        return finish(task, hash, context);
+        return finish(task, hash, source);
     }
 
-    private String resolveTenant(ObjectNode body, ObjectNode context, String appId) {
+    private String resolveTenant(ObjectNode body, ChatSource source, Map<String, Object> task) {
         String supplied = body.path("tenantId").textValue();
         if (body.has("tenantId") && !WorkbenchTaskAccess.validTenant(supplied)) {
             throw WorkbenchTaskJson.bad("TENANT_ID");
         }
-        if (context != null) {
-            String signed = context.get("tenant").textValue();
-            if (supplied != null && !supplied.equals(signed)) throw WorkbenchTaskJson.denied();
-            return signed;
+        if (source != null) {
+            String tenant = source.signedClaims() == null ? lockSourceTenant(link(task, source))
+                    : source.signedClaims().get("tenant").textValue();
+            if (supplied != null && !supplied.equals(tenant)) throw WorkbenchTaskJson.denied();
+            return tenant;
         }
         if (supplied != null) return supplied;
-        var tenants = store.tenantIdsForApp(appId);
+        var tenants = store.tenantIdsForApp((String) task.get("app_id"));
         if (tenants.isEmpty()) throw WorkbenchTaskJson.bad("TENANT_ID");
         if (tenants.size() > 1) throw WorkbenchTaskJson.conflict("APP_TENANT_AMBIGUOUS");
         return tenants.getFirst();
+    }
+
+    private String lockSourceTenant(Map<String, Object> link) {
+        String tenant = store.lockSourceSession(link);
+        if (tenant == null) throw WorkbenchTaskJson.missing();
+        return tenant;
     }
 
     private Map<String, Object> build(ObjectNode body) {
@@ -139,13 +148,14 @@ public class WorkbenchTaskCreation {
         return row;
     }
 
-    private ObjectNode verifiedContext(ObjectNode body, Map<String, Object> task) {
+    private ChatSource chatSource(ObjectNode body, Map<String, Object> task) {
         if ("PRODUCT".equals(task.get("creator_type"))) {
             if (!task.get("app_id").equals(task.get("creator_id"))) throw WorkbenchTaskJson.denied();
         } else if (!"USER".equals(task.get("creator_type"))) {
             throw WorkbenchTaskJson.bad("creator");
         }
         if (!"CHAT".equals(task.get("channel"))) {
+            if (body.has("sessionId")) throw WorkbenchTaskJson.bad("sessionId");
             if (body.has("taskCreationContext")) {
                 throw WorkbenchTaskJson.bad("taskCreationContext");
             }
@@ -154,17 +164,23 @@ public class WorkbenchTaskCreation {
         if (!"USER".equals(task.get("creator_type")) || !task.get("owner_id").equals(task.get("creator_id"))) {
             throw WorkbenchTaskJson.denied();
         }
-        return access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), (String) task.get("app_id"),
+        if (body.has("sessionId") || !body.has("taskCreationContext")) {
+            return new ChatSource(WorkbenchTaskJson.id(body, "sessionId"), null);
+        }
+        var claims = access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), (String) task.get("app_id"),
                 (String) task.get("responsible_agent_id"), (String) task.get("owner_id"));
+        return new ChatSource(claims.get("session").textValue(), claims);
     }
 
-    private String fingerprint(ObjectNode body, ObjectNode context) {
+    private String fingerprint(ObjectNode body, ChatSource source) {
         var value = body.deepCopy();
         // Tenant already scopes the receipt key. Preserve fingerprints from callers that omitted it.
         value.remove("tenantId");
-        if (context == null) {
+        if (source == null || source.signedClaims() == null) {
+            value.remove("taskCreationContext");
             return json.hash(value);
         }
+        var context = source.signedClaims();
         var claims = value.putObject("taskCreationContext");
         claims.put("tenant", context.path("tenant").asText()).put("userId", context.path("user").asText())
                 .put("sessionId", context.path("session").asText()).put("runId", context.path("run").asText())
@@ -172,14 +188,14 @@ public class WorkbenchTaskCreation {
         return json.hash(value);
     }
 
-    private Map<String, Object> link(Map<String, Object> row, ObjectNode context) {
+    private Map<String, Object> link(Map<String, Object> row, ChatSource source) {
         return args("task_id", row.get("task_id"), "tenant_id", row.get("tenant_id"), "user_id", row.get("owner_id"),
-                "session_id", context.path("session").asText(), "relation_type", "SOURCE", "open_request_id",
+                "session_id", source.sessionId(), "relation_type", "SOURCE", "open_request_id",
                 row.get("create_request_id"), "creation_date", row.get("creation_date"), "last_update_date",
                 row.get("creation_date"));
     }
 
-    private Result finish(Map<String, Object> row, String hash, ObjectNode context) {
+    private Result finish(Map<String, Object> row, String hash, ChatSource chatSource) {
         String taskId = (String) row.get("task_id");
         var ack = json.object().put("taskId", taskId).put("status", "PENDING").put("taskVersion", "1")
                 .put("assignmentVersion", "1").put("feedSeq", "1");
@@ -190,17 +206,20 @@ public class WorkbenchTaskCreation {
         }
         ledger.record(row, new WorkbenchTaskLedger.Event(source, hash, changes, ack), (String) row.get("creator_id"),
                 (String) row.get("creator_type"), "CREATE");
-        return new Result(true, withReference(ack, context));
+        return new Result(true, withReference(ack, chatSource));
     }
 
-    private Result replay(Map<String, Object> prior, String hash, ObjectNode context) {
-        return new Result(false, withReference(ledger.replay(prior, hash, "CREATE_KEY_CONFLICT"), context));
+    private Result replay(Map<String, Object> prior, String hash, ChatSource source) {
+        return new Result(false, withReference(ledger.replay(prior, hash, "CREATE_KEY_CONFLICT"), source));
     }
 
-    private ObjectNode withReference(ObjectNode ack, ObjectNode context) {
-        if (context != null) {
-            ack.put("referenceToken", access.receipt(ack.path("taskId").asText(), context.path("run").asText(),
-                    context.path("session").asText()));
+    private ObjectNode withReference(ObjectNode ack, ChatSource source) {
+        if (source != null && access.canSign()) {
+            String taskId = ack.path("taskId").asText();
+            String runId = source.signedClaims() == null ? store.activeSourceRun(taskId)
+                    : source.signedClaims().get("run").textValue();
+            String token = access.receipt(taskId, runId, source.sessionId());
+            if (token != null) ack.put("referenceToken", token);
         }
         return ack;
     }

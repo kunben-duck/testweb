@@ -80,7 +80,7 @@ public class WorkbenchTaskAccess {
         if (skill == null || !skill.equals(c.path("skillId").textValue())) throw WorkbenchTaskJson.denied();
         return c;
     }
-    private boolean canSign() {
+    boolean canSign() {
         return enabled() && present(properties.getSigningKey()) && properties.getSigningKey().length() >= 32;
     }
     private static boolean present(String id) { return id != null && !id.isBlank(); }

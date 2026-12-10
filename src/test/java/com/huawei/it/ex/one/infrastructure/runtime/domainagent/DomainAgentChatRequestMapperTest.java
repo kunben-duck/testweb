@@ -6,12 +6,14 @@ package com.huawei.it.ex.one.infrastructure.runtime.domainagent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.document.DocumentSource;
@@ -29,6 +31,21 @@ class DomainAgentChatRequestMapperTest {
     private final DomainAgentProperties properties = new DomainAgentProperties();
     private final DomainAgentChatRequestMapper mapper =
             new DomainAgentChatRequestMapper(properties);
+
+    @Test
+    void workbenchForwardsPlatformSessionAlongsideDomainRuntimeSession() {
+        var query = new DomainAgentRequest(new UserContext("tenant", "user", "user"), "platform-session",
+                "run", "skill", "domain-session", "hello", List.of(), Map.of("chatSessionId", "forged"),
+                RuntimeForwardHeaders.empty());
+        assertThat(mapper.toWireRequest(query)).doesNotContainKey("chatSessionId");
+
+        mapper.setWorkbenchTaskBinding(mock(WorkbenchTaskChatBinding.class));
+        assertThat(mapper.toWireRequest(query)).containsEntry("sessionId", "domain-session")
+                .containsEntry("chatSessionId", "platform-session").doesNotContainKey("taskCreationContext");
+        var answer = interaction(Map.of("approved", false, "questionnaireAnswers", Map.of("ignore", true)));
+        assertThat(mapper.toInteractionWireRequest(answer)).containsEntry("sessionId", "runtime-session")
+                .containsEntry("chatSessionId", "session");
+    }
 
     @Test
     void questionnaireControlUsesOnlyTrustedIdsAndNeverResendsQueryOrFiles() {
