@@ -5,6 +5,7 @@
 package com.huawei.it.ex.one.application.service.observation;
 
 import com.huawei.it.ex.one.application.integration.observation.FirstBusinessFrameClassifier;
+import com.huawei.it.ex.one.application.integration.observation.ObservationIdGenerator;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceMetadata;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicy;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -25,7 +26,8 @@ import java.util.function.LongSupplier;
 
 /** 本机采样状态仅随执行存活；跨实例恢复只读取业务记录中的可信私有快照。 */
 public final class TurnTraceCoordinator {
-    public static final TurnTraceCoordinator DISABLED = new TurnTraceCoordinator(false, null, null, null);
+    public static final TurnTraceCoordinator DISABLED = new TurnTraceCoordinator(false, null, null, null, null);
+    private final ObservationIdGenerator ids;
     private final boolean enabled;
     private final ObservationWriter writer;
     private final FirstBusinessFrameClassifier classifier;
@@ -37,13 +39,15 @@ public final class TurnTraceCoordinator {
     private final String clockInstanceId;
 
     public TurnTraceCoordinator(boolean enabled, ObservationWriter writer,
-                                FirstBusinessFrameClassifier classifier, ObservationDiagnostics diagnostics) {
-        this(enabled, writer, classifier, diagnostics, Clock.systemUTC(), System::nanoTime);
+                                FirstBusinessFrameClassifier classifier, ObservationDiagnostics diagnostics,
+                                ObservationIdGenerator ids) {
+        this(enabled, writer, classifier, diagnostics, ids, Clock.systemUTC(), System::nanoTime);
     }
 
     public TurnTraceCoordinator(boolean enabled, ObservationWriter writer,
                                 FirstBusinessFrameClassifier classifier, ObservationDiagnostics diagnostics,
-                                Clock clock, LongSupplier nanos) {
+                                ObservationIdGenerator ids, Clock clock, LongSupplier nanos) {
+        this.ids = ids;
         this.enabled = enabled;
         this.writer = writer;
         this.classifier = classifier;
@@ -65,11 +69,13 @@ public final class TurnTraceCoordinator {
             ContinuationStart pending = closeContinuation(runId);
             Instant now = pending == null ? clock.instant() : pending.at;
             long startedNanos = pending == null ? nanos.getAsLong() : pending.nanos;
-            TurnTraceContext context = new TurnTraceContext(id("turn"), user.tenantId(), user.ownerUserId(),
+            String traceId = newTraceId();
+            if (traceId == null) { return; }
+            TurnTraceContext context = new TurnTraceContext(traceId, user.tenantId(), user.ownerUserId(),
                     sessionId, runId, null, null, null, origin, runId, null, 0, now,
-                    null, null, false, null, true, clockInstanceId, startedNanos);
+                    null, null, false, null, true, clockInstanceId, startedNanos, rootSpanId(traceId));
             states.put(runId, new State(context, true, false));
-            writer.trace(snapshot(context, "STARTED", 0, null, null));
+            publish(context, snapshot(context, "STARTED", 0, null, null));
         });
     }
 
@@ -81,6 +87,7 @@ public final class TurnTraceCoordinator {
             TurnTraceContext original = ObservationMetadata.read(interaction.requestPayload(),
                     interaction.tenantId(), interaction.userId());
             TurnTraceContext next = continuationContext(interaction, runId, original, pending);
+            if (next == null) { return; }
             synchronized (pending) {
                 if (pending.closed || pendingContinuations.get(runId) != pending) { return; }
                 // 先登记再消费：finishStart要么关闭该记录，要么能看到已登记的执行状态。
@@ -89,7 +96,7 @@ public final class TurnTraceCoordinator {
                 pendingContinuations.remove(runId, pending);
             }
             if (original == null) {
-                writer.trace(snapshot(next, "STARTED", 0, null, null));
+                publish(next, snapshot(next, "STARTED", 0, null, null));
             }
         });
     }
@@ -97,17 +104,20 @@ public final class TurnTraceCoordinator {
     private TurnTraceContext continuationContext(ChatInteractionRequest interaction, String runId,
                                                  TurnTraceContext original, ContinuationStart pending) {
         if (original == null) {
-            return new TurnTraceContext(id("turn"), interaction.tenantId(), interaction.userId(),
+            String traceId = newTraceId();
+            if (traceId == null) { return null; }
+            return new TurnTraceContext(traceId, interaction.tenantId(), interaction.userId(),
                     interaction.sessionId(), runId, null, interaction.sourceRunId(), null,
                     "LEGACY_CONTINUATION", runId, null, 0, pending.at,
-                    null, null, false, null, true, clockInstanceId, pending.nanos);
+                    null, null, false, null, true, clockInstanceId, pending.nanos, rootSpanId(traceId));
         }
         return new TurnTraceContext(original.traceId(), original.tenantId(), original.userId(),
                 interaction.sessionId(), original.rootRunId(), original.rootUserMessageId(),
                 original.sourceRunId(), original.sourceTraceId(), original.originType(), runId,
                 interaction.userMessageId(), original.runOrdinal() + 1, original.startedAt(),
                 original.firstBusinessFrameAt(), original.firstBusinessFrameLatencyMs(), original.refusal(),
-                original.parentObservationId(), original.retainText(), original.clockInstanceId(), original.startedNanos());
+                original.parentObservationId(), original.retainText(), original.clockInstanceId(), original.startedNanos(),
+                original.rootSpanId());
     }
 
     private ContinuationStart closeContinuation(String runId) {
@@ -131,7 +141,7 @@ public final class TurnTraceCoordinator {
                         c.rootRunId(), c.rootUserMessageId(), sourceRunId, source == null ? null : source.traceId(),
                         origin == null ? c.originType() : origin, c.runId(), c.userMessageId(), c.runOrdinal(),
                         c.startedAt(), c.firstBusinessFrameAt(), c.firstBusinessFrameLatencyMs(), c.refusal(),
-                        c.parentObservationId(), c.retainText(), c.clockInstanceId(), c.startedNanos());
+                        c.parentObservationId(), c.retainText(), c.clockInstanceId(), c.startedNanos(), c.rootSpanId());
             }
         });
     }
@@ -152,7 +162,8 @@ public final class TurnTraceCoordinator {
                 context = ObservationMetadata.read(run.metadata(), run.tenantId(), run.userId());
                 if (context == null && legacyStop) {
                     context = legacyStopContext(run);
-                    writer.trace(snapshot(context, "STARTED", 0, null, null));
+                    if (context == null) { return null; }
+                    publish(context, snapshot(context, "STARTED", 0, null, null));
                 }
             }
             return context;
@@ -174,7 +185,7 @@ public final class TurnTraceCoordinator {
                 synchronized (scope.state) {
                     created = scope.state.context.traceId().equals(context.traceId());
                 }
-                if (created) { writer.trace(snapshot(context, "STARTED", 0, null, null)); }
+                if (created) { publish(context, snapshot(context, "STARTED", 0, null, null)); }
             }
             return scope;
         } catch (RuntimeException ignored) {
@@ -185,9 +196,11 @@ public final class TurnTraceCoordinator {
     }
 
     private TurnTraceContext legacyStopContext(ChatRun run) {
-        return new TurnTraceContext(id("turn"), run.tenantId(), run.userId(), run.sessionId(),
+        String traceId = newTraceId();
+        if (traceId == null) { return null; }
+        return new TurnTraceContext(traceId, run.tenantId(), run.userId(), run.sessionId(),
                 run.id(), null, run.id(), null, "LEGACY_STOP", run.id(), null, 0,
-                clock.instant(), null, null, false, null, true, clockInstanceId, nanos.getAsLong())
+                clock.instant(), null, null, false, null, true, clockInstanceId, nanos.getAsLong(), rootSpanId(traceId))
                 .admitted(run.sessionId(), run.userMessageId());
     }
 
@@ -273,7 +286,7 @@ public final class TurnTraceCoordinator {
                         state.committedVersion = Math.max(state.committedVersion, version);
                     }
                 }
-                writer.trace(snapshot);
+                publish(context, snapshot);
             });
         });
     }
@@ -311,7 +324,7 @@ public final class TurnTraceCoordinator {
                 try {
                     if (!state.admitted && !state.continuation) {
                         // 未提交准入只能结束自己的预备Trace，不能抢占原问答的等待阶段。
-                        writer.trace(snapshot(state.context, "FAILED", 3, null, null).beforeAdmission());
+                        publish(state.context, snapshot(state.context, "FAILED", 3, null, null).beforeAdmission());
                     }
                 } finally {
                     // 远端终态和失权不会推进本机版本；释放不能依赖审计或业务终态提交成功。
@@ -327,7 +340,7 @@ public final class TurnTraceCoordinator {
             TurnTraceContext context = restore(run, true);
             if (context == null) { return; }
             TurnTraceSnapshot snapshot = snapshot(context, "CANCELLED", 3, null, null);
-            writer.afterCommit(() -> writer.trace(snapshot));
+            writer.afterCommit(() -> publish(context, snapshot));
         });
     }
 
@@ -366,7 +379,32 @@ public final class TurnTraceCoordinator {
     }
 
     static long milliseconds(Instant start, Instant end) { return Math.max(0, Duration.between(start, end).toMillis()); }
-    static String id(String prefix) { return prefix + "_" + UUID.randomUUID().toString().replace("-", ""); }
+    private String newTraceId() { return nextId(true); }
+
+    private String rootSpanId(String traceId) {
+        return writer.exports(traceId) ? newObservationId() : null;
+    }
+
+    private void publish(TurnTraceContext context, TurnTraceSnapshot snapshot) {
+        writer.trace(snapshot);
+        if (!writer.exports(context.traceId(), context.rootSpanId())) { return; }
+        boolean root = snapshot.stateVersion() == 0;
+        String id = root ? context.rootSpanId() : newObservationId();
+        if (id != null) { writer.stage(snapshot, id, root ? null : context.rootSpanId()); }
+    }
+
+    String newObservationId() { return nextId(false); }
+
+    private String nextId(boolean turn) {
+        try {
+            String id = turn ? ids.newTurnTraceId() : ids.newObservationId();
+            if (ObservationMetadata.validId(id)) { return id; }
+        } catch (RuntimeException ignored) {
+            // Never fall back to an ID that the selected provider did not issue.
+        }
+        diagnostics.dropped(turn ? "trace_id" : "observation_id");
+        return null;
+    }
     static String boundedCode(String value) {
         return value == null || value.length() > 128 ? null : value;
     }

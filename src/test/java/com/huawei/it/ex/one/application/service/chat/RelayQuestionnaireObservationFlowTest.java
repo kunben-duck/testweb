@@ -198,8 +198,8 @@ class RelayQuestionnaireObservationFlowTest extends ChatFlowTestSupport {
             var replacement = service.startRun(f.user, regenerate, RuntimeForwardHeaders.empty()).block(Duration.ofSeconds(5));
             f.awaitFinishedSubscription(replacement.runId(), ChatRunStatus.COMPLETED, observation);
             assertThat(replacement.userMessageId()).isEqualTo(original.userMessageId());
-            assertThat(original.turnTraceId()).matches("turn_[0-9a-f]{32}");
-            assertThat(replacement.turnTraceId()).matches("turn_[0-9a-f]{32}").isNotEqualTo(original.turnTraceId());
+            assertThat(original.turnTraceId()).matches("[0-9a-f]{32}");
+            assertThat(replacement.turnTraceId()).matches("[0-9a-f]{32}").isNotEqualTo(original.turnTraceId());
             assertStartedTrace(f.replay(original.runId()), original.turnTraceId());
             assertStartedTrace(f.replay(replacement.runId()), replacement.turnTraceId());
             assertThat(observation.traces).isEmpty();

@@ -51,7 +51,7 @@ COMMENT ON COLUMN fin_ex_turn_trace_t.creation_date IS '快照首次创建UTC时
 COMMENT ON COLUMN fin_ex_turn_trace_t.last_update_date IS '快照最近业务采样UTC时间。';
 
 CREATE TABLE IF NOT EXISTS fin_ex_agent_observation_t (
-    observation_id NVARCHAR2(64) PRIMARY KEY,
+    observation_id NVARCHAR2(64) NOT NULL,
     trace_id NVARCHAR2(64) NOT NULL,
     tenant_id NVARCHAR2(64) NOT NULL,
     user_id NVARCHAR2(64) NOT NULL,
@@ -78,12 +78,13 @@ CREATE TABLE IF NOT EXISTS fin_ex_agent_observation_t (
     reject_message TEXT,
     reject_recoverable BOOLEAN,
     creation_date TIMESTAMPTZ NOT NULL,
-    last_update_date TIMESTAMPTZ NOT NULL
+    last_update_date TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_fin_ex_obs_trace_span PRIMARY KEY (trace_id, observation_id)
 );
 
 COMMENT ON TABLE fin_ex_agent_observation_t IS '单次实际Agent调用尝试观测；不保存技术错误文本、请求或响应正文。';
-COMMENT ON COLUMN fin_ex_agent_observation_t.observation_id IS '单次实际调用尝试主键，服务端生成obs_标识。';
-COMMENT ON COLUMN fin_ex_agent_observation_t.trace_id IS '所属问答的turn_观测标识，不设强外键，不依赖异步写入先后顺序。';
+COMMENT ON COLUMN fin_ex_agent_observation_t.observation_id IS '调用尝试标识，与trace_id组成联合主键，不能单独用于全表定位。';
+COMMENT ON COLUMN fin_ex_agent_observation_t.trace_id IS '所属问答标识，与observation_id共同定位一次调用；不设强外键。';
 COMMENT ON COLUMN fin_ex_agent_observation_t.tenant_id IS '服务端可信租户标识。';
 COMMENT ON COLUMN fin_ex_agent_observation_t.user_id IS '服务端可信归属用户标识。';
 COMMENT ON COLUMN fin_ex_agent_observation_t.session_id IS '本次调用所属的可信ChatService会话ID，不是下游会话ID。';

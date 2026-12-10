@@ -33,7 +33,7 @@
 | DomainAgent `skillId` | 最终领域技能 ID，由可信路由/Binding 覆盖客户端 metadata |
 | Relay `roleName` | 最终专家名；候选 `RE_national-cfo` 解析为 `national-cfo`，不是原 accessName |
 | 原 `traceId` | 原 TraceContext；有值时放 Relay config 和问答业务帧，不与观测 ID 混用 |
-| `X-Trace-Id` / `X-Observation-Id` | 观测开启且成功建立可信调用上下文时生成的 `turn_...` / `obs_...`；仅出站请求头 |
+| `X-Trace-Id` / `X-Observation-Id` | 观测开启且成功建立可信调用上下文时发送整轮和本次调用 ID；作为不透明字符串使用，不依赖前缀；仅出站请求头 |
 
 例如通用 Intent 前缀 `EX_`、专家前缀 `RE_` 时，候选查询将 `EX_RE_national-cfo` 返回为
 `skillId=RE_national-cfo`。前端原值提交候选切换，后端只移除一次专家前缀。普通专家正常完成仍为
@@ -68,8 +68,8 @@ Content-Type: application/json
 Accept: text/event-stream, application/x-ndjson, application/json
 Cookie: DEMO_SESSION=example-only
 Referer: https://agent.example.invalid
-X-Trace-Id: turn_0123456789abcdef0123456789abcdef
-X-Observation-Id: obs_0123456789abcdef0123456789abcdef
+X-Trace-Id: 0123456789abcdef0123456789abcdef
+X-Observation-Id: fedcba9876543210
 ```
 
 ## 3. DomainAgent HTTP
@@ -334,7 +334,7 @@ Interaction 保存的 autoActionAt，且保存的 autoActionType=IGNORE_QUESTION
 | sessionMode | string，必发 new/resume | 可信 Binding 解析；问卷与临时 Stop 固定 resume |
 | sessionId | string，必发 | query NEW 用本地 ID，RESUME 用非空 runtimeSessionId，否则回退本地 ID |
 | uid | string，必发 | 可信 userId，不取前端 metadata |
-| traceId | string，可选 | 原 TraceContext 有值时写入，不是 turn_ 观测 ID |
+| traceId | string，可选 | 原 TraceContext 有值时写入，不是问答整轮观测 ID |
 | supports_incremental_recovery | boolean，固定 true | NEW/RESUME、问卷、临时 Stop 均发送；仅声明能力，不自动拉增量事件 |
 | appMode | string，必发 | 可信档案；Delegate 默认 delegate，专家默认 domain_expert，可由既有配置调整 |
 | roleName | string，仅专家 | 最终可信 roleName，Delegate 省略 |

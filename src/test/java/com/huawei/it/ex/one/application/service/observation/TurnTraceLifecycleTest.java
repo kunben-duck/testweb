@@ -74,7 +74,7 @@ class TurnTraceLifecycleTest {
         try (var f = new ObservationTestFixture()) {
             AtomicBoolean fail = new AtomicBoolean();
             var turns = new TurnTraceCoordinator(true, f.writer, new DefaultFirstBusinessFrameClassifier(),
-                    f.diagnostics, f.clock, () -> {
+                    f.diagnostics, f.ids, f.clock, () -> {
                         if (fail.get()) { throw new IllegalStateException("sampling failed"); }
                         return f.nanos.get();
                     });

@@ -2559,7 +2559,7 @@ components:
                 payload:
                   status: STARTED
                   userMessageId: msg_user
-                  turnTraceId: turn_0123456789abcdef0123456789abcdef
+                  turnTraceId: '0123456789abcdef0123456789abcdef'
     WebSocketWaitingUser:
       summary: Relay 问卷等待；之后产生 done，回答改订阅新 Run topic
       value:
@@ -3769,10 +3769,12 @@ components:
 
     TurnTraceId:
       type: string
-      pattern: '^turn_[0-9a-f]{32}$'
+      minLength: 1
+      maxLength: 64
+      pattern: '^[!-~]+$'
       readOnly: true
-      example: turn_0123456789abcdef0123456789abcdef
-      description: ChatService 的整轮监测 ID。没有可信 Run 快照时省略，不是领域 Agent 自报的 traceId。
+      example: '0123456789abcdef0123456789abcdef'
+      description: ChatService 的整轮监测 ID，按不透明字符串处理，不解析前缀或转为数字。兼容历史和企业格式；没有可信 Run 快照时省略，不是领域 Agent 自报的 traceId。
 
     RunDurationMs:
       type: integer

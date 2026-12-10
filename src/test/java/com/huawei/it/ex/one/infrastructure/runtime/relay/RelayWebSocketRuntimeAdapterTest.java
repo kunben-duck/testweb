@@ -194,9 +194,10 @@ class RelayWebSocketRuntimeAdapterTest {
             com.huawei.it.ex.one.application.service.observation.ObservationTestFixture.await(
                     () -> f.calls.stream().anyMatch(c -> "FINISHED".equals(c.status())));
             assertThat(client.headers().getFirst("X-Trace-Id")).isEqualTo(f.turns.context("run1").traceId());
-            assertThat(client.headers().getFirst("X-Observation-Id")).startsWith("obs_");
+            assertThat(client.headers().getFirst("X-Observation-Id")).matches("[0-9a-f]{16}");
             assertThat(client.sent()).allSatisfy(frame -> assertThat(frame)
-                    .doesNotContain("turn_", "obs_", "_turnObservation", "turnTraceContext"));
+                    .doesNotContain(client.headers().getFirst("X-Trace-Id"), client.headers().getFirst("X-Observation-Id"),
+                            "_turnObservation", "turnTraceContext"));
             assertThat(f.calls.getLast().agentMode()).isEqualTo("DOMAIN_EXPERT");
             assertThat(f.calls.getLast().skillId()).isEqualTo("system-awareness");
             assertThat(f.calls.getLast().runtimeSessionId()).isEqualTo("real-relay-session");
@@ -290,7 +291,8 @@ class RelayWebSocketRuntimeAdapterTest {
             com.huawei.it.ex.one.application.service.observation.ObservationTestFixture.await(
                     () -> f.calls.stream().anyMatch(c -> "STOP_ACCEPTED".equals(c.outcome())));
             assertThat(client.headers().getFirst("X-Trace-Id")).isEqualTo(f.turns.context("run1").traceId());
-            assertThat(client.sent().getFirst()).contains("old-stop-trace").doesNotContain("turn_", "obs_");
+            assertThat(client.sent().getFirst()).contains("old-stop-trace")
+                    .doesNotContain(client.headers().getFirst("X-Trace-Id"), client.headers().getFirst("X-Observation-Id"));
             assertThat(client.sent().getLast()).isEqualTo("{\"type\":\"stop_all_agents\"}");
         }
     }

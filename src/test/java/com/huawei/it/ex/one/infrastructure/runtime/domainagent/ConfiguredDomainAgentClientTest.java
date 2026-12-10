@@ -119,7 +119,7 @@ class ConfiguredDomainAgentClientTest {
                     () -> f.calls.stream().filter(c -> "FINISHED".equals(c.status())).count() == 3);
             assertThat(requests).hasSize(3).allSatisfy(request -> {
                 assertThat(request.headers().getFirst("X-Trace-Id")).isEqualTo(trace.traceId());
-                assertThat(request.headers().getFirst("X-Observation-Id")).startsWith("obs_");
+                assertThat(request.headers().getFirst("X-Observation-Id")).matches("[0-9a-f]{16}");
             });
             assertThat(requests.stream().map(r -> r.headers().getFirst("X-Observation-Id")).distinct()).hasSize(3);
             assertThat(bodies).allSatisfy(body -> assertThat(body)

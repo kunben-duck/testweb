@@ -31,7 +31,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
 import java.sql.Connection;
@@ -39,10 +41,10 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 
 class ObservationPersistenceTest {
-    private Configuration mapperConfiguration() throws Exception {
+    static Configuration mapperConfiguration() throws Exception {
         Configuration config = new Configuration();
         String path = "mapper/persistence/ObservationMapper.opengauss.xml";
-        try (var input = getClass().getClassLoader().getResourceAsStream(path)) {
+        try (var input = ObservationMapper.class.getClassLoader().getResourceAsStream(path)) {
             new XMLMapperBuilder(input, config, path, config.getSqlFragments()).parse();
         }
         return config;
@@ -77,13 +79,10 @@ class ObservationPersistenceTest {
                     .getBoundSql(f.calls.getLast());
             assertThat(observation.getParameterMappings()).hasSize(28);
             assertAuditColumnBindings(observation);
-            assertThat(observation.getSql()).contains(
-                    "fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED'")
-                    .doesNotContain("error_code", "error_message", "error_type");
             assertThat(observation.getSql().replaceAll("\\s+", " ")).contains(
-                    "last_update_date = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' "
-                            + "AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.last_update_date "
-                            + "ELSE fin_ex_agent_observation_t.last_update_date END");
+                    "fin_ex_agent_observation_t.status = 'STARTED' AND EXCLUDED.status = 'FINISHED'",
+                    "THEN EXCLUDED.last_update_date ELSE fin_ex_agent_observation_t.last_update_date END")
+                    .doesNotContain("error_code", "error_message", "error_type");
             for (var parameter : observation.getParameterMappings()) {
                 assertThat(config.newMetaObject(f.calls.getLast()).hasGetter(parameter.getProperty())).isTrue();
             }
@@ -148,14 +147,22 @@ class ObservationPersistenceTest {
                 "FAILED".equals(status) ? "SUBMISSION_FAILED" : null, start, start.plusMillis(millis));
     }
 
-    private static void save(Connection db, MappedStatement statement, TurnTraceSnapshot snapshot) throws SQLException {
+    static void save(Connection db, MappedStatement statement, Object snapshot) throws SQLException {
         var bound = statement.getBoundSql(snapshot);
-        // Adapt only the upsert syntax to H2 MERGE; run every SET expression unchanged.
+        // Adapt the upsert to H2 using the actual DDL primary key and every original SET expression.
         String[] upsert = bound.getSql().split("ON DUPLICATE KEY UPDATE");
+        String table = upsert[0].substring(0, upsert[0].indexOf('(')).trim().split("\\s+")[2];
+        var match = new StringJoiner(" AND ");
+        try (var keys = db.getMetaData().getPrimaryKeys(null, db.getSchema(), table.toUpperCase(Locale.ROOT))) {
+            while (keys.next()) {
+                String key = keys.getString("COLUMN_NAME");
+                match.add(table + "." + key + " = EXCLUDED." + key);
+            }
+        }
         String columns = upsert[0].substring(upsert[0].indexOf('(') + 1, upsert[0].indexOf(')')).trim();
         String values = upsert[0].substring(upsert[0].indexOf("VALUES")).trim();
-        String sql = "MERGE INTO fin_ex_turn_trace_t USING (" + values + ") EXCLUDED (" + columns + ") "
-                + "ON fin_ex_turn_trace_t.trace_id = EXCLUDED.trace_id WHEN MATCHED THEN UPDATE SET " + upsert[1]
+        String sql = "MERGE INTO " + table + " USING (" + values + ") EXCLUDED (" + columns + ") "
+                + "ON " + match + " WHEN MATCHED THEN UPDATE SET " + upsert[1]
                 + " WHEN NOT MATCHED THEN INSERT (" + columns + ") VALUES (EXCLUDED."
                 + columns.replaceAll(",\\s*", ", EXCLUDED.") + ")";
         try (var insert = db.prepareStatement(sql)) {
@@ -244,7 +251,7 @@ class ObservationPersistenceTest {
                 .endsWith("createdAt", "updatedAt");
     }
 
-    private static String tableDefinition(String schema, String table) {
+    static String tableDefinition(String schema, String table) {
         int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
         assertThat(start).isGreaterThanOrEqualTo(0);
         int end = schema.indexOf(");", start);

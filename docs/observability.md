@@ -3,7 +3,7 @@
 ## 目标与边界
 
 本功能是独立的best-effort观测旁路，不参与路由、Binding、Interaction、Stop、计费或成功裁决。
-完整问答使用服务端生成的`turn_<32位UUID十六进制>`；每次实际Agent尝试使用`obs_<32位UUID十六进制>`。
+默认适配器直接使用 OpenTelemetry Java SDK 的 `IdGenerator.random().generateTraceId()/generateSpanId()`。新整轮取 32 位、单次调用取 16 位小写十六进制，非全零，无前缀。历史 `turn_…` 快照继续复用，不重编号。
 不读取或保存旧`TraceContext.traceId`，不改变原日志Trace、Relay业务报文Trace、Intent `latencyMs`和`runDurationMs`。
 不新增公开接口或WebSocket事件。对前端只公开整轮标识 `turnTraceId`，不公开单次调用的 `observationId`；观测表不保存完整问题、回答、请求响应、Cookie或密钥。
 
@@ -20,7 +20,7 @@ financeex:
       transaction-timeout: 2s
 ```
 
-- 总开关按实例启动生效，没有子开关或动态热切换。关闭时不生成ID、不采样时间、不运行分类器、不添加头、不写观测表、不创建观测执行器。
+- 总开关及可选 Langfuse 开关按实例启动生效；总开关关闭时不生成ID、不采样时间、不运行分类器、不添加头、不写观测表、不创建观测执行器。
 - 关闭、缺少可信上下文或初始化失败时复用同一个NOOP Scope，其采样和结束入口在加锁前直接返回，不竞争共享Scope锁。有效Scope仍按调用实例同步，保护首帧及单次结束快照；不承诺整个调用链零开销。
 - 写入线程数、队列容量、两个期限必须为正；Duration必须能表示为本地纳秒期限/事务秒数。
 - 专用固定线程池默认1个线程、1024个排队位置，AbortPolicy；不使用请求线程或公共线程池兜底。
@@ -28,6 +28,32 @@ financeex:
 - 写入使用独立REQUIRES_NEW事务，默认2秒；不足整秒向上取整。该期限不覆盖此前排队和全部连接获取等待，也不是整个任务的硬期限。
 - 不重试、不增加Outbox或补齐任务。开启后仍共享Hikari、CPU和进程内存，不能保证资源故障对业务绝对零间接影响。
 - Micrometer指标：`financeex.observation.queue.size`和`financeex.observation.dropped{reason=...}`；后者区分排队过期、拒绝、数据库及采样失败等原因，不统计Agent错误率。告警不携带正文或异常文本，组件内最多每60秒输出一次。
+
+## Langfuse 导出
+
+企业可注册一个 `ObservationIdGenerator` Bean 实现 `newTurnTraceId()` 和 `newObservationId()`；默认实现自动退让，不影响聊天业务 ID 或企业请求 Trace。Trace ID 须跨实例、跨租户唯一；Span ID 须在所属 Trace 内唯一（包括跨实例续跑），不能假定单个 Span ID 在全表唯一。取值为 1～64 个可见 ASCII 字符（不含空格），原样保留。空值、越界或 SDK 异常只丢弃相应观测并记录固定原因，不回退到默认生成器。
+
+同时设置 `financeex.observability.enabled=true` 和 `financeex.observability.langfuse.enabled=true` 才启动导出。通过配置中心或环境注入 `langfuse.base-url`、`langfuse.project-id`、`langfuse.secret-key`（同一前缀）。生产使用 HTTPS，不将密钥写入仓库。客户端在 base URL 后追加 `/api/public/otel/v1/traces`，仅使用 Langfuse 项目凭据，见 [官方 OTLP/HTTP 接入说明](https://langfuse.com/integrations/native/opentelemetry)。
+
+```properties
+financeex.observability.enabled=true
+financeex.observability.langfuse.enabled=true
+financeex.observability.langfuse.service-name=financeex-chatservice-sit
+financeex.observability.langfuse.base-url=https://langfuse.example.internal
+financeex.observability.langfuse.project-id=${LANGFUSE_PROJECT_ID}
+financeex.observability.langfuse.secret-key=${LANGFUSE_SECRET_KEY}
+```
+
+可选的 `service-name` 设置发给 Langfuse 的 OTLP 资源属性 `service.name`，也可通过环境变量 `FINANCEEX_OBSERVABILITY_LANGFUSE_SERVICE_NAME` 设置。未配置或仅含空白时仍使用 `FinanceEXChatService`。修改后重启实例生效；不修改 Spring 应用名、Trace 名或观测 ID。
+
+仅在两个开关都开启时绑定 Langfuse 配置；这时地址格式非法或缺少有效凭据会阻止启动。任一开关关闭时，残留的非法地址不影响启动。地址不可达、鉴权失败等运行时异常仅影响外报。单独关闭 Langfuse 开关并重启即可停止外发，保留本地观测和 ID 规则。
+
+- 首次新建 Trace 时以开始标记作为根 span，根 span ID 放在可信私有快照中，供跨实例关联。每个 Run 状态阶段是独立的事件型 Observation，不用到达顺序覆盖同一个根 span 的结果；权威整轮终态仍以本地合并记录为准。等待及流结束不等于整轮完成。
+- 本轮能否开始导出在建轮时决定：可信快照没有有效的导出根 span ID（例如建轮时关闭 Langfuse），后续即使跨实例续答、重新开启导出，也只写本地，不补根、不回查或补发历史。已有有效根的轮仍遵守当前实例的导出开关；重新开启可沿用原根，但不会补齐关闭期间的父调用或事件。根 ID 不代表远端已收件。
+- 每个实际调用仅在结束时导出；span ID 就是原调用 ID。父调用和重试关系分别表达，无效引用不补造。阶段标记自身需要新的 span ID，同样由选定的生成器签发；不是替换已有业务观测 ID。Trace ID 或根 span ID 不兼容时整轮跳过；仅普通阶段或调用的 span ID 不兼容时只跳过该条，本地按原路径保存。
+- 仅投递白名单：观测 ID、类型、起止时间、阶段和尝试序号、结果分类、拒答标志、耗时及首帧延迟。无论 FULL 或 no-store，均不发送问题、回答、拒答文本、问卷、附件、原始 metadata、用户身份、异常内容或聊天鉴权头。外发模型不直接序列化本地快照。
+- 独立发送线程，队列最多 512 个白名单对象，每批最多 64 个，单次 HTTP 等待 5 秒，不在业务事务或数据库 writer 中等待网络。满队列、超时、非成功回执均只作诊断，不重试、不承诺必达；停机时可能丢弃未送达数据。
+- 部署先让所有实例、前端和下游接收无前缀的不透明字符串，再启用新格式。在旧节点不能双读的滚动窗口，应先停用新轮观测或采用读兼容过渡版本。回退生成策略时保留双读。无需 DDL、历史回填或聊天主流程额外查询。
 
 ## 代码架构与关联
 
@@ -82,7 +108,7 @@ WAIT和异步等待不结束Trace；最终完成、失败或取消结束Trace。
 | Relay已有连接Stop | 独立`STOP`记录，不伪造握手、不修改Stop业务帧 |
 | 异步回调 | `DOMAIN_AGENT/ASYNC_CALLBACK`，可信Run回读后开始记录处理耗时，无出站请求头 |
 
-请求头为`X-Trace-Id: turn_...`和`X-Observation-Id: obs_...`，只由可信上下文生成。
+请求头为`X-Trace-Id`和`X-Observation-Id`，只由可信上下文生成；本地 ID 和导出开关相互独立。
 重试生成新ID，`attempt_no`递增、`retry_of_observation_id`指向前次尝试；拒答后的新Intent为新的逻辑调用，尝试号重新从1开始。
 鉴权、偏好和请求准备在实际调用边界之前，附件Gate等阻止调用时不伪造Agent尝试。调用原超时、重试条件、订阅次数和业务顺序保持不变。
 明确拒答、问卷及异步受理优先于截流取消；只有明确完成事实才记COMPLETED，单纯流结束记STREAM_ENDED。
@@ -141,8 +167,8 @@ WAIT和异步等待不结束Trace；最终完成、失败或取消结束Trace。
 
 | 字段 | SQL类型 | 可空 | 含义 |
 | --- | --- | --- | --- |
-| observation_id | NVARCHAR2(64) PK | 否 | 单次实际尝试ID |
-| trace_id | NVARCHAR2(64) | 否 | 所属独立问答 |
+| observation_id | NVARCHAR2(64) PK(2) | 否 | Trace 内的调用尝试 ID，与 trace_id 配对定位 |
+| trace_id | NVARCHAR2(64) PK(1) | 否 | 所属独立问答 |
 | tenant_id | NVARCHAR2(64) | 否 | 可信租户 |
 | user_id | NVARCHAR2(64) | 否 | 可信用户 |
 | session_id | NVARCHAR2(64) | 否 | ChatService会话 |
@@ -181,7 +207,7 @@ A拒答后B成功，Trace仍为`is_refusal=true`；附件拒绝、Intent无匹�
 
 Run阶段/WAIT/最终状态在业务事务提交后入队；回滚、终态CAS失败不记成功。调用结束与Run提交分别记录，不能相互替代。
 Trace 优先采用更高的 `current_run_ordinal`；同一序号、同一 Run 只接受更高的 `state_version`。同一问卷失败后重试会产生不同 Run，但续跑序号相同。此时重试的 `RUNNING` 不覆盖旧失败；已提交的 `CANCELLED` 或带最终回答 ID 的 `COMPLETED` 可以替换另一尝试的 `RUNNING` 或 `FAILED`。迟到的旧失败不能覆盖取消或成功，迟到的取消也不能覆盖已保存的成功。首帧仍独立取最早值，拒答标记仍独立合并。
-失败准入不接管旧Trace；结束快照可补建丢失的开始记录，迟到开始不覆盖终态。Observation只允许STARTED到FINISHED。
+失败准入不接管旧Trace；结束快照可补建丢失的开始记录，迟到开始不覆盖终态。调用表用 `(trace_id, observation_id)` 区分尝试，只有租户、用户、会话和 Run 均与已有行相同的 FINISHED 快照才能结束 STARTED 行；归属不符或重复结束均保留整行，包括更新时间。报表、CDC 和排障查询使用这两个 ID；关联父调用或前次重试时也必须带上同一 `trace_id`。这不能区分同一 Trace、同一归属内被错误重复分配的 Span ID。
 采样、分类器、入队、序列化及数据库错误均隔离，不改写业务异常或取消规则。退出时放弃未完成观测写入，不保证落库完整性。
 单实例进程崩溃可能丢失尚未写入业务metadata的采样；跨实例只能恢复已保存的事实。观测不能用于可靠账务或准确计费。
 
@@ -203,3 +229,9 @@ Trace 优先采用更高的 `current_run_ordinal`；同一序号、同一 Run �
 MyBatis解析、内存仓储及本地事务模拟不等于真实openGauss的SQL执行/锁竞争，也不证明真实下游兼容性。
 部署验证须补充openGauss upsert乱序/并发写入、共享连接池负载、下游握手和慢客户端故障测试。
 数据保留周期、查询权限和容量由部署治理确定，本轮不新增清理任务、观测查询API、可靠补发或自动修复。
+
+### 调用表联合主键升级
+
+1. 首次建表已使用联合主键。已有表由 DBA 在正确业务 schema 下用 `\d+ fin_ex_agent_observation_t` 核对原主键名称及列；[升级脚本](../src/main/resources/db/incremental-20261211-observation-trace-span-key.sql)面向原主键 `fin_ex_agent_observation_t_pkey (observation_id)`。若名称或结构不符，或有额外唯一索引、外键等依赖，先单独评审。协调报表及 CDC 切换为双 ID，禁止保留旧单列唯一索引。
+2. 提前备份，记录行数并预估索引重建耗时和空间。在维护窗口关闭所有实例的**观测总开关**，确认旧写入和事务排空。DBA 在同一连接手动执行完整换键事务；拿不到排他锁会立即失败，但获得锁后仍需等待索引重建。任一步失败请停止，执行 `ROLLBACK`。
+3. 提交后核对行数、联合主键顺序及辅助索引，再部署新版 Mapper、恢复观测。脚本不改已有 ID、不回填曾被合并的记录。新数据一旦出现跨 Trace 重号，直接恢复旧单列主键会失败；回退前必须停写、检查重复值并由 DBA 决定方案，不自动删除或合并数据。

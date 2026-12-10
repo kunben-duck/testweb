@@ -111,7 +111,7 @@ class ObservationMetadataTest {
 
         for (String key : new String[]{"runId", "sessionId", "tenantId", "userId", "traceId", "startedAt"}) {
             Map<Object, Object> damaged = new LinkedHashMap<>((Map<?, ?>) metadata.get(ObservationMetadata.KEY));
-            damaged.put(key, "other");
+            damaged.put(key, "traceId".equals(key) ? "bad id" : "other");
             var corrupt = run.withMetadataSnapshot(Map.of(ObservationMetadata.KEY, damaged));
             assertThat(ObservationMetadata.turnTraceId(corrupt, owner, "session", "run-a")).as(key).isNull();
         }
@@ -120,6 +120,6 @@ class ObservationMetadataTest {
     private TurnTraceContext context() {
         return new TurnTraceContext("turn_0123456789abcdef0123456789abcdef", "t", "u", "session", "run-a",
                 "root-user", null, null, "NEXT", "run-a", "root-user", 1,
-                Instant.parse("2026-10-18T00:00:00Z"), null, null, false, null, true, "instance", 100L);
+                Instant.parse("2026-10-18T00:00:00Z"), null, null, false, null, true, "instance", 100L, null);
     }
 }

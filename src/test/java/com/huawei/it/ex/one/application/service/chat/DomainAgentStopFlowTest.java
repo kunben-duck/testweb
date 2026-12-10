@@ -146,7 +146,7 @@ class DomainAgentStopFlowTest extends ChatFlowTestSupport {
             var expected = observation.turns.context("run1");
             var coordinator = fixture.coordinator(request -> {
                 assertThat(request.headers().getFirst("X-Trace-Id")).isEqualTo(expected.traceId());
-                assertThat(request.headers().getFirst("X-Observation-Id")).startsWith("obs_");
+                assertThat(request.headers().getFirst("X-Observation-Id")).matches("[0-9a-f]{16}");
                 return Mono.never();
             });
             observation.wire(coordinator);

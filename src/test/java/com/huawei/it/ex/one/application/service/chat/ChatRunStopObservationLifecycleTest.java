@@ -64,7 +64,7 @@ class ChatRunStopObservationLifecycleTest {
             assertThat(terminal.firstBusinessFrameLatencyMs()).isEqualTo(20);
             assertThat(terminal.isRefusal()).isTrue();
             assertThat(f.headers.get().getFirst("X-Trace-Id")).isEqualTo(expected.traceId());
-            assertThat(f.headers.get().getFirst("X-Observation-Id")).startsWith("obs_");
+            assertThat(f.headers.get().getFirst("X-Observation-Id")).matches("[0-9a-f]{16}");
             verify(f.runtime).cancel(any(AgentRuntimeCancelRequest.class));
             verify(f.registry).cancel(f.run.id());
         }

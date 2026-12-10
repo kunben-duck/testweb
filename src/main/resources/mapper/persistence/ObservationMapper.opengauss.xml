@@ -43,7 +43,16 @@
             error_code = CASE WHEN <include refid="advancesTraceState"/> THEN EXCLUDED.error_code ELSE fin_ex_turn_trace_t.error_code END,
             last_update_date = CASE WHEN EXCLUDED.last_update_date > fin_ex_turn_trace_t.last_update_date THEN EXCLUDED.last_update_date ELSE fin_ex_turn_trace_t.last_update_date END
     </insert>
-    <!-- 合并调用快照。入参：单次实际尝试快照；只允许STARTED转为FINISHED。 -->
+    <sql id="finishesSameObservation">
+        (fin_ex_agent_observation_t.status = 'STARTED' AND EXCLUDED.status = 'FINISHED'
+         AND EXCLUDED.trace_id = fin_ex_agent_observation_t.trace_id
+         AND EXCLUDED.observation_id = fin_ex_agent_observation_t.observation_id
+         AND EXCLUDED.tenant_id = fin_ex_agent_observation_t.tenant_id
+         AND EXCLUDED.user_id = fin_ex_agent_observation_t.user_id
+         AND EXCLUDED.session_id = fin_ex_agent_observation_t.session_id
+         AND EXCLUDED.run_id = fin_ex_agent_observation_t.run_id)
+    </sql>
+    <!-- 合并调用快照。入参：单次实际尝试快照；同键同归属只允许 STARTED 转为 FINISHED，结束可补建。 -->
     <insert id="saveObservation">
         INSERT INTO fin_ex_agent_observation_t (
             observation_id, trace_id, tenant_id, user_id, session_id, run_id, user_message_id, parent_observation_id, retry_of_observation_id, attempt_no, agent_type, agent_mode, operation, skill_id, runtime_session_id, status, outcome, started_at, first_business_frame_at, first_business_frame_latency_ms, finished_at, duration_ms, reject_code, reject_reason_code, reject_message, reject_recoverable, creation_date, last_update_date
@@ -51,27 +60,25 @@
             #{observationId}, #{traceId}, #{tenantId}, #{userId}, #{sessionId}, #{runId}, #{userMessageId}, #{parentObservationId}, #{retryOfObservationId}, #{attemptNo}, #{agentType}, #{agentMode}, #{operation}, #{skillId}, #{runtimeSessionId}, #{status}, #{outcome}, #{startedAt}, #{firstBusinessFrameAt}, #{firstBusinessFrameLatencyMs}, #{finishedAt}, #{durationMs}, #{rejectCode}, #{rejectReasonCode}, #{rejectMessage}, #{rejectRecoverable}, #{createdAt}, #{updatedAt}
         )
         ON DUPLICATE KEY UPDATE
-            session_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.session_id ELSE fin_ex_agent_observation_t.session_id END,
-            run_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.run_id ELSE fin_ex_agent_observation_t.run_id END,
-            user_message_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.user_message_id ELSE fin_ex_agent_observation_t.user_message_id END,
-            parent_observation_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.parent_observation_id ELSE fin_ex_agent_observation_t.parent_observation_id END,
-            retry_of_observation_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.retry_of_observation_id ELSE fin_ex_agent_observation_t.retry_of_observation_id END,
-            attempt_no = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.attempt_no ELSE fin_ex_agent_observation_t.attempt_no END,
-            agent_type = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.agent_type ELSE fin_ex_agent_observation_t.agent_type END,
-            agent_mode = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.agent_mode ELSE fin_ex_agent_observation_t.agent_mode END,
-            operation = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.operation ELSE fin_ex_agent_observation_t.operation END,
-            skill_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.skill_id ELSE fin_ex_agent_observation_t.skill_id END,
-            runtime_session_id = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.runtime_session_id ELSE fin_ex_agent_observation_t.runtime_session_id END,
-            status = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.status ELSE fin_ex_agent_observation_t.status END,
-            outcome = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.outcome ELSE fin_ex_agent_observation_t.outcome END,
-            first_business_frame_at = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.first_business_frame_at ELSE fin_ex_agent_observation_t.first_business_frame_at END,
-            first_business_frame_latency_ms = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.first_business_frame_latency_ms ELSE fin_ex_agent_observation_t.first_business_frame_latency_ms END,
-            finished_at = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.finished_at ELSE fin_ex_agent_observation_t.finished_at END,
-            duration_ms = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.duration_ms ELSE fin_ex_agent_observation_t.duration_ms END,
-            reject_code = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.reject_code ELSE fin_ex_agent_observation_t.reject_code END,
-            reject_reason_code = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.reject_reason_code ELSE fin_ex_agent_observation_t.reject_reason_code END,
-            reject_message = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.reject_message ELSE fin_ex_agent_observation_t.reject_message END,
-            reject_recoverable = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.reject_recoverable ELSE fin_ex_agent_observation_t.reject_recoverable END,
-            last_update_date = CASE WHEN fin_ex_agent_observation_t.status != 'FINISHED' AND EXCLUDED.status = 'FINISHED' THEN EXCLUDED.last_update_date ELSE fin_ex_agent_observation_t.last_update_date END
+            user_message_id = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.user_message_id ELSE fin_ex_agent_observation_t.user_message_id END,
+            parent_observation_id = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.parent_observation_id ELSE fin_ex_agent_observation_t.parent_observation_id END,
+            retry_of_observation_id = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.retry_of_observation_id ELSE fin_ex_agent_observation_t.retry_of_observation_id END,
+            attempt_no = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.attempt_no ELSE fin_ex_agent_observation_t.attempt_no END,
+            agent_type = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.agent_type ELSE fin_ex_agent_observation_t.agent_type END,
+            agent_mode = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.agent_mode ELSE fin_ex_agent_observation_t.agent_mode END,
+            operation = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.operation ELSE fin_ex_agent_observation_t.operation END,
+            skill_id = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.skill_id ELSE fin_ex_agent_observation_t.skill_id END,
+            runtime_session_id = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.runtime_session_id ELSE fin_ex_agent_observation_t.runtime_session_id END,
+            outcome = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.outcome ELSE fin_ex_agent_observation_t.outcome END,
+            first_business_frame_at = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.first_business_frame_at ELSE fin_ex_agent_observation_t.first_business_frame_at END,
+            first_business_frame_latency_ms = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.first_business_frame_latency_ms ELSE fin_ex_agent_observation_t.first_business_frame_latency_ms END,
+            finished_at = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.finished_at ELSE fin_ex_agent_observation_t.finished_at END,
+            duration_ms = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.duration_ms ELSE fin_ex_agent_observation_t.duration_ms END,
+            reject_code = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.reject_code ELSE fin_ex_agent_observation_t.reject_code END,
+            reject_reason_code = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.reject_reason_code ELSE fin_ex_agent_observation_t.reject_reason_code END,
+            reject_message = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.reject_message ELSE fin_ex_agent_observation_t.reject_message END,
+            reject_recoverable = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.reject_recoverable ELSE fin_ex_agent_observation_t.reject_recoverable END,
+            last_update_date = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.last_update_date ELSE fin_ex_agent_observation_t.last_update_date END,
+            status = CASE WHEN <include refid="finishesSameObservation"/> THEN EXCLUDED.status ELSE fin_ex_agent_observation_t.status END
     </insert>
 </mapper>

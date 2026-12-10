@@ -12,13 +12,14 @@ public record TurnTraceContext(
         String rootRunId, String rootUserMessageId, String sourceRunId, String sourceTraceId,
         String originType, String runId, String userMessageId, long runOrdinal, Instant startedAt,
         Instant firstBusinessFrameAt, Long firstBusinessFrameLatencyMs, boolean refusal,
-        String parentObservationId, boolean retainText, String clockInstanceId, Long startedNanos
+        String parentObservationId, boolean retainText, String clockInstanceId, Long startedNanos,
+        String rootSpanId
 ) {
     public TurnTraceContext admitted(String session, String message) {
         return new TurnTraceContext(traceId, tenantId, userId, session, rootRunId,
                 rootUserMessageId == null ? message : rootUserMessageId, sourceRunId, sourceTraceId,
                 originType, runId, message, Math.max(1, runOrdinal), startedAt,
-                firstBusinessFrameAt, firstBusinessFrameLatencyMs, refusal, parentObservationId, retainText, clockInstanceId, startedNanos);
+                firstBusinessFrameAt, firstBusinessFrameLatencyMs, refusal, parentObservationId, retainText, clockInstanceId, startedNanos, rootSpanId);
     }
 
     public TurnTraceContext sampled(Instant first, Long latency, boolean rejected, String parent) {
@@ -26,12 +27,12 @@ public record TurnTraceContext(
         return new TurnTraceContext(traceId, tenantId, userId, sessionId, rootRunId, rootUserMessageId,
                 sourceRunId, sourceTraceId, originType, runId, userMessageId, runOrdinal, startedAt,
                 earlier ? first : firstBusinessFrameAt, earlier ? latency : firstBusinessFrameLatencyMs,
-                refusal || rejected, parent == null ? parentObservationId : parent, retainText, clockInstanceId, startedNanos);
+                refusal || rejected, parent == null ? parentObservationId : parent, retainText, clockInstanceId, startedNanos, rootSpanId);
     }
 
     public TurnTraceContext withRetention(boolean retain) {
         return new TurnTraceContext(traceId, tenantId, userId, sessionId, rootRunId, rootUserMessageId,
                 sourceRunId, sourceTraceId, originType, runId, userMessageId, runOrdinal, startedAt,
-                firstBusinessFrameAt, firstBusinessFrameLatencyMs, refusal, parentObservationId, retain, clockInstanceId, startedNanos);
+                firstBusinessFrameAt, firstBusinessFrameLatencyMs, refusal, parentObservationId, retain, clockInstanceId, startedNanos, rootSpanId);
     }
 }

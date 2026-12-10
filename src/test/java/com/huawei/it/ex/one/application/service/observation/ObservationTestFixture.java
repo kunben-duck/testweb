@@ -6,6 +6,8 @@ package com.huawei.it.ex.one.application.service.observation;
 
 import com.huawei.it.ex.one.application.config.ObservabilityProperties;
 import com.huawei.it.ex.one.application.integration.observation.FirstBusinessFrameClassifier;
+import com.huawei.it.ex.one.application.integration.observation.ObservationExporter;
+import com.huawei.it.ex.one.application.integration.observation.ObservationIdGenerator;
 import com.huawei.it.ex.one.application.integration.observation.ObservationRepository;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatRun;
@@ -13,6 +15,7 @@ import com.huawei.it.ex.one.domain.chat.ChatRunMode;
 import com.huawei.it.ex.one.domain.chat.ChatRunStatus;
 import com.huawei.it.ex.one.domain.observation.AgentObservationSnapshot;
 import com.huawei.it.ex.one.domain.observation.TurnTraceSnapshot;
+import com.huawei.it.ex.one.infrastructure.observation.OpenTelemetryObservationIdGenerator;
 
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
@@ -38,6 +41,7 @@ public final class ObservationTestFixture implements AutoCloseable {
     public final AtomicLong nanos = new AtomicLong(1_000_000);
     public final ObservationDiagnostics diagnostics = new ObservationDiagnostics(null);
     public final ObservationWriter writer;
+    public final ObservationIdGenerator ids;
     public final TurnTraceCoordinator turns;
     public final AgentObservationRecorder recorder;
 
@@ -46,13 +50,19 @@ public final class ObservationTestFixture implements AutoCloseable {
     }
 
     public ObservationTestFixture(boolean enabled, FirstBusinessFrameClassifier classifier) {
+        this(enabled, classifier, new OpenTelemetryObservationIdGenerator(), null);
+    }
+
+    public ObservationTestFixture(boolean enabled, FirstBusinessFrameClassifier classifier,
+                                  ObservationIdGenerator ids, ObservationExporter exporter) {
+        this.ids = ids;
         ObservabilityProperties properties = new ObservabilityProperties();
         properties.setEnabled(enabled);
         writer = new ObservationWriter(properties, new ObservationRepository() {
             @Override public void saveTrace(TurnTraceSnapshot snapshot) { traces.add(snapshot); }
             @Override public void saveObservation(AgentObservationSnapshot snapshot) { calls.add(snapshot); }
-        }, transactions, diagnostics);
-        turns = new TurnTraceCoordinator(enabled, writer, classifier, diagnostics, clock, nanos::get);
+        }, transactions, diagnostics, exporter);
+        turns = new TurnTraceCoordinator(enabled, writer, classifier, diagnostics, ids, clock, nanos::get);
         recorder = new AgentObservationRecorder(turns, writer, classifier, diagnostics, clock, nanos::get);
     }
 

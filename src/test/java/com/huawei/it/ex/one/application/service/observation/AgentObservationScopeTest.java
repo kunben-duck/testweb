@@ -184,7 +184,7 @@ class AgentObservationScopeTest {
     private static TurnTraceContext context() {
         return new TurnTraceContext("turn-test", "tenant", "user", "session", "run-a", "message-a",
                 null, null, "NEXT", "run-a", "message-a", 1, Instant.EPOCH, null, null,
-                false, null, true, "clock", 0L);
+                false, null, true, "clock", 0L, null);
     }
 
     private enum NoopOrigin { DISABLED, MISSING_CONTEXT, FAILED_INITIALIZATION }

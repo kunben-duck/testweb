@@ -619,7 +619,7 @@ WebSocket `message.payload` 和 Event Resume SSE `data` 都使用同一个 turn 
 | `runId` | 本轮后台 run 标识；stop、run 级事件恢复、排障使用。 |
 | `sessionId` | 本轮 run 所属会话；前端应以服务端返回值为准。 |
 | `userMessageId` | 本轮实际关联的user消息ID，启动时即可使用；缺少可信关联的兼容调用可为空。 |
-| `turnTraceId` | 可选。ChatService 整轮监测 ID，用于关联本次回答和排障；不要用下游的 `runtime.metadata.payload.traceId` 替代。 |
+| `turnTraceId` | 可选。ChatService 整轮监测 ID，按不透明字符串原样使用，不按前缀校验、不转数字；不要用下游的 `runtime.metadata.payload.traceId` 替代。 |
 | `firstSeq` | `run.started` 的事件序号；当前页面首次订阅该 run topic 时通常作为 `afterSeq`。 |
 | `createdAt` | run 创建时间。 |
 | `streamTopicId` | 本轮回答的 WebSocket run topic；必须来自服务端返回，不允许前端拼接或手写。 |
@@ -636,7 +636,7 @@ WebSocket `message.payload` 和 Event Resume SSE `data` 都使用同一个 turn 
 ```json
 {
   "type": "run.started",
-  "payload": {"status": "STARTED", "userMessageId": "msg_user_xxx", "turnTraceId": "turn_0123456789abcdef0123456789abcdef"}
+  "payload": {"status": "STARTED", "userMessageId": "msg_user_xxx", "turnTraceId": "0123456789abcdef0123456789abcdef"}
 }
 ```
 

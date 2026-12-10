@@ -47,6 +47,7 @@ public final class ObservationMetadata {
         put(value, "firstBusinessFrameLatencyMs", context.firstBusinessFrameLatencyMs());
         put(value, "refusal", context.refusal());
         put(value, "parentObservationId", context.parentObservationId());
+        put(value, "rootSpanId", context.rootSpanId());
         put(value, "retainText", context.retainText());
         put(value, "clockInstanceId", context.clockInstanceId());
         put(value, "startedNanos", context.startedNanos());
@@ -60,7 +61,7 @@ public final class ObservationMetadata {
             if (metadata == null || !(metadata.get(KEY) instanceof Map<?, ?> value)
                     || !tenant.equals(value.get("tenantId")) || !user.equals(value.get("userId"))) { return null; }
             String id = text(value, "traceId");
-            if (id == null || !id.matches("turn_[a-f0-9]{32}") || text(value, "rootRunId") == null
+            if (!validId(id) || text(value, "rootRunId") == null
                     || text(value, "runId") == null) { return null; }
             String first = text(value, "firstBusinessFrameAt");
             Number ordinal = (Number) value.get("runOrdinal");
@@ -72,7 +73,8 @@ public final class ObservationMetadata {
                     first == null ? null : Instant.parse(first), latency == null ? null : latency.longValue(),
                     Boolean.TRUE.equals(value.get("refusal")), text(value, "parentObservationId"),
                     !Boolean.FALSE.equals(value.get("retainText")), text(value, "clockInstanceId"),
-                    value.get("startedNanos") instanceof Number number ? number.longValue() : null);
+                    value.get("startedNanos") instanceof Number number ? number.longValue() : null,
+                    text(value, "rootSpanId"));
         } catch (RuntimeException ignored) { return null; }
     }
 
@@ -88,6 +90,15 @@ public final class ObservationMetadata {
 
     private static String text(Map<?, ?> map, String key) {
         return map.get(key) instanceof String value && !value.isBlank() ? value : null;
+    }
+
+    /** Opaque local ID: must fit the DB column and be safe as a single HTTP header value. */
+    public static boolean validId(String id) {
+        if (id == null || id.isEmpty() || id.length() > 64) { return false; }
+        for (int i = 0; i < id.length(); i++) {
+            if (id.charAt(i) < '!' || id.charAt(i) > '~') { return false; }
+        }
+        return true;
     }
 
     private static void put(Map<String, Object> map, String key, Object value) {

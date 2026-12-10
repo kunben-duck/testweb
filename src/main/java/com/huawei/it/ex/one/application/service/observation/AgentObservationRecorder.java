@@ -58,7 +58,9 @@ public final class AgentObservationRecorder {
         try {
             TurnTraceContext latest = turns.context(context.runId());
             if (latest != null) { context = latest; }
-            AgentObservationContext call = new AgentObservationContext(context, TurnTraceCoordinator.id("obs"),
+            String id = turns.newObservationId();
+            if (id == null) { return NOOP; }
+            AgentObservationContext call = new AgentObservationContext(context, id,
                     context.parentObservationId(), previous == null ? null : previous.id(),
                     previous == null || previous.context == null ? 1 : previous.context.attemptNo() + 1,
                     target.agentType(), target.agentMode(), target.operation(), target.skillId(), target.runtimeSessionId());
@@ -231,7 +233,7 @@ public final class AgentObservationRecorder {
                                 : signal == SignalType.ON_ERROR ? "ERROR" : "STREAM_ENDED";
                     }
                     AgentObservationSnapshot snapshot = snapshot(recorder.clock.instant());
-                    recorder.writer.afterCommit(() -> recorder.writer.observation(snapshot));
+                    recorder.writer.afterCommit(() -> recorder.writer.finished(snapshot, context.turn().rootSpanId()));
                 });
             }
         }

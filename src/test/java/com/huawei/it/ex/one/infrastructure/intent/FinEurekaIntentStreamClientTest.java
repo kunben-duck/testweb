@@ -155,7 +155,8 @@ class FinEurekaIntentStreamClientTest {
                     () -> observation.calls.stream().filter(c -> "FINISHED".equals(c.status())).count() == 2);
             assertThat(attempts).hasValue(2);
             assertThat(headers).allSatisfy(h -> assertThat(h).doesNotContainKeys("X-Trace-Id", "X-Observation-Id"));
-            assertThat(body.get()).doesNotContain("turn_", "obs_", "turnTraceContext", "_turnObservation");
+            assertThat(body.get()).doesNotContain(observation.turns.context("run").traceId(), "turnTraceContext", "_turnObservation");
+            assertThat(observation.calls).allSatisfy(c -> assertThat(body.get()).doesNotContain(c.observationId()));
             var ended = observation.calls.stream().filter(c -> "FINISHED".equals(c.status())).toList();
             assertThat(ended.get(0).outcome()).isEqualTo("ERROR");
             assertThat(ended.get(1).attemptNo()).isEqualTo(2);

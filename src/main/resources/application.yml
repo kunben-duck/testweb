@@ -51,6 +51,12 @@ mybatis:
 financeex:
   observability:
     enabled: ${FINANCEEX_OBSERVABILITY_ENABLED:false}
+    langfuse:
+      enabled: ${FINANCEEX_OBSERVABILITY_LANGFUSE_ENABLED:false}
+      service-name: ${FINANCEEX_OBSERVABILITY_LANGFUSE_SERVICE_NAME:}
+      base-url: ${FINANCEEX_OBSERVABILITY_LANGFUSE_BASE_URL:}
+      project-id: ${FINANCEEX_OBSERVABILITY_LANGFUSE_PROJECT_ID:}
+      secret-key: ${FINANCEEX_OBSERVABILITY_LANGFUSE_SECRET_KEY:}
     writer:
       worker-count: 1
       queue-capacity: 1024
