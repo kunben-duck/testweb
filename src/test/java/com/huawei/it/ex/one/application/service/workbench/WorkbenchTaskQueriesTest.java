@@ -157,13 +157,15 @@ class WorkbenchTaskQueriesTest {
         var first = queries.stepProcess(u, "T", "s", page(null));
         var item = first.at("/humanConfirmations/history/items/0");
         assertThat(item.path("resultSummary").asText()).isEqualTo("reviewed");
-        assertThat(item.at("/displayData/caseRef").textValue()).isEqualTo("J17");
+        assertThat(item.required("displayData")).isEqualTo(json.read((String) handled.get("data_json")));
         assertThat(item.has("data") || item.has("handledAt") || item.path("canHandle").asBoolean()).isFalse();
-        assertThat(item.toString()).doesNotContain("submitRef", "private-key", "receiptId");
+        assertThat(item.has("receiptId")).isFalse();
         assertThat(first.path("nextCursor").isNull()).isTrue();
         String cursor = first.at("/humanConfirmations/history/nextCursor").textValue();
         var next = queries.stepProcess(u, "T", "s", page(cursor));
         assertThat(next.at("/humanConfirmations/history/items/0/cardId").textValue()).isEqualTo("two");
+        assertThat(next.at("/humanConfirmations/history/items/0/displayData")).isEqualTo(json.read((String) closed.get("data_json")));
+        assertThat(next.at("/humanConfirmations/history/items/0").has("resultData")).isFalse();
         assertThat(next.at("/humanConfirmations/history/nextCursor").isNull()).isTrue();
 
         when(db.feedHead(anyMap())).thenReturn(22L);
@@ -176,10 +178,30 @@ class WorkbenchTaskQueriesTest {
         return new WorkbenchTaskQueries.StepProcessOptions(null, 50, "humanConfirmations", cursor, 1);
     }
 
+    @Test
+    void historyPreservesPersistedFractionalAmountsFromBothCardAndReceipt() {
+        when(db.feedHead(anyMap())).thenReturn(21L);
+        when(db.step(anyMap())).thenReturn(args("status", "RUNNING", "step_version", 3L, "last_output_seq", 10L));
+        var handled = confirmation("HANDLED", "amount-review", 9);
+        handled.put("data_json", "{\"question\":{\"declaredAmount\":12345678901234.567891}}");
+        handled.put("result_data_json", "{\"answer\":{\"confirmedAmount\":98765432109876.123459}}");
+        when(db.humanConfirmations(anyMap())).thenReturn(List.of(handled));
+
+        var item = queries.stepProcess(u, "T", "s", page(null)).at("/humanConfirmations/history/items/0");
+        var declared = new BigDecimal("12345678901234.567891");
+        assertThat(item.at("/displayData/question/declaredAmount").decimalValue()).isEqualByComparingTo(declared);
+        assertThat(item.at("/resultData/question/declaredAmount").decimalValue()).isEqualByComparingTo(declared);
+        assertThat(item.at("/resultData/answer/confirmedAmount").decimalValue())
+                .isEqualByComparingTo(new BigDecimal("98765432109876.123459"));
+    }
+
     private Map<String,Object> confirmation(String status, String cardId, long first) {
         return args("card_id", cardId, "wait_event_id", "round", "card_status", status, "first_output_seq", first,
                 "app_id", "finance", "card_type", "review", "creation_date", t0, "data_json",
-                "{\"caseRef\":\"J17\",\"submitRef\":\"private-key\",\"label\":{\"submitRef\":\"private-key\"}}");
+                """
+                {"caseRef":"J17","question":"请选择复核结果","options":[{"value":"approve","label":"通过"}],
+                 "optionalNote":null,"自定义字段":{"required":false}}
+                """);
     }
 
     @Test

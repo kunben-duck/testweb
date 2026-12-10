@@ -127,6 +127,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                         assertThat(handled.required("cardUrl").textValue()).isEqualTo(INVOICE_CARD_URL);
                         assertThat(handled.required("canHandle").asBoolean()).isFalse();
                         assertThat(handled.required("resultSummary").asText()).isEqualTo("Invoice approved");
+                        assertThat(handled.required("displayData")).isEqualTo(wait.at("/changes/0/data/humanConfirmations/0/data"));
                         assertThat(handled.has("resultData")).isFalse();
                         assertThat(handled.has("data")).isFalse();
                         ingress.sync(task, f.request("10").put("expectedTaskVersion", "4"));
@@ -392,6 +393,7 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             assertThat(after.at("/history/items/0/status").asText()).isEqualTo("HANDLED");
             assertThat(after.at("/history/items/0/canHandle").asBoolean()).isFalse();
             assertThat(after.at("/history/items/0/cardUrl").isMissingNode()).isTrue();
+            assertThat(after.at("/history/items/0/displayData")).isEqualTo(invoice.required("data"));
         }
     }
 
@@ -410,7 +412,13 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             prepareRunningStep(fixture);
             var props = f.app.getBean(WorkbenchProperties.class);
             props.setRelaxedWorkflowValidation(relaxed);
-            ingress.sync(task, inlineWait());
+            var wait = inlineWait();
+            var invoice = (ObjectNode) wait.at("/changes/0/data/humanConfirmations/0/data");
+            var voucher = (ObjectNode) wait.at("/changes/0/data/humanConfirmations/1/data");
+            var form = voucher.putObject("form").put("question", "是否已上传？").put("note", "尚待填写");
+            form.putArray("answer").add("未选择");
+            voucher.put("custom", "旧值");
+            ingress.sync(task, wait);
             var receipt = invoiceReceipt("3");
             var data = (ObjectNode) receipt.at("/changes/0/data");
             data.remove("resultSummary");
@@ -423,18 +431,29 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             ingress.sync(task, receipt);
             var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
             var item = query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/history/items/0");
-            assertThat(item.required("resultData")).isEqualTo(json.object());
+            assertThat(item.required("displayData")).isEqualTo(invoice);
+            assertThat(item.required("resultData")).isEqualTo(invoice);
             assertThat(item.has("resultSummary")).isFalse();
 
             props.setMaxBatchBytes(1024);
             receipt.put("eventId", "booked-voucher").put("expectedTaskVersion", "4");
             data.put("cardId", "voucher-review").put("receiptId", "r-voucher");
             var outcome = data.putObject("resultData").put("description", "**复核通过**\n".repeat(200));
+            outcome.putObject("form").putNull("note").putArray("answer").add("已上传").add("已复核");
+            outcome.putObject("custom").put("confirmed", true);
             outcome.putArray("上传-记录").addObject().put("fileUrl", "https://finance.example/files/IT04M")
                     .put("大小", 123).put("已确认", true).putNull("备注");
             ingress.sync(task, receipt);
-            assertThat(query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/history/items")
-                    .findValues("resultData")).containsExactlyInAnyOrder(json.object(), outcome);
+            var expected = outcome.deepCopy();
+            expected.withObject("/form").put("question", "是否已上传？");
+            expected.set("options", voucher.required("options"));
+            var history = query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/history/items");
+            assertThat(history.findValues("resultData")).containsExactlyInAnyOrder(invoice, expected);
+            assertThat(history.findValues("displayData")).containsExactlyInAnyOrder(invoice, voucher);
+            var persisted = f.jdbc.queryForMap("SELECT data_json, result_data_json FROM fin_ex_wb_task_human_card_t"
+                    + " WHERE task_id=? AND card_id='voucher-review'", task);
+            assertThat(json.read((String) persisted.get("data_json"))).isEqualTo(voucher);
+            assertThat(json.read((String) persisted.get("result_data_json"))).isEqualTo(outcome);
         }
     }
 
@@ -499,7 +518,9 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             assertThat(current.path("pending").findValuesAsText("cardId")).containsExactly("voucher");
             assertThat(current.at("/history/items/0/cardId").asText()).isEqualTo("invoice");
             assertThat(current.at("/history/items/0/resultSummary").asText()).isEqualTo("Receipt J17");
-            assertThat(current.at("/history/items/0/resultData")).isEqualTo(outcome);
+            assertThat(current.at("/history/items/0/resultData")).isEqualTo(outcome.deepCopy().put("caseRef", "case-17"));
+            assertThat(current.at("/history/items/0/displayData")).isEqualTo(f.app.getBean(WorkbenchTaskJson.class)
+                    .object().put("caseRef", "case-17"));
             assertThat(current.at("/pending/0").has("resultData")).isFalse();
             assertThat(current.at("/history/items/0/canHandle").booleanValue()).isFalse();
             assertThat(current.at("/history/items/0").has("data")).isFalse();

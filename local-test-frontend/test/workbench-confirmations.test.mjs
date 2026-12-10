@@ -72,10 +72,12 @@ function stepDialog(t, read, openFeed, renderConfirmation) {
 test("a host can render pending and read-only cards using their selected templates", async t => {
   const cardUrl = "https://cards.example.invalid/transit/index.js";
   const shown = [];
-  const historyData = { caseRef: "J17" };
+  const historyData = { question: "是否通过复核？", options: [{ value: "ok", label: "通过" }] };
+  const handledData = { ...historyData, answer: { value: "ok" } };
   const ui = stepDialog(t, async () => ({ ...snapshot, humanConfirmations: {
     pending: [{ ...card, cardUrl }], history: { items: [
-      { ...card, status: "HANDLED", canHandle: false, cardUrl, displayData: historyData }
+      { ...card, status: "HANDLED", canHandle: false, cardUrl, displayData: historyData, resultData: handledData },
+      { ...card, cardId: "b", status: "HANDLED", canHandle: false, cardUrl, displayData: historyData }
     ] }
   } }), undefined, async input => {
     shown.push(input);
@@ -84,6 +86,7 @@ test("a host can render pending and read-only cards using their selected templat
   await tick();
   assert.deepEqual(shown, [
     { cardUrl, data: card.data, readOnly: false },
+    { cardUrl, data: handledData, readOnly: true },
     { cardUrl, data: historyData, readOnly: true }
   ]);
   const pending = ui.pendingConfirmations.children[0];
@@ -96,6 +99,26 @@ test("a host can render pending and read-only cards using their selected templat
   window.location.assign = url => { opened = url; };
   await pending.children.at(-1).onclick();
   assert.equal(opened, productActionUrl(routes, step, snapshot, card));
+});
+
+test("built-in history displays the submitted answer and original options as read-only text", async t => {
+  const questionnaire = { question: "是否确认授权？", options: [{ value: "yes", label: "允许授权" }] };
+  const answered = { ...questionnaire, answers: [{ label: "用户已同意", actionUrl: "https://answer.example.invalid/" }] };
+  const ui = stepDialog(t, async () => ({ ...snapshot, humanConfirmations: {
+    pending: [], history: { items: [
+      { ...card, status: "HANDLED", canHandle: false, displayData: questionnaire, resultData: answered },
+      { ...card, cardId: "c", status: "WITHDRAWN", canHandle: false, displayData: questionnaire }
+    ] }
+  } }));
+  await tick();
+  const descendants = el => [el, ...el.children.flatMap(descendants)];
+  const [handled, withdrawn] = ui.confirmationHistory.children.map(descendants);
+  assert.ok([handled, withdrawn].every(fields => [questionnaire.question, "允许授权"]
+    .every(text => fields.some(el => el.textContent === text))));
+  assert.ok(handled.some(el => el.textContent === "用户已同意"));
+  assert.ok(handled.some(el => el.textContent === answered.answers[0].actionUrl));
+  assert.ok(withdrawn.every(el => el.textContent !== "用户已同意"));
+  assert.ok([...handled, ...withdrawn].every(el => !el.href && !el.onclick && el.tagName !== "button"));
 });
 
 test("built-in confirmation fields remain available without a usable card template", async t => {

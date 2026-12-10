@@ -899,6 +899,7 @@
                               "handledAt": "2026-11-30T01:09:00Z",
                               "resultSummary": "登记号 J17 已核实",
                               "resultData": {
+                                "caseRef": "case-17",
                                 "decision": "matched",
                                 "checks": [
                                   {
@@ -2809,113 +2810,8 @@
                         },
                         "displayData": {
                           "type": "object",
-                          "properties": {
-                            "caseRef": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "label": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "description": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "text": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "summary": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "amount": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "currency": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "prompt": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            }
-                          },
-                          "additionalProperties": false
+                          "additionalProperties": true,
+                          "description": "本轮该卡最后保存的完整发卡 data，包括自定义问题、选项及嵌套字段。"
                         },
                         "status": {
                           "type": "string",
@@ -2939,7 +2835,7 @@
                         "resultData": {
                           "type": "object",
                           "additionalProperties": true,
-                          "description": "可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。内部字段及内容由 Agent 定义。仅授权 HANDLED 历史按原 JSON 结构返回，旧记录或未提供时省略。"
+                          "description": "已办项的完整问卷及答案。服务端将发卡 data 与回执 resultData 递归合并，同名字段以回执为准，数组整体替换，显式 null 保留。空回执对象返回原问卷；未提供结果时省略本字段。"
                         }
                       },
                       "required": [
@@ -3004,113 +2900,8 @@
                         },
                         "displayData": {
                           "type": "object",
-                          "properties": {
-                            "caseRef": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "label": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "description": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "text": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "summary": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "amount": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "currency": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            },
-                            "prompt": {
-                              "oneOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
-                              ]
-                            }
-                          },
-                          "additionalProperties": false
+                          "additionalProperties": true,
+                          "description": "本轮该卡最后保存的完整发卡 data，包括自定义问题、选项及嵌套字段。"
                         },
                         "status": {
                           "type": "string",

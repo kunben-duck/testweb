@@ -181,7 +181,7 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 {"eventId":"confirm-card-a","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
 ```
 
-必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立；缺失则不存、不返回，`{}` 保留，显式 null、数组或标量返回 400 `INVALID_resultData`。对象内部字段、类型和文本由 Agent 与前端约定，两种模式相同。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
+必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立。省略时，查询历史只从 `displayData` 读取原问卷。传入空对象 `{}` 时，历史的 `resultData` 等于完整原问卷。显式 null、数组或标量返回 400 `INVALID_resultData`。对象内部字段、类型和文本由 Agent 与前端约定，两种模式相同。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
 
 最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 
@@ -381,19 +381,19 @@ HTTP 200。
 <a id="human-confirmations"></a>
 ### 同时展示可办理卡和已办历史
 
-打开步骤详情使用 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。按步骤展示 `humanConfirmations.pending` 和 `humanConfirmations.history.items`。两组卡片的 `cardUrl` 均为可选顶层字段，省略时按 `cardType` 默认渲染。办理资格以 `canHandle` 为准。待办卡的 `data` 和授权步骤事件的 `runtime.card` 载荷中保留原始字符串，包括换行和 Markdown 格式。`displayData` 来自原卡；只有 `HANDLED` 项可以另外返回 Agent 上报的 `resultSummary` 和 `resultData`。两者都可省略，不合并、不互相推导；结构化结果保留 JSON 类型、嵌套和数组顺序。省略 `include` 时保留原过程响应。
+打开步骤详情使用 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。按步骤展示 `humanConfirmations.pending` 和 `humanConfirmations.history.items`。两组卡片的 `cardUrl` 均为可选顶层字段，省略时按 `cardType` 默认渲染。办理资格以 `canHandle` 为准。待办卡的 `data` 和授权步骤事件的 `runtime.card` 载荷中保留原始字符串，包括换行和 Markdown 格式。所有历史项的 `displayData` 均为本轮该卡最后保存的完整发卡 `data`，含问题、选项与嵌套业务字段。已办项有结构化回执时，`resultData` 把这份问卷和办理结果合成一个对象。两个对象同名的子对象递归合并，其他同名值取回执中的值，包括显式 null；数组由回执整体替换。回执传 `{}` 得到完整原问卷。缺失结果时省略 `resultData`，前端只读渲染 `resultData ?? displayData`；办理摘要仍由 `resultSummary` 单独提供。省略 `include` 时保留原过程响应。
 
 以下接上文同轮两张卡的例子。操作分页选取一条已结束的操作，卡片集合跨本步骤所有操作查询。即使旧操作的 Parts 中没有已办卡，仍可回看本轮已核实的登记号。
 
 ```json
-{"scope":"STEP","stepId":"s1","status":"WAITING_HUMAN","stepVersion":"3","summary":null,"waitEventId":"wait-1","lastOutputSeq":"4","operations":[{"operationId":"op-a","status":"COMPLETED","content":"登记第一笔在途款","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:05:00Z","parts":[]}],"nextCursor":"opaque-operation-cursor","humanConfirmations":{"pending":[{"cardId":"card-b","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第二笔在途款","status":"PENDING","canHandle":true,"createdAt":"2026-11-30T01:06:00Z","data":{"caseRef":"case-18"}}],"history":{"items":[{"cardId":"card-a","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第一笔在途款","status":"HANDLED","canHandle":false,"createdAt":"2026-11-30T01:04:00Z","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","resultData":{"decision":"matched","checks":[{"itemCode":"VAT","passed":true}]},"displayData":{"caseRef":"case-17"}}],"nextCursor":null}}}
+{"scope":"STEP","stepId":"s1","status":"WAITING_HUMAN","stepVersion":"3","summary":null,"waitEventId":"wait-1","lastOutputSeq":"4","operations":[{"operationId":"op-a","status":"COMPLETED","content":"登记第一笔在途款","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:05:00Z","parts":[]}],"nextCursor":"opaque-operation-cursor","humanConfirmations":{"pending":[{"cardId":"card-b","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第二笔在途款","status":"PENDING","canHandle":true,"createdAt":"2026-11-30T01:06:00Z","data":{"caseRef":"case-18"}}],"history":{"items":[{"cardId":"card-a","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第一笔在途款","status":"HANDLED","canHandle":false,"createdAt":"2026-11-30T01:04:00Z","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","resultData":{"caseRef":"case-17","decision":"matched","checks":[{"itemCode":"VAT","passed":true}]},"displayData":{"caseRef":"case-17"}}],"nextCursor":null}}}
 ```
 
 当前可办卡需同时满足当前任务可见、卡片受众可见、执行指派有效、等待轮次匹配、未办结、未撤回。前端仅对 pending 中 `canHandle=true` 的卡启用产品办理组件；业务提交时产品再校验权限与重复办理。历史按轮次和卡号区分，同轮重复更新卡面只展示一项。所有历史项只读，可展示授权的 `displayData`；办理摘要和结构化结果仅随已办项返回。`HANDLED` 有业务回执，`WITHDRAWN` 表示已撤回，`CLOSED_UNCONFIRMED` 表示该卡已无法办理且没有办理回执（包括等待结束或执行授权变更）。旧任务只能依据已有卡片和状态事件还原，不能据此推断办理人或时间。
 
 随步骤进入待人工一起提交的卡片使用相同的读取方式。任务 topic 的 `STATE_CHANGE` 指出受影响的步骤并提示刷新，实际进入等待时会带上状态和 waitEventId。打开步骤的前端从 `task:{taskId}:step:{stepId}` 接收 `STEP_OUTPUT`，授权用户在 `runtime.card` 的 `payload.data` 中取得办理选项，在 `payload.cardUrl` 中取得可选的渲染地址。任务成员如果不在卡片受众中，只收到该步骤相同 offset 的 `refresh:true` 提示。首次打开、重连或收到刷新提示时，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`；当前用户可办理的卡在 `humanConfirmations.pending`，逐卡回执后在 `humanConfirmations.history.items` 只读展示。每张随状态提交的卡占一个步骤输出序号，独立于任务的 feedSeq；这些卡不新增前端执行历史中的 operation。
 
-`cursor/limit` 只控制执行过程分页。`confirmationCursor/confirmationLimit` 只控制历史卡分页，须与 `include=humanConfirmations` 一起使用；后者默认 50，范围 1–200。将 `humanConfirmations.history.nextCursor` 原样传给下一次查询；每次均重新校验当前成员和卡片受众，失权的用户不再看到相应历史。换执行方或主责指派会关闭旧办理入口，仍有读取权限的用户可继续查看旧卡的只读摘要。待办列表不会被历史分页截断。历史游标失效时重新读取第一页。收到步骤状态、卡片或办理回执刷新通知后重取详情；WS/SSE 不推送历史办理摘要或结构化结果。
+`cursor/limit` 只控制执行过程分页。`confirmationCursor/confirmationLimit` 只控制历史卡分页，须与 `include=humanConfirmations` 一起使用；后者默认 50，范围 1–200。将 `humanConfirmations.history.nextCursor` 原样传给下一次查询；每次均重新校验当前成员和卡片受众，失权的用户不再看到相应历史。换执行方或主责指派会关闭旧办理入口，仍有读取权限的用户可继续查看旧卡的完整只读内容。待办列表不会被历史分页截断。历史游标失效时重新读取第一页。收到步骤状态、卡片或办理回执刷新通知后重取详情；WS/SSE 不推送历史办理摘要或结构化结果。
 
 <a id="confirm"></a>
 ### 3.1 破坏性动作的确认

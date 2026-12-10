@@ -40,7 +40,7 @@ const trustedHttpsUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][T
 const cardUrl = {...trustedHttpsUrl, description:'选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。'};
 const resultUrl = {...trustedHttpsUrl, description:'步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
 const completedStatus = {properties:{status:enums('COMPLETED')}};
-const resultData = {...dict, description:'可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。内部字段及内容由 Agent 定义。仅授权 HANDLED 历史按原 JSON 结构返回，旧记录或未提供时省略。'};
+const resultData = {...dict, description:'可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。内部字段及内容由 Agent 定义。查询已办历史时，服务端将其与完整发卡 data 合并。'};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000},resultData}, ['stepId','waitEventId','cardId','receiptId']);
 const humanCardData = {...dict, description:'Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。'};
@@ -49,13 +49,12 @@ const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:i
 const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
 const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
   data:publicHumanCardData}, [...confirmationRequired,'data']);
-const publicScalar = one(str,{type:'number'},bool);
-const displayFields = ['caseRef','label','description','text','summary','amount','currency','prompt'];
 const readOnlyCard = {...confirmationBase, canHandle:{type:'boolean',enum:[false]},
-  displayData:obj(Object.fromEntries(displayFields.map(k => [k,publicScalar])),[])};
+  displayData:{...dict,description:'本轮该卡最后保存的完整发卡 data，包括自定义问题、选项及嵌套字段。'}};
 const requiredHistory = [...confirmationRequired,'displayData'];
 const historyConfirmation = one(
-  obj({...readOnlyCard, status:enums('HANDLED'), handledAt:date, handledBy:id, resultSummary:str,resultData},requiredHistory),
+  obj({...readOnlyCard, status:enums('HANDLED'), handledAt:date, handledBy:id, resultSummary:str,
+    resultData:{...dict,description:'已办项的完整问卷及答案。服务端将发卡 data 与回执 resultData 递归合并，同名字段以回执为准，数组整体替换，显式 null 保留。空回执对象返回原问卷；未提供结果时省略本字段。'}},requiredHistory),
   obj({...readOnlyCard, status:enums('WITHDRAWN','CLOSED_UNCONFIRMED')},requiredHistory));
 const stepPatch = { stepId:id, title:stepTitle, description:nullable({...str,maxLength:8192}), groupId:nullable(id), sortOrder:integer, status:stepStatus,
   executingAgents:arr(named), statusDescription:nullable({...str,maxLength:8192}), summary:nullable({...str,maxLength:65536}), executionDetails, resultUrl, ...plan };

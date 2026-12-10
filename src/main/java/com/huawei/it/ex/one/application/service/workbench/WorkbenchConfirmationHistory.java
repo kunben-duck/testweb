@@ -9,15 +9,11 @@ import static com.huawei.it.ex.one.application.service.workbench.WorkbenchQueryV
 
 import com.huawei.it.ex.one.domain.auth.UserContext;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-import java.util.List;
 import java.util.Map;
 
 final class WorkbenchConfirmationHistory {
-    private static final List<String> DISPLAY_FIELDS =
-            List.of("caseRef", "label", "description", "text", "summary", "amount", "currency", "prompt");
     private final WorkbenchQueryReadPort db;
     private final WorkbenchTaskJson json;
     private final WorkbenchQueryCursor cursors;
@@ -65,23 +61,36 @@ final class WorkbenchConfirmationHistory {
                 "title", "title", "card_type", "cardType", "app_id", "appId");
         WorkbenchStepCards.copyCardUrl(result, (String) row.get("card_url"));
         result.put("createdAt", instant(row.get("creation_date")).toString());
-        var data = json.read((String) row.get("data_json"));
+        var data = json.readCardData((String) row.get("data_json"));
         boolean pending = "PENDING".equals(row.get("card_status"));
         result.put("canHandle", pending);
         if (pending) {
             result.set("data", data);
         } else {
-            var display = result.putObject("displayData");
-            for (String field : DISPLAY_FIELDS) {
-                JsonNode value = data.get(field);
-                if (value != null && (value.isTextual() || value.isNumber() || value.isBoolean())) display.set(field, value);
-            }
+            result.set("displayData", data);
             if ("HANDLED".equals(row.get("card_status"))) {
                 text(result, row, "handled_by", "handledBy", "result_summary", "resultSummary");
-                if (row.get("result_data_json") instanceof String encoded) result.set("resultData", json.read(encoded));
+                if (row.get("result_data_json") instanceof String encoded) {
+                    result.set("resultData", mergeReceipt(data, json.readCardData(encoded)));
+                }
                 if (row.get("handled_at") != null) result.put("handledAt", instant(row.get("handled_at")).toString());
             }
         }
         return result;
+    }
+
+    private static ObjectNode mergeReceipt(ObjectNode cardData, ObjectNode receipt) {
+        ObjectNode merged = cardData.objectNode();
+        merged.setAll(cardData);
+        for (var entry : receipt.properties()) {
+            String key = entry.getKey();
+            var value = entry.getValue();
+            if (cardData.get(key) instanceof ObjectNode original && value instanceof ObjectNode answer) {
+                merged.set(key, mergeReceipt(original, answer));
+            } else {
+                merged.set(key, value);
+            }
+        }
+        return merged;
     }
 }

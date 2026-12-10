@@ -69,16 +69,17 @@ def validate_confirmations(spec, schemas):
                         "history": {"items": [{**handled, "cardUrl": renderer}], "nextCursor": None}})
     assert pending["waitEventId"] == handled["waitEventId"] and pending["cardId"] != handled["cardId"]
     assert handled["resultData"]["checks"][0]["passed"] is True
+    assert handled["resultData"]["caseRef"] == handled["displayData"]["caseRef"]
     assert not validator.is_valid({**data, "pending": [{**pending, "resultData": {}}]})
     closed = {k: v for k, v in handled.items() if k not in ("handledAt", "handledBy", "resultSummary", "resultData")}
     for status in ("WITHDRAWN", "CLOSED_UNCONFIRMED"):
-        validator.validate({**data, "history": {"items": [{**closed, "status": status}], "nextCursor": None}})
+        validator.validate({**data, "history": {"items": [{**closed, "status": status, "displayData": MARKDOWN_CARD_DATA}],
+                                                 "nextCursor": None}})
         assert not validator.is_valid({**data, "history": {"items": [{**closed, "status": status, "resultData": {}}],
                                                           "nextCursor": None}})
     validator.validate({**data, "history": {"items": [{**closed, "status": "HANDLED"}], "nextCursor": None}})
     for bad in ({**handled, "cardUrl": "/relative"}, {**handled, "data": {}}, {**handled, "canHandle": True},
-                {**handled, "displayData": {"actionUrl": "https://example.invalid"}},
-                {**handled, "displayData": {"label": {"token": "secret"}}},
+                {**handled, "displayData": []}, {**handled, "displayData": None},
                 {**closed, "status": "CLOSED_UNCONFIRMED", "handledBy": "user"}):
         if validator.is_valid({**data, "history": {"items": [bad], "nextCursor": None}}):
             raise ValueError(f"Invalid history card accepted: {bad}")
@@ -104,7 +105,9 @@ def validate_frontend_handbook(spec):
     pending, handled = before["pending"][0], after["history"]["items"][0]
     assert not after["pending"] and not before["history"]["items"]
     assert (pending["waitEventId"], pending["cardId"]) == (handled["waitEventId"], handled["cardId"])
-    assert handled["resultData"]["selectedValue"] in [o["value"] for o in pending["data"]["options"]]
+    assert handled["displayData"] == pending["data"]
+    assert handled["resultData"]["options"] == pending["data"]["options"]
+    assert handled["resultData"]["selectedValue"] in [o["value"] for o in handled["resultData"]["options"]]
 
 
 def validate_edition(path):

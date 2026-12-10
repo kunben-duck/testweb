@@ -247,7 +247,7 @@ CHAT 建单成功后，Agent 在**原聊天响应流**中发送下列原始帧�
 | `step.upsert` | 整单主责 | `stepId` 必填。新步骤还必填 `title, sortOrder, status`；初始状态仅 PENDING 或 RUNNING。已有步骤按补丁更新，字段见下表。 |
 | `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails/resultUrl/humanConfirmations`，不能改组、排序或给自己授权。 |
 | `step.removed` | 整单主责 | 只传必填 `stepId`。仅可移除无执行历史的 PENDING 步骤，或 COMPLETED、TERMINATED、SKIPPED 步骤。移除不等于跳过。被移除的组或步骤 ID 不能重新 upsert。 |
-| `step.card_handled` | 该步骤当前明确指派的执行方 | 必填 `stepId/waitEventId/cardId/receiptId`；可选 `handledAt/handledBy/resultSummary/resultData`。`resultData` 是与摘要独立的业务 JSON 对象，仅授权用户在已办历史中读取；允许 `{}`，缺失不返回，顶层 null、数组或标量不接受。内部内容由 Agent 与前端约定，示例见[逐卡回执](workbench-task-redesign.md#human-card-receipt)。业务产品确认一张卡已办理后登记回执。每张卡独立办结，其他卡及步骤状态可继续等待。 |
+| `step.card_handled` | 该步骤当前明确指派的执行方 | 必填 `stepId/waitEventId/cardId/receiptId`；可选 `handledAt/handledBy/resultSummary/resultData`。`resultData` 是与摘要独立的业务 JSON 对象，允许 `{}`，顶层须为对象。授权用户在已办历史的 `resultData` 读取发卡问卷与回执字段合并后的对象。省略回执结果时，历史只通过 `displayData` 提供完整问卷。内部内容由 Agent 与前端约定，示例见[逐卡回执](workbench-task-redesign.md#human-card-receipt)。业务产品确认一张卡已办理后登记回执。每张卡独立办结，其他卡及步骤状态可继续等待。 |
 
 | 步骤 data 字段 | 类型 | 新增要求 | 对已有步骤的含义 |
 |---|---|---|---|

@@ -142,7 +142,7 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 {"eventId":"confirm-card-a","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
 ```
 
-必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立；缺失则不存、不返回，`{}` 保留，显式 null、数组或标量返回 400 `INVALID_resultData`。对象内部字段、类型和文本由 Agent 与前端约定，两种模式相同。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
+必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立。省略时，查询历史只从 `displayData` 读取原问卷。传入空对象 `{}` 时，历史的 `resultData` 等于完整原问卷。显式 null、数组或标量返回 400 `INVALID_resultData`。对象内部字段、类型和文本由 Agent 与前端约定，两种模式相同。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
 
 最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 

@@ -179,11 +179,11 @@
 | 字段（相对单个 `changes[]` 元素） | 谁定义、是否必填 | 前端从哪里读、如何用 |
 | --- | --- | --- |
 | `data` | 工作台协议对象，必填；允许的字段由变化类型决定，不是任意业务 JSON。 | 这里只是请求外层；不要把选项、答案放在与 `stepId` 同层的位置。 |
-| `data.humanConfirmations[].data` | 发卡时每张卡必填的**业务对象**，允许 `{}`。`caseRef`、`prompt`、`options` 以及选项里的 `value/label` 都是示例约定，不是协议必填键。 | 获授权的用户从 `humanConfirmations.pending[].data` 取得完整对象，按 `cardType` 渲染问题和选项。工作台不会推断选中哪一项。 |
-| `data.resultData` | **仅办理回执**可选。Agent 填写已确认的结构化结果，例如选中的业务值、显示名称、逐项核对结果。可与原卡结构完全不同。 | 获授权的用户从 `humanConfirmations.history.items[].resultData` 读取，仅 `HANDLED` 项且 Agent 上报过才有。不会从原卡的选项自动生成。 |
+| `data.humanConfirmations[].data` | 发卡时每张卡必填的**业务对象**，允许 `{}`。`caseRef`、`prompt`、`options` 以及选项里的 `value/label` 都是示例约定，不是协议必填键。 | 获授权的用户从 `humanConfirmations.pending[].data` 取得完整对象，按 `cardType` 渲染问题和选项。历史项的 `displayData` 包含发卡时保存的完整业务对象。 |
+| `data.resultData` | **仅办理回执**可选。Agent 填写已确认的结构化结果，例如选中的业务值、显示名称、逐项核对结果。可与原卡结构完全不同。 | 仅已上报该字段的 `HANDLED` 项返回 `humanConfirmations.history.items[].resultData`，供前端一起展示问卷和答案。 |
 | `data.resultSummary` | 回执中的可选非空白字符串，给人读的一句结论；与 `resultData` 独立。 | 已办历史的 `resultSummary`。只传摘要、只传结果对象、两者都传或都不传，均不改变办结语义。 |
 
-两个业务对象都可嵌套对象和数组，内部可有字符串、数字、布尔值和 null。**顶层必须是 JSON 对象。** 对可选的 `resultData`，省略表示没有结构化结果，显式传 `{}` 会返回 `{}`，传 null、数组或标量会拒绝整批。只放允许卡片受众看到的数据，不传凭据；渲染地址用卡片顶层的 `cardUrl`，不塞进业务对象。
+两个业务对象都可嵌套对象和数组，内部可有字符串、数字、布尔值和 null。**顶层必须是 JSON 对象。** 省略回执的 `resultData` 时，历史项只用 `displayData` 展示原问卷。显式传入 `{}` 时，历史项的 `resultData` 与 `displayData` 内容相同。回执的 `resultData` 传 null、数组或标量会拒绝整批。只放允许卡片受众看到的数据，不传凭据；渲染地址用卡片顶层的 `cardUrl`，不塞进业务对象。
 
 在 `type="step.updated"` 的变更项中，将非空卡片数组放入 `data.humanConfirmations`。发卡 Agent 必须已在该步当前指派代数的执行名单中，主责如要发卡也需满足这一条件。数组省略表示此次不发卡；整批所有步骤的卡数总计受配置限制，默认最多 128 张。
 
@@ -209,7 +209,7 @@
 | `resultSummary` | 否 | 允许向此卡受众展示的非空白业务摘要，最多 1000 个字符。 |
 | `resultData` | 否 | 自定义 JSON 对象，字段含义由 Agent 与前端约定；可单独传或与摘要同传。允许 `{}`，不接受顶层 null、数组或标量。可按业务约定上报嵌套对象或数组，例如 `files: [{fileId, fileName}]` 表示上传记录。 |
 
-一条回执只办结一张卡。若准备结束等待，可在同一状态批先报逐卡回执，再报 `step.updated` 转回 RUNNING。仅恢复步骤状态不会产生任何一张卡的办理回执。选项的 `value` 由业务产品接收并记录。Agent 可在回执的 `resultSummary` 中填写“登记号一致，复核通过”，供历史卡展示。前端首次进入或断线后，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，用 `humanConfirmations.pending` 展示当前可办卡，用 `humanConfirmations.history.items` 展示授权的只读历史。两处的卡片对象均在顶层返回已传入的 `cardUrl`。历史仍按 `canHandle=false` 只读展示。仅 `HANDLED` 项返回已上报的 `resultData`；省略或旧记录均无该字段。`displayData` 始终来自原卡。授权详情保留结果对象的字段、类型及数组顺序；通知不含结果。办理结果由产品确认后用回执登记。
+一条回执只办结一张卡。若准备结束等待，可在同一状态批先报逐卡回执，再报 `step.updated` 转回 RUNNING。仅恢复步骤状态不会产生任何一张卡的办理回执。选项的 `value` 由业务产品接收并记录。Agent 可在回执的 `resultSummary` 中填写“登记号一致，复核通过”，供历史卡展示。前端首次进入或断线后，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，用 `humanConfirmations.pending` 展示当前可办卡，用 `humanConfirmations.history.items` 展示授权的只读历史。两处的卡片对象均在顶层返回已传入的 `cardUrl`。历史仍按 `canHandle=false` 只读展示。所有历史卡的 `displayData` 保留发卡时保存的完整业务对象。已办项有结构化回执时，前端直接用 `resultData` 展示问题、选项及答案；否则使用 `displayData`。办理成功的通知只提示刷新。办理结果由产品确认后用回执登记。
 
 ### OUTPUT_FRAMES 执行过程概览
 
@@ -685,10 +685,21 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
       "appId": "finance", "cardType": "transitReview", "title": "核实在途款登记号",
       "cardUrl": "https://finance.example.invalid/cards/transit-review",
       "createdAt": "2026-12-31T07:20:00Z", "status": "HANDLED", "canHandle": false,
-      "displayData": {"caseRef": "J17", "prompt": "请核实在途款登记号"},
+      "displayData": {
+        "caseRef": "J17", "prompt": "请核实在途款登记号",
+        "options": [
+          {"value": "matched", "label": "登记号一致"},
+          {"value": "need_voucher", "label": "退回补充凭证"}
+        ]
+      },
       "handledBy": "u-lin", "handledAt": "2026-12-31T07:30:00Z",
       "resultSummary": "在途款登记号 J17 已核实",
       "resultData": {
+        "caseRef": "J17", "prompt": "请核实在途款登记号",
+        "options": [
+          {"value": "matched", "label": "登记号一致"},
+          {"value": "need_voucher", "label": "退回补充凭证"}
+        ],
         "selectedValue": "matched", "selectedLabel": "登记号一致",
         "checks": [{"itemCode": "VAT", "passed": true}]
       }
@@ -698,7 +709,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 }
 ```
 
-- **原问题与实际结果分开读。** `displayData` 是工作台从原卡挑出的展示字段，不是答案。仅保留原卡顶层 `caseRef/label/description/text/summary/amount/currency/prompt` 中的字符串、数字或布尔值，不会带回整个 `options`。要展示实选项或逐项结果，让 Agent 在 `resultData` 明确上报。它保留 JSON 类型、嵌套和数组顺序，不承诺字节格式或对象键顺序。
+- **只读问卷优先取 `resultData`。** 工作台以同一等待轮次、同一卡号最后一次保存的完整卡面为基础，保留 `prompt`、`options` 和自定义字段，再合入本卡回执中的答案。`displayData` 单独保留完整原卡。 同名对象逐层合并；同名数组由回执整组替换，其余同名字段取回执值，包括显式 null。
 - **多卡时逐张办结。** 若步骤仍有其他卡等待办理，K 的请求只保留 `step.card_handled`，不要发送第二项 `step.updated`。只报步骤恢复或完成也不能替代办理回执。撤回、等待关闭但未确认办理、旧回执未传结果时，均不返回 `resultData`。
 - **回执丢失与更正不同。** HTTP 超时应原样重发 K 的整个状态批，沿用原事件号、版本和回执号。同事件号改结果为 `409 EVENT_CONFLICT`；新事件再次办理已办卡或复用已用的回执号，在通过版本等前置校验后为 `409 CARD_RECEIPT_CONFLICT`。不能用重试覆盖历史。
 
@@ -1003,7 +1014,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 卡片内容与更新 | 将自定义的提示和选项放在 `data` 对象中，将 `cardUrl` 放在 `cardId` 同层。`data` 缺失或顶层类型错误返回 `400 INVALID_OBJECT_REQUIRED`。业务对象内可使用自定义字段和 Markdown。需要工作台指定渲染地址时传顶层 `cardUrl`，无效地址返回 `400 INVALID_cardUrl`。未办卡同轮更新应传完整卡面；该轮已办卡再发 UPSERT 返回 `409 HUMAN_CARD_ALREADY_HANDLED`。 |
 | 办理结果与迟到回执 | 产品办理成功后，由步骤当前执行方提交 `step.card_handled`，引用原等待轮、步骤、卡号和任务内唯一的 `receiptId`。轮次不实、卡不存在或已撤回、卡首次出现于等待结束后、发卡后执行授权失效等，返回 `409 CARD_RECEIPT_UNAVAILABLE`。步骤已退出等待，甚至任务已完成或终止，仍可为当时有效且授权延续的卡补报真实结果。已办卡用新事件重办、同任务复用回执号均返回 `409 CARD_RECEIPT_CONFLICT`。回执丢失可原样重放原事件。以上规则同样适用于联调模式。 |
 
-前端排查“回调成功但看不到待办”时，用第 3 节的步骤详情接口查询。只有当前轮最新、未撤回、未办、来源授权有效且当前用户仍有可见权限的卡会进入 `pending`，返回 `canHandle=true` 及完整 `data`。历史按页返回 `HANDLED`（已办理）、`WITHDRAWN`（已撤回）、`CLOSED_UNCONFIRMED`（已关闭且无办理回执）。三类历史均为 `canHandle=false`，`displayData` 仅返回许可的标量展示字段，自定义的 `question` 和选项数组不会出现在历史的 `displayData` 中。历史同样检查卡片及最新受众。
+前端排查“回调成功但看不到待办”时，用第 3 节的步骤详情接口查询。只有当前轮最新、未撤回、未办、来源授权有效且当前用户仍有可见权限的卡会进入 `pending`，返回 `canHandle=true` 及完整 `data`。历史按页返回 `HANDLED`（已办理）、`WITHDRAWN`（已撤回）、`CLOSED_UNCONFIRMED`（已关闭且无办理回执）。三类历史均为 `canHandle=false`，`displayData` 包含发卡时保存的完整业务对象，可展示自定义的 `question` 和完整选项数组。历史同样检查卡片及最新受众。
 
 **字段核对。** 下表用于检查单张卡及回执。必填 ID 缺失或格式无效时，错误码使用原字段名，例如 `400 INVALID_cardType`、`400 INVALID_waitEventId`、`400 INVALID_receiptId`。可选的 `title`、`handledAt`、`handledBy`、`resultSummary` 传入了无效值时，分别返回 `400 INVALID_title`、`400 INVALID_handledAt`、`400 INVALID_handledBy`、`400 INVALID_resultSummary`。
 

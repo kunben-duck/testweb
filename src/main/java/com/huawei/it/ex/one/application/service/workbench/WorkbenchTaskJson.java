@@ -5,6 +5,7 @@
 package com.huawei.it.ex.one.application.service.workbench;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -28,6 +29,13 @@ public final class WorkbenchTaskJson {
     public ObjectNode object() { return mapper.createObjectNode(); }
     public ArrayNode array() { return mapper.createArrayNode(); }
     public ObjectNode read(String value) { return object(parse(value)); }
+    ObjectNode readCardData(String value) {
+        try {
+            return object(mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(value));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid persisted card JSON", ex);
+        }
+    }
     public JsonNode parse(String value) {
         try { return mapper.readTree(value); }
         catch (JsonProcessingException ex) { throw new IllegalStateException("Invalid persisted task JSON", ex); }

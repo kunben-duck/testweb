@@ -457,11 +457,24 @@
         "status": "HANDLED",
         "canHandle": false,
         "createdAt": "2026-12-31T07:20:00Z",
-        "displayData": {"caseRef": "J17", "prompt": "请核实在途款登记号"},
+        "displayData": {
+          "caseRef": "J17",
+          "prompt": "请核实在途款登记号",
+          "options": [
+            {"value": "matched", "label": "登记号一致"},
+            {"value": "need_voucher", "label": "退回补充凭证"}
+          ]
+        },
         "handledBy": "u-lin",
         "handledAt": "2026-12-31T07:30:00Z",
         "resultSummary": "在途款登记号 J17 已核实",
         "resultData": {
+          "caseRef": "J17",
+          "prompt": "请核实在途款登记号",
+          "options": [
+            {"value": "matched", "label": "登记号一致"},
+            {"value": "need_voucher", "label": "退回补充凭证"}
+          ],
           "selectedValue": "matched",
           "selectedLabel": "登记号一致",
           "checks": [{"itemCode": "VAT", "passed": true}]
@@ -476,9 +489,9 @@
 | 前端读取路径 | 含义与兼容处理 |
 |---|---|
 | `pending[].data` | 当前卡的业务输入/展示配置，不是用户答案。仅在当前等待轮次匹配且 `canHandle=true` 时启用办理入口 |
-| `history.items[].displayData` | **原卡的展示摘录**，仅复制原卡顶层 `caseRef/label/description/text/summary/amount/currency/prompt` 中的字符串、数字和布尔值；不是完整 `data`，不含选项数组 |
+| `history.items[].displayData` | 该轮该卡最后保存的完整发卡 `data`，包括自定义问题、选项数组、嵌套对象和原文。所有历史状态均可只读展示 |
 | `history.items[].resultSummary` | Agent 提供的可选办理摘要。可以只有这一句，也可以没有；不是步骤的 `summary` |
-| `history.items[].resultData` | **办理结果对象**，不是把原卡 `data` 搬过来。仅已办且 Agent 确实上报时原样保留 JSON 结构、嵌套、类型和数组顺序。它已经是对象，不用再 `JSON.parse`。没上报（含旧记录）则省略；明确上报 `{}` 则为 `{}`。不从摘要解析结果，不由结构化结果拼造摘要 |
+| `history.items[].resultData` | 已办项的**完整问卷及答案**。服务端在发卡 `data` 上合入回执的字段。同名子对象递归合并，其他同名字段以回执为准，数组整体替换，显式 null 保留。回执传 `{}` 时等于原问卷，未上报时省略。只读卡面可直接渲染 `item.resultData ?? item.displayData` |
 | `history.items[].status` | `HANDLED` 已收到业务回执；`WITHDRAWN` 已撤回；`CLOSED_UNCONFIRMED` 办理入口已关闭但无确认回执。后两种不要写成“办理成功”。所有历史项只读，`canHandle=false`；未提供办理人或办理时间时不推测 |
 
 **同一步可能同时有待办和已办。** 以下为多卡场景的一整页 HTTP 响应：用户还能办理卡 B，已办卡 A 的结构化结果可展开，不能因 A 办完而关闭整个步骤。
@@ -534,6 +547,7 @@
           "handledAt": "2026-11-30T01:09:00Z",
           "resultSummary": "登记号 J17 已核实",
           "resultData": {
+            "caseRef": "case-17",
             "decision": "matched",
             "checks": [
               {
@@ -1318,7 +1332,7 @@ Run 流不是 `task-event`，它推 `type=message` 的对话信封。下面是�
 | 401 未登录；403 不允许的操作；404 `TASK_RESOURCE_NOT_FOUND` | 401 恢复登录；403 不重试写操作；跨租户、非成员、记录不存在等均可能表现为不可见，404 时清理该任务或步骤的旧数据 |
 | 控制请求 409 版本冲突 / 503 技能未映射 | 重读任务并让用户重新决策，不用新版本静默重放旧命令。未配置目标技能时提示暂不可调用，读任务不需要因此停用 |
 | 卡片没出现，或办理后还在等待 | 先读步骤 `status/waitEventId` 和 `include=humanConfirmations`。不在受众、不在本轮、被撤回或已办都可能不在 pending；另一张卡仍可待办。产品提交成功但 Agent 未报回执时不造历史 |
-| 看到了“已办”但没有结构化结果 | 先确认读取的是授权历史的 `HANDLED` 条目，而非 WS 或 `displayData`；兼容旧记录，只展示实际存在的摘要/办理时间，不把缺失解释为失败 |
+| 看到了“已办”但没有结构化结果 | 先确认读取的是授权历史的 `HANDLED` 条目，而非 WS 或 `displayData`；回执可以省略结构化答案，有读取权限的用户可从 `displayData` 查看当时的完整问卷 |
 | 已收 `message.completed` 或所有步骤已完成，整单仍运行 | 渲染实际状态。只有 Agent 同步整单完成后才把整单展示为已完成；不要用计数、按钮点击或流关闭代替 |
 
 **建议联调顺序**：周复核进入列表并展开 s1，验证任务仍运行、s1 等人工、s2 并行；用获授权账号办理 J17，比较办理前后两次 GET，再用无卡权限的成员确认看不到选项和结果；在步骤输出到一半断开 WS，改用同游标 SSE 再切回，确认正文无丢失或重复；最后在个人会话追问并停止本轮，确认任务状态不被聊天操作改写。

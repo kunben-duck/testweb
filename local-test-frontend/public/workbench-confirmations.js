@@ -102,7 +102,8 @@ function renderCard(card, pending, onHandle, renderer) {
   row.append(node("strong", card.title || card.cardType || card.cardId));
   const status = pending ? "待办理" : (labels[card.status] || "只读");
   row.append(node("span", `${status} · ${card.waitEventId} / ${card.cardId}`, "item-meta"));
-  const display = pending ? card.data : card.displayData;
+  let display = pending ? card.data : card.displayData;
+  if (!pending && card.status === "HANDLED" && card.resultData != null) display = card.resultData;
   const fields = display && Object.keys(display).length ? displayValue(display) : null;
   if (typeof renderer === "function" && httpsUrl(card.cardUrl)) {
     const content = node("div");
