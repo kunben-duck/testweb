@@ -105,11 +105,11 @@ final class WorkbenchStepCards {
             if (frame.has("cardUrl") && !trusted(WorkbenchTaskJson.text(frame, "cardUrl", 2048))) {
                 throw WorkbenchTaskJson.bad("cardUrl");
             }
-            WorkbenchHumanCardData.validate(WorkbenchTaskJson.object(frame.get("data")), "data", relaxedWorkflowValidation);
+            p.set("data", WorkbenchTaskJson.object(frame.get("data")));
         } else {
             if (!trusted(WorkbenchTaskJson.text(frame, "url", 2048))) throw WorkbenchTaskJson.bad("url");
         }
-        copy(p, frame, "title", "appId", "waitEventId", "cardType", "cardUrl", "data", "url");
+        copy(p, frame, "title", "appId", "waitEventId", "cardType", "cardUrl", "url");
     }
 
     private static void setAudience(ObjectNode frame, ObjectNode payload, Set<String> members, boolean relaxed) {
@@ -146,11 +146,16 @@ final class WorkbenchStepCards {
         for (String pair : raw.split("[&;]")) {
             String[] kv = pair.split("=", 2);
             String k = URLDecoder.decode(kv[0], StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
-            if (WorkbenchHumanCardData.unsafeKey(k)
-                    || k.matches(".*(redirect|return_?to|callback|ticket|signature|session|bearer).*")) return false;
+            if (unsafeQueryKey(k)) return false;
             if (kv.length == 2 && unsafeUriText(URLDecoder.decode(kv[1], StandardCharsets.UTF_8))) return false;
         }
         return true;
+    }
+
+    private static boolean unsafeQueryKey(String k) {
+        return k.matches(".*(token|secret|password|credential|cookie|authorization|api_?key|url|href|script|html).*")
+                || k.matches(".*(redirect|return_?to|callback|ticket|signature|session|bearer).*")
+                || k.startsWith("on") || Set.of("constructor", "prototype", "src", "style").contains(k);
     }
 
     private static boolean unsafeUriText(String input) {

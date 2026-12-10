@@ -2492,7 +2492,7 @@
                         "data": {
                           "type": "object",
                           "additionalProperties": true,
-                          "description": "人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。"
+                          "description": "Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。"
                         }
                       },
                       "required": [
@@ -2658,7 +2658,7 @@
                   "resultData": {
                     "type": "object",
                     "additionalProperties": true,
-                    "description": "可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。受人工卡 data 相同的键名、深度和文本校验及批次字节上限约束；仅授权 HANDLED 历史按原 JSON 结构返回，旧记录或未提供时省略。"
+                    "description": "可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。内部字段及内容由 Agent 定义。仅授权 HANDLED 历史按原 JSON 结构返回，旧记录或未提供时省略。"
                   }
                 },
                 "required": [
@@ -3108,7 +3108,7 @@
               "data": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。"
+                "description": "Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。"
               },
               "waitEventId": {
                 "type": "string",
@@ -3253,7 +3253,7 @@
                     "data": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。"
+                      "description": "Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。"
                     },
                     "waitEventId": {
                       "type": "string",

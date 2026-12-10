@@ -10,7 +10,10 @@ from openapi_spec_validator import validate
 ROOT = Path(__file__).resolve().parent
 CREATE = "/v1/internal/tasks"
 SYNC = CREATE + "/{taskId}/sync"
-MARKDOWN_CARD_DATA = {"question": "请选择：\n\n| 场景 | 说明 |\n| --- | --- |\n| **VAT** | 纳税申报（一般） |"}
+MARKDOWN_CARD_DATA = {
+    "description": "请选择：\n\n| 场景 | 说明 |\n| --- | --- |\n| **VAT** | 纳税申报（一般） |",
+    "模板-信息": [{"templateFileName": "IT04M.xlsx", "备注": None}],
+}
 
 
 def local_schema(spec, node):
@@ -176,7 +179,8 @@ def validate_edition(path):
         raw_relaxed = OAS30WriteValidator(local_schema(spec, schemas["RelaxedStepOutputBatch"]))
         markdown_card = {**card, "data": MARKDOWN_CARD_DATA}
         markdown_change = {**wait_change, "data": {**wait_data, "humanConfirmations": [markdown_card]}}
-        relaxed.validate({**wait_example, "changes": [markdown_change]})
+        for validator in (strict, relaxed):
+            validator.validate({**wait_example, "changes": [markdown_change]})
 
         def step_output(descriptor):
             return {"kind": "OUTPUT_FRAMES", "scope": "STEP", "stepId": "s1", "agentId": "lead",
@@ -184,7 +188,8 @@ def validate_edition(path):
                     "frames": [{**descriptor, "type": "workbench.step_card", "purpose": "HUMAN",
                                 "action": "UPSERT", "waitEventId": "wait-1", "appId": "finance"}]}
 
-        raw_relaxed.validate(step_output(markdown_card))
+        for validator in (raw_strict, raw_relaxed):
+            validator.validate(step_output(markdown_card))
         for audience in [{}, {"visibleUserIds": []}, {"visibleUserIds": None}, {"visibleUserIds": "u1"},
                          {"visibleUserIds": [7, "u1"]}]:
             new_card = {k: v for k, v in card.items() if k != "visibleUserIds"} | audience
@@ -211,7 +216,8 @@ def validate_edition(path):
         receipt = {"stepId": "s.1", "waitEventId": "wait-1", "cardId": "same-card", "receiptId": "r1"}
         handled = "step.card_handled"
         change.validate({"type": handled, "data": receipt})
-        change.validate({"type": handled, "data": {**receipt, "resultData": {}}})
+        for result in ({}, MARKDOWN_CARD_DATA):
+            change.validate({"type": handled, "data": {**receipt, "resultData": result}})
         change.validate({"type": handled, "data": {**receipt, "handledAt": "2026-12-07T01:02:03Z",
                         "handledBy": "reviewer", "resultSummary": "J17"}})
         invalid = [{k: v for k, v in receipt.items() if k != key} for key in receipt]

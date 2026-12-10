@@ -11,7 +11,6 @@ import com.huawei.it.ex.one.domain.workbench.WorkbenchChangeKind;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.Map;
@@ -27,7 +26,7 @@ final class WorkbenchCardReceipts {
         this.json = json;
     }
 
-    ObjectNode record(WorkbenchPlanChanges.Batch batch, ObjectNode data, int maxBatchBytes) {
+    ObjectNode record(WorkbenchPlanChanges.Batch batch, ObjectNode data) {
         WorkbenchTaskJson.only(data, Set.of("stepId", "cardId", "waitEventId", "receiptId", "handledAt", "handledBy",
                 "resultSummary", "resultData"));
         String stepId = WorkbenchTaskJson.id(data, "stepId");
@@ -45,7 +44,7 @@ final class WorkbenchCardReceipts {
             throw WorkbenchTaskJson.conflict("CARD_RECEIPT_UNAVAILABLE");
         }
         key.putAll(outcome(data, batch));
-        key.put("result_data_json", resultData(data, batch.relaxedWorkflow(), maxBatchBytes));
+        key.put("result_data_json", resultData(data));
         if (card.get("receipt_id") != null || store.recordHumanCardReceipt(key) != 1) {
             throw WorkbenchTaskJson.conflict("CARD_RECEIPT_CONFLICT");
         }
@@ -74,14 +73,9 @@ final class WorkbenchCardReceipts {
         }
     }
 
-    private static String resultData(ObjectNode data, boolean relaxed, int maxBytes) {
+    private static String resultData(ObjectNode data) {
         if (!data.has("resultData")) return null;
         if (!(data.get("resultData") instanceof ObjectNode object)) throw WorkbenchTaskJson.bad("resultData");
-        WorkbenchHumanCardData.validate(object, "resultData", relaxed);
-        String encoded = object.toString();
-        if (encoded.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
-            throw new WorkbenchTaskFault(413, "BATCH_TOO_LARGE");
-        }
-        return encoded;
+        return object.toString();
     }
 }

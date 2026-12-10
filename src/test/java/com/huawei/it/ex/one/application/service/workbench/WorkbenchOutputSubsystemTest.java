@@ -371,23 +371,28 @@ class WorkbenchOutputSubsystemTest {
         assertThat(cards.accept(saas, 2, "op", "A", members).has("visibleUserIds")).isFalse();
     }
 
-    @Test
-    void relaxedHumanCardTextStillEnforcesLengthAndNestedFieldConstraints() {
-        var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step), true);
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void humanCardPreservesArbitraryJsonObjectContents(boolean relaxed) {
+        var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step), relaxed);
         var frame = human();
-        var option = frame.withObject("/data").putArray("options").addObject();
-        String boundary = "📋".repeat(999) + "\n";
-        option.put("label", boundary);
-        assertThat(cards.accept(frame, 1, "op", "A", Set.of("viewer")).at("/data/options/0/label").textValue())
-                .isEqualTo(boundary);
-        option.put("label", boundary + "。");
-        assertThatThrownBy(() -> cards.accept(frame, 2, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
-        option.put("label", "请选择：").put("accessToken", "invalid field");
-        assertThatThrownBy(() -> cards.accept(frame, 2, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
-        option.remove("accessToken");
-        var nested = option;
+        var data = frame.withObject("/data");
+        data.put("description", "📋".repeat(1001) + "\n请选择：**审核结果**。");
+        var nested = data.putArray("可选-字段").addObject();
         for (int i = 0; i < 13; i++) nested = nested.putObject("child");
-        assertThatThrownBy(() -> cards.accept(frame, 2, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
+        nested.putArray("url").addNull().add(42).add(true);
+        var expected = data.deepCopy();
+        assertThat(cards.accept(frame, 1, "op", "A", Set.of("viewer")).required("data")).isEqualTo(expected);
+    }
+
+    @Test
+    void humanCardRequiresAnObjectForData() {
+        var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step));
+        var frame = human();
+        frame.remove("data");
+        assertThatThrownBy(() -> cards.accept(frame, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_OBJECT_REQUIRED");
+        frame.putArray("data");
+        assertThatThrownBy(() -> cards.accept(frame, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_OBJECT_REQUIRED");
     }
 
     @Test
@@ -408,14 +413,10 @@ class WorkbenchOutputSubsystemTest {
     }
 
     @Test
-    void validHttpsWithBusinessQueryNeedsNoRegistryAndUnsafeUrisOrPayloadsAreRejected() {
+    void validHttpsWithBusinessQueryNeedsNoRegistryAndUnsafeUrisAreRejected() {
         assertThat(WorkbenchStepCards.trusted("https://finance.example/case?caseId=17&tab=detail")).isTrue();
         for (String url : List.of("http://x/", "https://u:pw@x/", "javascript:x", "https://x/?token=123",
                 "https://x/?to=https%3A%2F%2Fy", "https://x/%0d%0aevil")) assertThat(WorkbenchStepCards.trusted(url)).isFalse();
-        var cards = new WorkbenchStepCards(read, j, new WorkbenchStepCards.Scope("tenant", "T", "S", task, step));
-        var f = human();
-        f.withObject("/data").put("script", "code");
-        assertThatThrownBy(() -> cards.accept(f, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
     }
 
     @Test
@@ -429,6 +430,8 @@ class WorkbenchOutputSubsystemTest {
         assertThatThrownBy(() -> cards.accept(nullUrl, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_cardUrl");
         var nested = human();
         nested.withObject("/data").put("cardUrl", "https://finance.example/render");
-        assertThatThrownBy(() -> cards.accept(nested, 1, "op", "A", Set.of("viewer"))).hasMessage("INVALID_data");
+        var accepted = cards.accept(nested, 1, "op", "A", Set.of("viewer"));
+        assertThat(accepted.has("cardUrl")).isFalse();
+        assertThat(accepted.at("/data/cardUrl").textValue()).isEqualTo("https://finance.example/render");
     }
 }

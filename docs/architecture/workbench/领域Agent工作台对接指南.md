@@ -122,7 +122,7 @@
 
 ### 联调环境跳过流程前置条件
 
-工作台服务端配置为 `financeex.workbench.relaxed-workflow-validation`，默认值为 `false`（严格模式）。联调部署的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 并重启后生效。开关作用于该部署的 `STATE_CHANGE` 回调，以及步骤 `OUTPUT_FRAMES` 中人工卡接收人和展示文本的校验，沿用原接口和回执格式，正文无需添加开关字段。第 4 节的完整联调流程可在默认模式执行。
+工作台服务端配置为 `financeex.workbench.relaxed-workflow-validation`，默认值为 `false`（严格模式）。联调部署的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 并重启后生效。开关作用于该部署的 `STATE_CHANGE` 回调，以及步骤 `OUTPUT_FRAMES` 中人工卡接收人的校验，沿用原接口和回执格式，正文无需添加开关字段。第 4 节的完整联调流程可在默认模式执行。
 
 - **普通进度。** 整批仅含 `task.updated`、`step.updated`、`step.upsert`、`group.upsert` 时，可省略 `expectedTaskVersion`，也可传不高于当前版本的正整数字符串。若涉及 `owner`、`participants`、`executingAgents`、`collaboratingAgents`、`humanConfirmations`，或显式上报 `TERMINATED`，整批仍须传当前版本。交接、删除、移除和逐卡回执也须传当前版本。所有新批均须传当前 `assignmentVersion`。
 - **步骤与任务完成。** 可从非终态直接上报合法目标状态，例如步骤从 `PENDING` 直接转为 `COMPLETED`，可省略 `summary`。任务可先于仍在运行的步骤完成。服务将相应范围内尚在运行的输出操作记为 `INTERRUPTED`，保留子步骤各自上报的状态。用新的 `eventId` 补报实际结果，重复原意图则使用原事件号和原请求。
@@ -183,7 +183,7 @@
 | `data.resultData` | **仅办理回执**可选。Agent 填写已确认的结构化结果，例如选中的业务值、显示名称、逐项核对结果。可与原卡结构完全不同。 | 获授权的用户从 `humanConfirmations.history.items[].resultData` 读取，仅 `HANDLED` 项且 Agent 上报过才有。不会从原卡的选项自动生成。 |
 | `data.resultSummary` | 回执中的可选非空白字符串，给人读的一句结论；与 `resultData` 独立。 | 已办历史的 `resultSummary`。只传摘要、只传结果对象、两者都传或都不传，均不改变办结语义。 |
 
-两个业务对象都可嵌套对象和数组，内部可有字符串、数字、布尔值和 null。**顶层必须是对象，而不是字符串化的 JSON。** 对可选的 `resultData`，省略表示没有结构化结果，显式传 `{}` 会返回 `{}`，传 null、数组或标量会拒绝整批。只放允许卡片受众看到的数据，不传凭据；渲染地址用卡片顶层的 `cardUrl`，不塞进业务对象。
+两个业务对象都可嵌套对象和数组，内部可有字符串、数字、布尔值和 null。**顶层必须是 JSON 对象。** 对可选的 `resultData`，省略表示没有结构化结果，显式传 `{}` 会返回 `{}`，传 null、数组或标量会拒绝整批。只放允许卡片受众看到的数据，不传凭据；渲染地址用卡片顶层的 `cardUrl`，不塞进业务对象。
 
 在 `type="step.updated"` 的变更项中，将非空卡片数组放入 `data.humanConfirmations`。发卡 Agent 必须已在该步当前指派代数的执行名单中，主责如要发卡也需满足这一条件。数组省略表示此次不发卡；整批所有步骤的卡数总计受配置限制，默认最多 128 张。
 
@@ -191,13 +191,13 @@
 | --- | --- | --- |
 | `cardId`、`cardType` | 是 | 前者标识同一步的业务卡，后者标识产品办理类型。同一次步骤更新中 `cardId` 不可重复。 |
 | `visibleUserIds` | 严格模式必填；联调可省略 | 非空接收人 ID 数组。严格模式只接受当前责任人或参与人；联调模式忽略无效项，未匹配到成员时无人可见。本例为 `["u-lin"]`。 |
-| `data` | 是 | 产品定义的展示对象，可含 `caseRef`、`prompt` 和 `options`。例如选项元素可用 `{"value":"confirm","label":"确认"}`。具体选项由业务产品解释。字段名以 ASCII 字母开头，后接字母、数字或下划线，最长 64。最多嵌套 12 层，每个字符串最多 1000 个 Unicode 码点。可用字符取决于联调开关，见下文。凭据与脚本类字段会被拒绝。 |
+| `data` | 是 | 产品定义的展示对象，可含 `caseRef`、`prompt` 和 `options`。例如选项元素可用 `{"value":"confirm","label":"确认"}`。具体选项由业务产品解释。上传卡可直接传 `description` 和 `templateFileName`。 |
 | `title` | 否 | 卡片展示标题，非空白，最多 256 个字符。 |
 | `cardUrl` | 否 | 人工确认项的 HTTPS 渲染地址，与 `cardId` 同层，最长 2048 个字符。省略时前端按 `cardType` 使用默认样式。 |
 
-**严格模式。** `data` 内的字符串只允许文字、组合标记、数字、半角空格及半角标点 `_.,()-`。中文问号、冒号、换行和 Markdown 表格分隔符会触发 `400 INVALID_data`。
+**业务字段由 Agent 定义。** 无论联调开关如何设置，工作台都按 JSON 对象接收 `data` 和 `resultData`，不检查内部字段名、字符串字符与长度或嵌套层数。
 
-**联调模式。** 随 `step.updated` 发卡和通过步骤 `OUTPUT_FRAMES` 发送 `HUMAN/UPSERT` 时，`data` 中的字符串均可包含 Markdown 表格、换行和中文标点，包括嵌套对象和数组里的文本。每个字符串仍限 1000 个 Unicode 码点，字段名和嵌套深度仍按上表校验。例如，卡片内层可传 `{"question":"请选择：\n\n| 场景 | 方式 |\n| --- | --- |\n| VAT申报 | 人工复核 |"}`。JSON 解码后，前端从当前待办的 `humanConfirmations.pending[].data.question` 或步骤卡事件的 `details.event.payload.data.question` 取得带实际换行的原文。展示表格时，前端按 Markdown 渲染并禁用原生 HTML。
+**Markdown 示例。** 随 `step.updated` 发卡和通过步骤 `OUTPUT_FRAMES` 发送 `HUMAN/UPSERT` 时，业务文本均可包含 Markdown 表格、换行和中文标点。例如，卡片内层可传 `{"question":"请选择：\n\n| 场景 | 方式 |\n| --- | --- |\n| VAT申报 | 人工复核 |"}`。JSON 解码后，前端从当前待办的 `humanConfirmations.pending[].data.question` 或步骤卡事件的 `details.event.payload.data.question` 取得带实际换行的原文。展示表格时，前端按 Markdown 渲染并禁用原生 HTML。
 
 每次进入新的等待轮时，本批 `eventId` 成为本轮 `waitEventId`；卡片继承任务的 `appId`。在同一轮补卡时发新的状态批 `eventId`，可省略 `status` 或仍填 WAITING_HUMAN，卡片继续关联最初的 `waitEventId`。新卡号新增待办，同轮原卡号完整更新其**未办**卡面和受众；已办理的卡不能改写。发卡、步骤状态和可见卡片输出一起提交，同一事件原样重试不会产生第二张卡。
 
@@ -207,7 +207,7 @@
 | `receiptId` | 是 | 产品实际办理成功后提供的稳定回执号，在同一任务内唯一。 |
 | `handledBy`、`handledAt` | 否 | 经产品核实的办理人 ID、含时区的 ISO 时间。缺少实际信息时省略。 |
 | `resultSummary` | 否 | 允许向此卡受众展示的非空白业务摘要，最多 1000 个字符。 |
-| `resultData` | 否 | 自定义 JSON 对象，字段含义由 Agent 与前端约定；可单独传或与摘要同传。允许 `{}`，不接受顶层 null、数组或标量。键名、嵌套深度、每个字符串的长度和联调文本规则与人工卡 `data` 相同；受现有批次字节上限限制。 |
+| `resultData` | 否 | 自定义 JSON 对象，字段含义由 Agent 与前端约定；可单独传或与摘要同传。允许 `{}`，不接受顶层 null、数组或标量。可按业务约定上报嵌套对象或数组，例如 `files: [{fileId, fileName}]` 表示上传记录。 |
 
 一条回执只办结一张卡。若准备结束等待，可在同一状态批先报逐卡回执，再报 `step.updated` 转回 RUNNING。仅恢复步骤状态不会产生任何一张卡的办理回执。选项的 `value` 由业务产品接收并记录。Agent 可在回执的 `resultSummary` 中填写“登记号一致，复核通过”，供历史卡展示。前端首次进入或断线后，查询 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`，用 `humanConfirmations.pending` 展示当前可办卡，用 `humanConfirmations.history.items` 展示授权的只读历史。两处的卡片对象均在顶层返回已传入的 `cardUrl`。历史仍按 `canHandle=false` 只读展示。仅 `HANDLED` 项返回已上报的 `resultData`；省略或旧记录均无该字段。`displayData` 始终来自原卡。授权详情保留结果对象的字段、类型及数组顺序；通知不含结果。办理结果由产品确认后用回执登记。
 
@@ -1000,7 +1000,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 内联发卡入口 | 通过 `step.updated.data.humanConfirmations` 发送。数组为空或放在 `step.upsert` 会返回 `400 INVALID_humanConfirmations`；单项类型错误返回 `400 INVALID_OBJECT_REQUIRED`，同一次步骤更新中卡号重复为 `400 INVALID_cardId`。内联卡由服务推导 `appId`、`waitEventId`，自行传入会返回 `400 INVALID_appId` 或 `400 INVALID_waitEventId`。 |
 | 等待状态与轮次 | 随步骤发卡时，默认只接受从 `RUNNING` 进入等待，或在原 `WAITING_HUMAN` 轮次补卡。开启联调后，已有的非终态步骤可直接进入等待并发卡。两种模式均要求更新后为 `WAITING_HUMAN` 且能定位真实轮次，否则返回 `409 HUMAN_CONFIRMATIONS_NOT_IN_WAIT`。同批同一步多次进入等待再发卡，或发卡后又退出等待、变更有效执行授权，会返回 `409 HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT`。将各轮和换权拆为独立状态批。 |
 | 发卡人与收卡人 | 发卡人须在该步当前指派代数的执行名单中，包括有主责身份的发卡人。内联发卡会检查更新前、后的执行授权。未经授权的发送者在两种模式下均收到 `403 TASK_ACCESS_DENIED`。默认要求 `visibleUserIds` 是非空数组，否则返回 `400 INVALID_visibleUserIds`；含非字符串或任务外用户返回 `403 TASK_ACCESS_DENIED`。联调时，内联卡和独立 HUMAN/UPSERT 帧均只保留当前责任人或参与人的字符串 ID；字段缺失、为 null、非数组、空数组或无有效成员时均保存为空受众。即使请求成功，也没有用户能看到此卡。 |
-| 卡片内容与更新 | 将自定义的提示和选项放在 `data` 对象中，将 `cardUrl` 放在 `cardId` 同层。严格模式检查文本字符白名单，联调模式接受 Markdown 原文。两种模式都检查每串 1000 个 Unicode 码点、字段名和嵌套深度。例如 `data.options` 可传选项数组，`data.cardUrl` 会触发 `INVALID_data`。没有渲染地址时省略顶层 `cardUrl`。对应错误为 `400 INVALID_OBJECT_REQUIRED`、`400 INVALID_data`、`400 INVALID_cardUrl`。未办卡同轮更新应传完整卡面；该轮已办卡再发 UPSERT 返回 `409 HUMAN_CARD_ALREADY_HANDLED`。 |
+| 卡片内容与更新 | 将自定义的提示和选项放在 `data` 对象中，将 `cardUrl` 放在 `cardId` 同层。`data` 缺失或顶层类型错误返回 `400 INVALID_OBJECT_REQUIRED`。业务对象内可使用自定义字段和 Markdown。需要工作台指定渲染地址时传顶层 `cardUrl`，无效地址返回 `400 INVALID_cardUrl`。未办卡同轮更新应传完整卡面；该轮已办卡再发 UPSERT 返回 `409 HUMAN_CARD_ALREADY_HANDLED`。 |
 | 办理结果与迟到回执 | 产品办理成功后，由步骤当前执行方提交 `step.card_handled`，引用原等待轮、步骤、卡号和任务内唯一的 `receiptId`。轮次不实、卡不存在或已撤回、卡首次出现于等待结束后、发卡后执行授权失效等，返回 `409 CARD_RECEIPT_UNAVAILABLE`。步骤已退出等待，甚至任务已完成或终止，仍可为当时有效且授权延续的卡补报真实结果。已办卡用新事件重办、同任务复用回执号均返回 `409 CARD_RECEIPT_CONFLICT`。回执丢失可原样重放原事件。以上规则同样适用于联调模式。 |
 
 前端排查“回调成功但看不到待办”时，用第 3 节的步骤详情接口查询。只有当前轮最新、未撤回、未办、来源授权有效且当前用户仍有可见权限的卡会进入 `pending`，返回 `canHandle=true` 及完整 `data`。历史按页返回 `HANDLED`（已办理）、`WITHDRAWN`（已撤回）、`CLOSED_UNCONFIRMED`（已关闭且无办理回执）。三类历史均为 `canHandle=false`，`displayData` 仅返回许可的标量展示字段，自定义的 `question` 和选项数组不会出现在历史的 `displayData` 中。历史同样检查卡片及最新受众。
@@ -1011,14 +1011,14 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | --- | --- |
 | `step.updated.data.humanConfirmations` | 可省略。传入时是非空数组，同一次步骤更新的卡片 ID 各不相同。同一个状态批里所有步骤的内联卡总数受服务端帧数上限约束，默认 128。 |
 | 每张卡的标识与标题 | `cardId`、`cardType` 必填，均为 1 至 128 位，可用英文字母、数字、下划线、连字符和点。`title` 可省略，传入时须非空白，最多 256 个 Unicode 码点。 |
-| 每张卡的渲染地址 | `cardUrl` 可省略，传入时须为可信 HTTPS 地址。该字段与 `cardId` 同层；若放入 `data`，会触发展示数据校验。 |
+| 每张卡的渲染地址 | `cardUrl` 可省略，传入时须为可信 HTTPS 地址。该字段与 `cardId` 同层。`data.cardUrl` 仅作为产品自定义字段传递。 |
 | 每张卡的受众与内容 | 严格模式下 `visibleUserIds` 必填，至少一人且均为当前责任人或参与人。联调模式只保留匹配的成员，无匹配不展示。`data` 必填，传业务展示对象。产品可在 `data.options` 中用 `value` 和 `label` 表示选项。 |
 | 等待轮 | 每轮进入 `WAITING_HUMAN` 的状态批 `eventId` 即该轮 `waitEventId`。当前轮补发或更新卡片时沿用原等待轮。 |
-| `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。`resultData` 仅接受供卡片受众查看的结果对象，形状或内容不合法返回 `400 INVALID_resultData`，超限返回 `413 BATCH_TOO_LARGE`。不得用新事件改写已办结果。省略 `handledAt` 时办理时间留空。 |
+| `step.card_handled.data` | `stepId`、`waitEventId`、`cardId`、`receiptId` 必填，均使用上述 ID 格式。产品成功办理后生成稳定的 `receiptId`，该号在任务内唯一。可选 `handledAt` 为可解析的时间点字符串，例如 `2026-12-07T01:20:00Z`，最多 64 个字符。`handledBy` 填经产品确认的办理人 ID，`resultSummary` 填非空白摘要，最多 1000 个 Unicode 码点。`resultData` 仅接受供卡片受众查看的结果对象，显式传入 null、数组或标量返回 `400 INVALID_resultData`。不得用新事件改写已办结果。省略 `handledAt` 时办理时间留空。 |
 
 ### 6.5　输出批与独立发卡
 
-人工卡 UPSERT 的接收人和 `data` 文本按第 6.4 节处理，其余输出批规则在两种模式下相同。一次输出操作用同一个 `operationId`，每批回执中的 `lastAcceptedFrameNo + 1` 是下批起始帧号。
+人工卡 UPSERT 的接收人和 `data` 对象按第 6.4 节处理，其余输出批规则在两种模式下相同。一次输出操作用同一个 `operationId`，每批回执中的 `lastAcceptedFrameNo + 1` 是下批起始帧号。
 
 | 校验点 | 触发条件与处理 |
 | --- | --- |

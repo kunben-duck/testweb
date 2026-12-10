@@ -104,7 +104,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 
 缺失键表示不修改；可空字段显式 null 表示清空，数组整体替换而非按下标合并。只接受登记字段。默认模式下，新批的 expectedTaskVersion 过期则拒绝**整批**，回读后以新事件号提交修订意图。状态 topic 只给公开变化或“需重读”的标记，绝不把原始 data 无过滤地广播。
 
-**联调模式。** 服务部署配置 `financeex.workbench.relaxed-workflow-validation=true` 后，普通状态推进可省略 `expectedTaskVersion` 或使用旧的正整数字符串，回执仍返回实际递增的版本。步骤可直接完成，任务可先于步骤完成。完成后可补报已有步骤的终态、摘要和完成结果。发卡、交接、成员或执行者变更、移除、终止、删除及办理回执均须提交当前版本。服务仍验证上报权限、指派代数与事件幂等；建单和读取不变。两种人工卡写入均容忍接收人缺失或无效。联调时，随步骤提交的人工卡和步骤输出批中的 HUMAN 卡均可在 `data` 字符串中直接传 Markdown 表格、换行及中文标点，每个字符串最多 1000 个 Unicode 码点。具体适用字段与同批限制见《领域 Agent 工作台对接指南》第 3 节。以下状态机和错误示例按默认严格模式说明。
+**联调模式。** 服务部署配置 `financeex.workbench.relaxed-workflow-validation=true` 后，普通状态推进可省略 `expectedTaskVersion` 或使用旧的正整数字符串，回执仍返回实际递增的版本。步骤可直接完成，任务可先于步骤完成。完成后可补报已有步骤的终态、摘要和完成结果。发卡、交接、成员或执行者变更、移除、终止、删除及办理回执均须提交当前版本。服务仍验证上报权限、指派代数与事件幂等；建单和读取不变。两种人工卡写入均容忍接收人缺失或无效。两种模式下，人工卡 `data` 和逐卡回执 `resultData` 均接受 Agent 自定义的 JSON 对象。具体适用字段与同批限制见《领域 Agent 工作台对接指南》第 3 节。以下状态机和错误示例按默认严格模式说明。
 
 步骤首次从 RUNNING 转为 COMPLETED 时，主责可用 step.upsert 或 step.updated、当代该步执行方可用 step.updated，在 data 中附 executionDetails。它是按业务动作顺序排列的数组（最多 128 项），每项仅含非空白 title（必填，最多 100 个 Unicode 码点）和非空白 result（可省略，最多 1000 个码点）。省略或 [] 不留明细；显式 null、错误类型或非法项返回 400，整批不提交。仍须有非空白摘要且本步无开放操作。仅接受首次完成时写入，新事件不得补录、覆盖或清空（409）；原事件原样重发仍返回原 ACK。只报所有当前任务成员都可查看的内容，不传受限答案或凭据。
 
@@ -117,7 +117,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | 原始帧字段 | 约定 |
 |---|---|
 | type、cardId、purpose、action | 固定类型 `workbench.step_card`；cardId 在本步骤内稳定，purpose 为 SAAS 或 HUMAN 且不可更换。UPSERT 为完整描述（不是补丁），REMOVE 只携带这四个字段。 |
-| appId、url / cardType、data | UPSERT 必传所属应用。SAAS 只允许该应用的可信 HTTPS 页面；HUMAN 携带业务类型和数据，可选填顶层 cardUrl 指定 HTTPS 渲染地址，由产品前端解释。ChatService 通过专用字段校验跳转和渲染地址，并拒绝脚本和登录凭据类字段名。 |
+| appId、url / cardType、data | UPSERT 必传所属应用。SAAS 只允许该应用的可信 HTTPS 页面；HUMAN 携带业务类型和数据，可选填顶层 cardUrl 指定 HTTPS 渲染地址，由产品前端解释。ChatService 校验顶层的跳转和渲染地址。HUMAN 卡的 data 内部字段由产品定义。 |
 | visibleUserIds、waitEventId | 人工卡关联本轮进入待人工的状态批 eventId，由 Agent 预先生成。严格模式必传非空成员列表；联调模式只保留数组中匹配当前责任人或参与人的 ID，缺失、非数组或无匹配按无人可见处理；SaaS 可限定接收人，省略时面向当前任务的授权成员。校验接收人范围，不能借卡片扩权。 |
 
 正文和两类卡片同批上报的完整示例见[月结事务 05](#tx05)。撤回示例（独立备选：事务 05 后、尾批前，占用输入号 6；不接入主线）：
@@ -181,7 +181,7 @@ HTTP 200。与原状态批使用相同的版本和事件游标语义。
 {"eventId":"confirm-card-a","taskVersion":"4","assignmentVersion":"1","feedSeq":"6"}
 ```
 
-必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立；缺失则不存、不返回，`{}` 保留，显式 null、数组或标量返回 400 `INVALID_resultData`。嵌套键名、深度和文本沿用人工卡 `data` 的校验与联调开关，UTF-8 序列化字节不超过 `financeex.workbench.max-batch-bytes`。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
+必填项为 `stepId`、`waitEventId`、`cardId`、`receiptId`，四项均为业务 ID。可选 `handledBy` 为业务系统核实的实际办理人 ID，`handledAt` 为含时区的 ISO 时间，`resultSummary` 为本卡受众可读的非空摘要（至多 1000 个 Unicode 码点）。`resultData` 为可选的业务办理结果 JSON 对象，与摘要独立；缺失则不存、不返回，`{}` 保留，显式 null、数组或标量返回 400 `INVALID_resultData`。对象内部字段、类型和文本由 Agent 与前端约定，两种模式相同。只提交允许该卡受众阅读的结果；私有表单和完整审批流水保留在业务产品。
 
 最后一张卡办结且步骤需要继续时，可在同一批里先上报回执，再上报 `step.updated` 恢复 `RUNNING`。卡片在该轮关闭前送达、原有授权仍有效且卡未撤回时可补报迟到的办理事实，原轮结束、步骤或任务进入终态也不会重新开放卡片。ACK 丢失时原样重发整个批次，沿用原 `eventId` 与 `receiptId`。同一批只推进一次任务版本及 feedSeq。状态通知只提示该步骤刷新，办理摘要由步骤详情按用户授权返回。新回执请求找不到任务或有效步骤返回 404 `TASK_RESOURCE_NOT_FOUND`。轮次未真实进入、卡在轮次关闭后才首次送达、已撤回或其执行授权失效时返回 409 `CARD_RECEIPT_UNAVAILABLE`。
 
@@ -248,7 +248,7 @@ HTTP 200。
 
 在 `step.updated` 中，步骤从 RUNNING 进入 WAITING_HUMAN 时可填 `changes[].data.humanConfirmations`。步骤已经处于本轮 WAITING_HUMAN 时也可发卡，此时省略 status 或传 WAITING_HUMAN。每项必填 `cardId`、`cardType` 和对象 `data`，严格模式还必须提供非空 `visibleUserIds`，可选 `title`（最多 256 个码点）和 `cardUrl`。将人工确认项的 HTTPS 渲染地址放在与 `cardId` 同层的 `cardUrl`，最长 2048 个字符。省略时按 `cardType` 默认渲染；完整替换已有待办时若需沿用地址，请再次传入。同一次更新中的 cardId 必须各不相同。联调时无效接收人不阻塞同步，但也不会获得权限；无人匹配时不会生成任何人的可见待办。上报 Agent 必须在该步骤当前指派的执行者名单内。该数组可省略；传入时至少一张。同一 STATE_CHANGE 事件所有步骤携带的卡片数量总计不能超过 `financeex.workbench.max-frames`（默认 128），超限返回 HTTP 413。
 
-服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。人工卡 `data` 的文本校验也适用于嵌套对象和数组。默认模式只允许 Unicode 字母、组合标记、数字、半角空格和半角 `_.,()-`。联调模式允许多行 Markdown 等原文；两种模式均校验每串 1000 码点的上限、字段名和 12 层嵌套上限。示例中的 options 由业务产品解释。
+服务端从任务取得 appId。首次进入等待时，服务端以该状态批的 eventId 作为 waitEventId；后续补卡沿用原等待轮次。卡片项只传上述业务字段，调用方无需填写操作号、帧号或另发同一张卡。人工卡 `data` 是业务 JSON 对象。随步骤发卡和通过输出帧发卡都支持自定义字段名、嵌套对象、数组和任意 JSON 字符串，包括多行 Markdown。示例中的 options 由业务产品解释。
 
 如果本轮等待还未结束，要再发一张卡，使用新的状态批 eventId 和最新任务版本。下面接着上例发送补充待办，省略 status。回执中的 eventId 是本次变更号；两张卡的 waitEventId 均为最初的 `wait-review-1`。
 
@@ -1164,7 +1164,7 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 | `app_id` | NVARCHAR2(128) | 否 | 必供 | 卡片所属应用 |
 | `card_type` | NVARCHAR2(128) | 否 | 必供 | 最近完整描述中的业务卡类型 |
 | `title` | NVARCHAR2(256) | 是 | NULL | 最近完整卡面标题 |
-| `data_json` | TEXT | 否 | 必供 | 经步骤卡规则校验的业务展示数据，撤回保留原快照 |
+| `data_json` | TEXT | 否 | 必供 | Agent 提供的卡片业务展示对象，撤回保留原快照 |
 | `receipt_id` | NVARCHAR2(128) | 是 | NULL | 已确认办理回执号，同任务唯一 |
 | `receipt_hash` | NVARCHAR2(64) | 是 | NULL | 办理回执规范化内容指纹 |
 | `receipt_event_id` | NVARCHAR2(128) | 是 | NULL | 接收回执的状态批事件号 |

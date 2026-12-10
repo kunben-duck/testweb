@@ -40,10 +40,10 @@ const trustedHttpsUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][T
 const cardUrl = {...trustedHttpsUrl, description:'选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。'};
 const resultUrl = {...trustedHttpsUrl, description:'步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
 const completedStatus = {properties:{status:enums('COMPLETED')}};
-const resultData = {...dict, description:'可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。受人工卡 data 相同的键名、深度和文本校验及批次字节上限约束；仅授权 HANDLED 历史按原 JSON 结构返回，旧记录或未提供时省略。'};
+const resultData = {...dict, description:'可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。内部字段及内容由 Agent 定义。仅授权 HANDLED 历史按原 JSON 结构返回，旧记录或未提供时省略。'};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000},resultData}, ['stepId','waitEventId','cardId','receiptId']);
-const humanCardData = {...dict, description:'人工确认卡展示对象。服务端递归校验键名、嵌套深度（最多 12 层）和每个字符串的长度（最多 1000 个 Unicode 码点）。默认模式只接受 Unicode 字母、组合标记、数字、半角空格和半角 _.,()-。开启联调后，字符串可包含 Markdown 表格、换行和中文标点。'};
+const humanCardData = {...dict, description:'Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。'};
 const publicHumanCardData = {...dict, description:'当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。'};
 const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
 const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];

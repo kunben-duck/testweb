@@ -26,6 +26,8 @@ import reactor.test.StepVerifier;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.context.annotation.ComponentScan;
@@ -237,10 +239,12 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         }
     }
 
-    @Test
-    void relaxedHumanCardsPreserveMarkdownInStepDetailAndEventsForBothWritePaths() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void humanCardsPreserveCustomDataInStepDetailAndEventsForBothWritePaths(boolean relaxed) throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepareRunningStep(fixture);
+            f.app.getBean(WorkbenchProperties.class).setRelaxedWorkflowValidation(relaxed);
             String question = """
                     请确认公司 **0451（华为技术服务有限公司）** 的 VAT 场景：
 
@@ -250,9 +254,11 @@ class WorkbenchMonthlyCloseAcceptanceTest {
                     """;
             var wait = inlineWait();
             wait.withArray("/changes/0/data/humanConfirmations").remove(1);
-            var inlineData = (ObjectNode) wait.at("/changes/0/data/humanConfirmations/0/data");
-            inlineData.put("question", question);
-            ((ObjectNode) inlineData.at("/options/0")).put("label", "确认此场景？");
+            var inlineCard = (ObjectNode) wait.at("/changes/0/data/humanConfirmations/0");
+            inlineCard.put("cardType", "uploadFile").put("title", "请上传所需文件");
+            var inlineData = inlineCard.putObject("data").put("title", "请上传 IT04M 进项税票认证明细导入文件")
+                    .put("description", "请按 IT04M 模板整理数据（公司：0021），上传 .xlsx 文件。")
+                    .put("templateFileName", "IT04M_进项税票认证明细模板.xlsx");
 
             var raw = f.request("05").put("firstFrameNo", "1");
             var rawCard = (ObjectNode) raw.at("/frames/2");
@@ -261,10 +267,6 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             raw.putArray("frames").add(rawCard);
             var originalInline = inlineData.deepCopy();
             var originalRaw = rawData.deepCopy();
-            assertThatThrownBy(() -> ingress.sync(task, raw)).hasMessage("INVALID_data");
-            assertThatThrownBy(() -> ingress.sync(task, wait)).hasMessage("INVALID_data");
-
-            f.app.getBean(WorkbenchProperties.class).setRelaxedWorkflowValidation(true);
             ingress.sync(task, raw);
             ingress.sync(task, wait);
             var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
@@ -401,24 +403,22 @@ class WorkbenchMonthlyCloseAcceptanceTest {
         return receipt;
     }
 
-    @Test
-    void optionalResultDataIsValidatedBeforeHandlingAndPreservesAnExplicitEmptyObject() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void optionalResultDataAcceptsEmptyAndArbitraryObjectsBeforeReturningThemInHistory(boolean relaxed) throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepareRunningStep(fixture);
+            var props = f.app.getBean(WorkbenchProperties.class);
+            props.setRelaxedWorkflowValidation(relaxed);
             ingress.sync(task, inlineWait());
             var receipt = invoiceReceipt("3");
             var data = (ObjectNode) receipt.at("/changes/0/data");
             data.remove("resultSummary");
             var json = f.app.getBean(WorkbenchTaskJson.class);
-            var props = f.app.getBean(WorkbenchProperties.class);
-            for (String invalid : List.of("null", "[]", "42", "\"text\"", "{\"nested\":[{\"token\":3}]}",
-                    "{\"note\":\"**approved**\"}")) {
+            for (String invalid : List.of("null", "[]", "42", "\"text\"")) {
                 data.set("resultData", json.parse(invalid));
                 assertThatThrownBy(() -> ingress.sync(task, receipt)).hasMessage("INVALID_resultData");
             }
-            props.setMaxBatchBytes(12);
-            data.putObject("resultData").put("a", "核通过");
-            assertThatThrownBy(() -> ingress.sync(task, receipt)).hasMessage("BATCH_TOO_LARGE");
             data.putObject("resultData");
             ingress.sync(task, receipt);
             var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
@@ -426,16 +426,15 @@ class WorkbenchMonthlyCloseAcceptanceTest {
             assertThat(item.required("resultData")).isEqualTo(json.object());
             assertThat(item.has("resultSummary")).isFalse();
 
-            props.setRelaxedWorkflowValidation(true);
             props.setMaxBatchBytes(1024);
             receipt.put("eventId", "booked-voucher").put("expectedTaskVersion", "4");
             data.put("cardId", "voucher-review").put("receiptId", "r-voucher");
-            data.putObject("resultData").put("password", "private");
-            assertThatThrownBy(() -> ingress.sync(task, receipt)).hasMessage("INVALID_resultData");
-            data.putObject("resultData").put("note", "**复核通过**\n");
+            var outcome = data.putObject("resultData").put("description", "**复核通过**\n".repeat(200));
+            outcome.putArray("上传-记录").addObject().put("fileUrl", "https://finance.example/files/IT04M")
+                    .put("大小", 123).put("已确认", true).putNull("备注");
             ingress.sync(task, receipt);
             assertThat(query.stepProcess(ZHOU, task, "s1", options).at("/humanConfirmations/history/items")
-                    .findValuesAsText("note")).containsExactly("**复核通过**\n");
+                    .findValues("resultData")).containsExactlyInAnyOrder(json.object(), outcome);
         }
     }
 

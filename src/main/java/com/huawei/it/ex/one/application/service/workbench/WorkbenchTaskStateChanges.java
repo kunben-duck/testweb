@@ -150,7 +150,7 @@ public class WorkbenchTaskStateChanges {
                 outputs.requireFrameLimit(cardCount);
             }
             var notice = switch (kind) {
-                case STEP_CARD_HANDLED -> receipts.record(b, data, properties.getMaxBatchBytes());
+                case STEP_CARD_HANDLED -> receipts.record(b, data);
                 case GROUP_UPSERT, GROUP_REMOVED -> plans.group(b, kind, data);
                 case STEP_UPSERT, STEP_UPDATED, STEP_REMOVED -> stepChange(b, kind, data);
                 case TASK_UPDATED, TASK_ASSIGNED, TASK_DELETED -> taskChange(b, kind, data);

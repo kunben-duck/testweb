@@ -624,7 +624,7 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 | `app_id` | NVARCHAR2(128) | 否 | 必供 | 卡片所属应用 |
 | `card_type` | NVARCHAR2(128) | 否 | 必供 | 最近完整描述中的业务卡类型 |
 | `title` | NVARCHAR2(256) | 是 | NULL | 最近完整卡面标题 |
-| `data_json` | TEXT | 否 | 必供 | 经步骤卡规则校验的业务展示数据，撤回保留原快照 |
+| `data_json` | TEXT | 否 | 必供 | Agent 提供的卡片业务展示对象，撤回保留原快照 |
 | `receipt_id` | NVARCHAR2(128) | 是 | NULL | 已确认办理回执号，同任务唯一 |
 | `receipt_hash` | NVARCHAR2(64) | 是 | NULL | 办理回执规范化内容指纹 |
 | `receipt_event_id` | NVARCHAR2(128) | 是 | NULL | 接收回执的状态批事件号 |
