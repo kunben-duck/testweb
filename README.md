@@ -51,7 +51,7 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 - **存量 openGauss 升级**：若已有 `fin_ex_turn_trace_t` 但缺少 `assistant_message_id`，须先在业务 schema 执行并提交[最终回答 ID 加列脚本](src/main/resources/db/incremental-20261206-turn-trace-assistant-message-id.sql)，再部署新版 Mapper。已存在该列时不要重复执行。重跑首次建表脚本不会补列；缺列时开启观测，整条 Trace 的写入都会失败，而不只是回答 ID 为空。
 - **存量调用表换键**：若 `fin_ex_agent_observation_t` 仍以 `observation_id` 为单列主键，在维护窗口按[升级说明](docs/observability.md#调用表联合主键升级)手动执行[联合主键 DDL](src/main/resources/db/incremental-20261211-observation-trace-span-key.sql)。只部署新版 Mapper 不能让不同 Trace 的同名 Span 各自保存。
 
-问答和单次调用默认使用 OpenTelemetry Java SDK 生成的 Trace ID / Span ID，可由企业 Bean 替换，历史格式仍可读。可选 [Langfuse 执行链路导出](docs/observability.md#langfuse-导出)默认关闭，不外发问答正文；不替换原日志 Trace、不新增前端事件。
+问答和单次调用默认使用 JDK 生成符合 W3C Trace Context 格式的 Trace ID / Span ID，可由企业 Bean 替换，历史格式仍可读。可选 [Langfuse 执行链路导出](docs/observability.md#langfuse-导出)默认关闭，不外发问答正文；不替换原日志 Trace、不新增前端事件。
 DomainAgent HTTP及Relay WS握手透传 `X-Trace-Id/X-Observation-Id`，Intent仅记录观测、不透传。
 配置、两表字段、计时口径、失败隔离及发布验证见 [问答观测说明](docs/observability.md)。
 
