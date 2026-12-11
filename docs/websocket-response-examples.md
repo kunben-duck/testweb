@@ -32,7 +32,7 @@ message.channel也不新增WS字段，不能与Part展示channel混用。promote
 | Stop、超时、实例丢失、恢复提示及断连 | [S11](#s11) |
 | FULL/no-store、心跳、done、多 topic 与刷新 | [S12](#s12) |
 | 列表刷新后恢复多个活动Run订阅，无须进入详情 | [列表重连](#session-list-reconnect) |
-| 用户级通知订阅、标题更新、异步任务终态 | [公共通知手册](user-notifications.md) |
+| 用户级通知订阅、标题更新、异步任务终态、工作台建单成功 | [公共通知手册](user-notifications.md) |
 
 ## 一、协议与字段字典
 
@@ -6464,7 +6464,7 @@ REST会话项相关字段示例（非WS消息）：
 
 ### 4. 明确不存在的通知与安全边界
 
-- 自动标题提交成功及DomainAgent异步任务终态会向已订阅连接尽力发送用户级notification，见[公共通知手册](user-notifications.md)；不属于Run事件。独立意图反馈/偏好保存、人工重命名及其他会话管理成功仍不生成对应通知。
+- 自动标题更新、DomainAgent 异步任务终态和工作台首次建单成功会向已订阅连接尽力发送用户级 `notification`。独立意图反馈/偏好保存、人工重命名及其他会话管理成功仍不生成对应通知。见[公共通知手册](user-notifications.md)。
 - 不把 ChatService 到 Relay 的 config/chat_expert/approval-response、DomainAgent 的请求体或内部异步回调当成前端收到的 WS 帧。
 - 不将私有 metadata、Cookie、鉴权头或问卷私有上下文写入前端示例。业务 payload 中敏感字段会按 Normalizer 规则脱敏；这不是允许前端回传服务端关联标识。
 - 本文保证的是当前后端封装和响应契约。卡片脚本、Markdown、思维链/问卷渲染及自动动作仍需前端联调；分享是否能加载外部组件取决于其实现与环境。

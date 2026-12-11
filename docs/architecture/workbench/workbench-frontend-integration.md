@@ -6,7 +6,7 @@
 
 | 页面操作 | 前端调用 | 收到后做什么 |
 |---|---|---|
-| 进入工作台 | `GET /v1/chat/tasks` | 展示当前用户负责或参与的任务 |
+| 进入工作台 | WS 发送 `subscribe-user-notifications`，查询 `GET /v1/chat/tasks` | 展示当前用户负责或参与的任务，收到建单通知后按当前筛选条件刷新列表 |
 | 打开任务 | `GET /v1/chat/tasks/{taskId}` | 展示字段、分组、步骤，保存任务订阅基线 `feedSeq` |
 | 看未归属步骤的输出 | `GET /v1/chat/tasks/{taskId}/process` | 按操作展示任务级正文和 Parts，不混入某一步 |
 | 展开步骤 / 读待办及已办 | `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process` | 普通执行过程常驻；需要卡片列表时加 `include=humanConfirmations` |
@@ -593,6 +593,20 @@
 ```json
 {"id":"connect-wb","type":"reply","reply":{"type":"connect","connectionId":"conn-example","presence":"foreground"}}
 ```
+
+**任务列表发现新任务。** 在同一连接上订阅用户级通知，此时无需知道 `taskId`。每条连接只需订阅一次。
+
+```json
+{"id":"sub-wb-user","type":"subscribe-user-notifications"}
+```
+
+首次建单事务提交后，服务向任务所属租户的负责人和初始参与人各发布一条实时提示，同一用户兼具两种身份时只发布一次。幂等重试只返回原建单回执。示例消息如下。
+
+```json
+{"type":"notification","notification":{"type":"task.created","data":{"taskId":"task_0123456789abcdef0123456789abcdef"}}}
+```
+
+收到提示后按当前筛选条件重新查询 `GET /v1/chat/tasks`。此提示只实时投递，重连后重新订阅，在收到订阅确认时查询列表，补齐离线期间创建的任务。
 
 **任务订阅。** 以下从月结刚创建时的快照 `feedSeq="1"` 回放；若实际读到的是等待阶段的 `"5"`，应直接从 `"5"` 开始。`afterSeq` 不含该条；`reply` 只确认订阅，不是数据。
 

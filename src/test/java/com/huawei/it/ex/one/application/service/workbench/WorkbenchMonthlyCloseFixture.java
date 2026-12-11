@@ -15,6 +15,7 @@ import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatSession;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchConversationMapper;
@@ -96,6 +97,7 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
         props.setSigningKey("monthly-close-fixture-only".repeat(2));
         bean("workbenchProperties", props);
         bean("domainAgentProperties", new DomainAgentProperties());
+        bean("userNotificationPublisher", mock(UserNotificationPublisher.class));
         bean("chatIdentity", (AuthContextProvider) () -> ZHOU);
         registerChatBoundary();
         app.register(Transactions.class, WorkbenchIdentityTrust.class, WorkbenchAgentSkills.class,

@@ -18,6 +18,7 @@ import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationBus;
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.service.chat.ChatStreamApplicationService;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
@@ -79,7 +80,8 @@ class WorkbenchWiringTest {
         for (Class<?> type : List.of(WorkbenchMapper.class, WorkbenchConversationMapper.class, WorkbenchQueryMapper.class,
                 WorkbenchOutputMapper.class, AuthContextProvider.class, PlatformTransactionManager.class, ChatSessionFacade.class,
                 SessionRepository.class, LocalWebSocketConnectionRegistry.class, PermissionChecker.class, ChatStreamApplicationService.class,
-                ChatEventTranslator.class, ChatTurnStreamTranslator.class, UserNotificationBus.class)) {
+                ChatEventTranslator.class, ChatTurnStreamTranslator.class, UserNotificationBus.class,
+                UserNotificationPublisher.class)) {
             beans.registerSingleton(type.getSimpleName(), mock(type));
         }
     }

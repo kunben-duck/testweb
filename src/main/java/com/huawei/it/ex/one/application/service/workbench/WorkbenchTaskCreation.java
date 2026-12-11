@@ -6,7 +6,10 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
+import com.huawei.it.ex.one.domain.notification.UserNotification;
+import com.huawei.it.ex.one.domain.notification.UserNotificationRecipient;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -15,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -26,6 +30,7 @@ public class WorkbenchTaskCreation {
     private record ChatSource(String sessionId, ObjectNode signedClaims) {
     }
 
+    private static final String TASK_CREATED = "task.created";
     static final Set<String> FIELDS = Set.of("requestId", "title", "description", "locale", "channel", "owner", "appId",
             "appName", "tags", "participants", "creator", "responsibleAgent", "executingAgents", "collaboratingAgents",
             "recommendedSkills", "agentExecutionStatus", "taskContext", "extensions", "plannedStart", "plannedEnd",
@@ -35,14 +40,17 @@ public class WorkbenchTaskCreation {
     private final WorkbenchTaskExtensions extensions;
     private final WorkbenchTaskLedger ledger;
     private final WorkbenchTaskJson json;
+    private final UserNotificationPublisher notifications;
 
     public WorkbenchTaskCreation(WorkbenchTaskRepository store, WorkbenchTaskAccess access,
-            WorkbenchTaskExtensions extensions, WorkbenchTaskLedger ledger, WorkbenchTaskJson json) {
+            WorkbenchTaskExtensions extensions, WorkbenchTaskLedger ledger, WorkbenchTaskJson json,
+            UserNotificationPublisher notifications) {
         this.store = store;
         this.access = access;
         this.extensions = extensions;
         this.ledger = ledger;
         this.json = json;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -89,7 +97,22 @@ public class WorkbenchTaskCreation {
         if (source != null) {
             store.insertSource(link(task, source));
         }
-        return finish(task, hash, source);
+        var result = finish(task, hash, source);
+        notifyCreated(task, body.path("participants"));
+        return result;
+    }
+
+    private void notifyCreated(Map<String, Object> task, JsonNode participants) {
+        var recipients = new LinkedHashSet<String>();
+        recipients.add((String) task.get("owner_id"));
+        for (var participant : participants) {
+            recipients.add(participant.path("id").textValue());
+        }
+        String tenantId = (String) task.get("tenant_id");
+        var notification = new UserNotification(TASK_CREATED, Map.of("taskId", task.get("task_id")));
+        for (String userId : recipients) {
+            notifications.publish(new UserNotificationRecipient(tenantId, userId), notification);
+        }
     }
 
     private String resolveTenant(ObjectNode body, ChatSource source, Map<String, Object> task) {
@@ -199,7 +222,7 @@ public class WorkbenchTaskCreation {
         String taskId = (String) row.get("task_id");
         var ack = json.object().put("taskId", taskId).put("status", "PENDING").put("taskVersion", "1")
                 .put("assignmentVersion", "1").put("feedSeq", "1");
-        var changes = json.array().add(json.object().put("type", "task.created").put("objectId", taskId));
+        var changes = json.array().add(json.object().put("type", TASK_CREATED).put("objectId", taskId));
         String source = "create:" + row.get("create_request_id");
         if (source.length() > 128) {
             source = "create:" + taskId;

@@ -22,6 +22,7 @@ import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchId
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchAuthorizationPort.CreationScope;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 
@@ -102,7 +103,7 @@ class WorkbenchAuthorizationBoundaryTest {
         var changes = mock(WorkbenchTaskStateChanges.class);
         var outputs = mock(WorkbenchTaskOutputs.class);
         var create = new WorkbenchTaskCreation(store, access, mock(WorkbenchTaskExtensions.class),
-                mock(WorkbenchTaskLedger.class), json);
+                mock(WorkbenchTaskLedger.class), json, mock(UserNotificationPublisher.class));
         var ingress = new WorkbenchTaskIngress(access, changes, outputs, new StaticListableBeanFactory()
                 .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
         assertThatThrownBy(() -> create.create(json.object())).hasMessage("TASK_RESOURCE_NOT_FOUND");
@@ -185,7 +186,8 @@ class WorkbenchAuthorizationBoundaryTest {
                 """);
         var store = mock(WorkbenchTaskRepository.class);
         var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
-                new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json), json);
+                new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json), json,
+                mock(UserNotificationPublisher.class));
         assertThatThrownBy(() -> create.create(body)).hasMessage("INVALID_sessionId");
         body.put("sessionId", "session");
         assertThatThrownBy(() -> create.create(body.deepCopy().put("channel", "AGENT"))).hasMessage("INVALID_sessionId");
@@ -230,7 +232,7 @@ class WorkbenchAuthorizationBoundaryTest {
         var store = mock(WorkbenchTaskRepository.class);
         var signals = mock(WorkbenchTaskSignals.class);
         var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
-                new WorkbenchTaskLedger(store, signals, json), json);
+                new WorkbenchTaskLedger(store, signals, json), json, mock(UserNotificationPublisher.class));
         when(store.creationReceipt(any())).thenReturn(null);
         when(store.lockSourceSession(any())).thenReturn(user.tenantId());
         when(store.schema(any())).thenReturn(Map.of("schema_version", "1", "definition_json", "{}"));

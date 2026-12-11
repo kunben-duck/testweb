@@ -6,7 +6,7 @@
 业务依赖 `UserNotificationPublisher`；公共发布器完成校验、JSON快照及提交后调度，
 `RedisUserNotificationBus` 负责按环境、租户、用户隔离的跨实例投递。既有 Run 事件总线不变。
 
-首批仅发布自动标题更新和 DomainAgent 异步任务终态；普通 Run 的启动、完成及 WAIT 不发布用户通知。
+当前发布自动标题更新、DomainAgent 异步任务终态和工作台首次建单成功三类通知。
 待办到期判断、定时调度、离线记录、已读及业务权限仍由业务模块负责，本轮不提供这些功能或对外发送API。
 
 ## 业务接入
@@ -87,6 +87,14 @@ DomainAgent 异步回调、Stop或Watchdog成功收口后：
 异步阶段在终态事务清理metadata前识别；重复回调、CAS竞争失败及回滚不发送。
 前端合并刷新已加载列表，绿点取 `hasUnread`；详情通过原Run流、Resume或历史获取业务结果。
 用户通知与Run topic之间不保证到达顺序，不能直接用旧Run终态覆盖同会话新Run状态。
+
+工作台任务首次创建并提交后，任务所属租户的负责人（`owner.id`）和初始参与人（`participants[].id`）可以收到建单通知。同一用户兼具两种身份时只发布一次，同一建单请求的幂等重试也只返回原回执。
+
+```json
+{"type":"notification","notification":{"type":"task.created","data":{"taskId":"task_example"}}}
+```
+
+前端可在知道任务 ID 前订阅用户通知。收到 `task.created` 后，按当前筛选条件重新查询 `GET /v1/chat/tasks`。首次订阅和断线重连时，在收到订阅确认后查询列表，以发现离线期间创建的任务。
 
 | 字段 | 含义 |
 | --- | --- |

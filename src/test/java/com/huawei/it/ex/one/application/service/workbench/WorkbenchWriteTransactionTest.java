@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputDisplay;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchMapper;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchOutputMapper;
@@ -535,7 +536,8 @@ class WorkbenchWriteTransactionTest {
         when(access.verify(anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> json.object()
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
                 .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
-        return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json),
+        return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json,
+                mock(UserNotificationPublisher.class)),
                 new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json,
                         outputs(session), new WorkbenchProperties()));
     }

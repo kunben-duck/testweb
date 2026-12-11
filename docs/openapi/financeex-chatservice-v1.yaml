@@ -86,7 +86,7 @@ x-websocket:
     presence 更新命令使用 state。下面的消息定义不是 HTTP response，完整分支及可选帧见场景手册。
     可另行发送 subscribe-user-notifications 接收用户级变更提示，不占Run topic名额。
     通知仅尽力实时投递，不含offset、sequence或业务流payload，不进入Event Resume。
-    标题更新通知后查询单会话详情；异步任务终态通知后合并刷新列表。接入见 ../user-notifications.md。
+    标题更新通知后查询单会话详情，异步任务终态通知后合并刷新会话列表。工作台建单成功通知后刷新工作台任务列表。接入见 ../user-notifications.md。
   identityContext: 复用 WebSocket Upgrade 时企业框架建立的身份上下文和现有 Origin 校验。
   clientMessages:
     connect:
@@ -127,6 +127,8 @@ x-websocket:
       $ref: '#/components/examples/WebSocketTitleUpdated'
     asyncFinishedNotification:
       $ref: '#/components/examples/WebSocketAsyncFinishedNotification'
+    taskCreatedNotification:
+      $ref: '#/components/examples/WebSocketTaskCreatedNotification'
   scenarioGuide:
     connection: ../websocket-response-examples.md#s01
     domainAgent: ../websocket-response-examples.md#s02
@@ -2474,6 +2476,14 @@ components:
             sessionId: session_example
             runId: run_example
             status: COMPLETED
+    WebSocketTaskCreatedNotification:
+      summary: 工作台首次建单已提交，负责人和初始参与人刷新任务列表
+      value:
+        type: notification
+        notification:
+          type: task.created
+          data:
+            taskId: task_example
     WebSocketSubscribeReply:
       summary: 订阅受理，不表示历史补发完成
       value:
@@ -5260,7 +5270,7 @@ components:
       description: |
         16KiB以内的best-effort用户级提示，不提供离线补发或Run序号。
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，
-        status为COMPLETED、FAILED或CANCELLED，超时为FAILED。前端忽略未来未知通知类型。
+        status为COMPLETED、FAILED或CANCELLED，超时为FAILED。task.created 的 data 仅含 taskId。前端忽略未来未知通知类型。
       properties:
         type:
           type: string

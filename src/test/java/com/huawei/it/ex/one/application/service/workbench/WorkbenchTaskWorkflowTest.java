@@ -16,7 +16,10 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
+import com.huawei.it.ex.one.domain.notification.UserNotification;
+import com.huawei.it.ex.one.domain.notification.UserNotificationRecipient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -37,7 +40,9 @@ class WorkbenchTaskWorkflowTest {
     private final WorkbenchTaskLedger ledger = new WorkbenchTaskLedger(store, signals, json);
     private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store,json);
     private final WorkbenchTaskAccess access = mock(WorkbenchTaskAccess.class);
-    private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store,access,extensions,ledger,json);
+    private final UserNotificationPublisher notifications = mock(UserNotificationPublisher.class);
+    private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store, access, extensions, ledger, json,
+            notifications);
     private final WorkbenchProperties properties = new WorkbenchProperties();
     private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store, ledger, extensions,
             new WorkbenchPlanChanges(store, json), json, mock(WorkbenchTaskOutputs.class), properties);
@@ -97,18 +102,26 @@ class WorkbenchTaskWorkflowTest {
     @Test
     void creationRetryUsesVersionOneRatherThanLatestState() {
         ObjectNode body = createBody();
+        var participants = body.putArray("participants");
+        participants.addObject().put("id", "lin").put("name", "林");
+        participants.addObject().put("id", "reviewer").put("name", "复核人");
         var initial = create.create(body);
         assertThat(snapshot.get("plan_start_at")).isEqualTo(Instant.parse("2026-11-30T01:03:00Z"));
         assertThat(snapshot).doesNotContainKeys("create_hash","caller_id","create_ack_json");
         assertThat(initial.created()).isTrue();
+        String taskId = initial.response().required("taskId").textValue();
+        var notification = new UserNotification("task.created", Map.of("taskId", taskId));
+        verify(notifications).publish(new UserNotificationRecipient(TENANT, "lin"), notification);
+        verify(notifications).publish(new UserNotificationRecipient(TENANT, "reviewer"), notification);
         var started = batch("start","1","[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]");
-        sync.sync(initial.response().path("taskId").textValue(),started);
+        sync.sync(taskId, started);
         when(store.creationReceipt(any())).thenReturn(events.get("create:biz-1"));
         var retry = create.create(body.deepCopy().put("tenantId", TENANT));
         assertThat(retry.created()).isFalse();
         assertThat(retry.response()).isEqualTo(initial.response());
         assertThatThrownBy(() -> create.create(body.put("title","不同任务"))).hasMessage("CREATE_KEY_CONFLICT");
         verify(store).insertTask(any());
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
@@ -485,6 +498,9 @@ class WorkbenchTaskWorkflowTest {
         assertThat(snapshot).containsEntry("tenant_id", tenant);
         assertThat(snapshot.get("schema_version")).isNull();
         verify(store, never()).tenantIdsForApp(any());
+        verify(notifications).publish(new UserNotificationRecipient(tenant, "lin"),
+                new UserNotification("task.created", Map.of("taskId", result.response().required("taskId").textValue())));
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
@@ -498,7 +514,7 @@ class WorkbenchTaskWorkflowTest {
             assertFault(400, "INVALID_TENANT_ID", () -> create.create(body));
         }
         verify(store, never()).insertTask(any());
-        verifyNoInteractions(signals);
+        verifyNoInteractions(signals, notifications);
     }
 
     @Test
