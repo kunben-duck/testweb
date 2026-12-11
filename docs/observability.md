@@ -3,7 +3,7 @@
 ## 目标与边界
 
 本功能是独立的best-effort观测旁路，不参与路由、Binding、Interaction、Stop、计费或成功裁决。
-默认适配器使用 JDK 的 `SecureRandom` 生成 ID，无需 OpenTelemetry Trace SDK。新整轮取 32 位、单次调用取 16 位小写十六进制，非全零，无前缀。历史 `turn_…` 快照继续复用，不重编号。
+默认适配器直接使用 OpenTelemetry Java SDK 的 `IdGenerator.random().generateTraceId()/generateSpanId()`。新整轮取 32 位、单次调用取 16 位小写十六进制，非全零，无前缀。历史 `turn_…` 快照继续复用，不重编号。
 不读取或保存旧`TraceContext.traceId`，不改变原日志Trace、Relay业务报文Trace、Intent `latencyMs`和`runDurationMs`。
 不新增公开接口或WebSocket事件。对前端只公开整轮标识 `turnTraceId`，不公开单次调用的 `observationId`；观测表不保存完整问题、回答、请求响应、Cookie或密钥。
 
@@ -31,7 +31,7 @@ financeex:
 
 ## Langfuse 导出
 
-企业可注册一个 `ObservationIdGenerator` Bean 实现 `newTurnTraceId()` 和 `newObservationId()`；默认实现自动退让，不影响聊天业务 ID 或企业请求 Trace。Trace ID 须跨实例、跨租户唯一；Span ID 须在所属 Trace 内唯一（包括跨实例续跑），不能假定单个 Span ID 在全表唯一。取值为 1～64 个可见 ASCII 字符（不含空格），原样保留。空值、越界或 ID 生成器异常只丢弃相应观测并记录固定原因，不回退到默认生成器。
+企业可注册一个 `ObservationIdGenerator` Bean 实现 `newTurnTraceId()` 和 `newObservationId()`；默认实现自动退让，不影响聊天业务 ID 或企业请求 Trace。Trace ID 须跨实例、跨租户唯一；Span ID 须在所属 Trace 内唯一（包括跨实例续跑），不能假定单个 Span ID 在全表唯一。取值为 1～64 个可见 ASCII 字符（不含空格），原样保留。空值、越界或 SDK 异常只丢弃相应观测并记录固定原因，不回退到默认生成器。
 
 同时设置 `financeex.observability.enabled=true` 和 `financeex.observability.langfuse.enabled=true` 才启动导出。通过配置中心或环境注入 `langfuse.base-url`、`langfuse.project-id`、`langfuse.secret-key`（同一前缀）。生产使用 HTTPS，不将密钥写入仓库。客户端在 base URL 后追加 `/api/public/otel/v1/traces`，仅使用 Langfuse 项目凭据，见 [官方 OTLP/HTTP 接入说明](https://langfuse.com/integrations/native/opentelemetry)。
 
