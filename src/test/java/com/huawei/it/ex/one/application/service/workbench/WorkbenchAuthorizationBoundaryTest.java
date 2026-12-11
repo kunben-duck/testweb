@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
@@ -25,6 +26,8 @@ import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTr
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.domain.notification.UserNotification;
+import com.huawei.it.ex.one.domain.notification.UserNotificationRecipient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -53,6 +56,7 @@ class WorkbenchAuthorizationBoundaryTest {
     private final WorkbenchProperties config = new WorkbenchProperties();
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final WorkbenchAuthorizationPort port = mock(WorkbenchAuthorizationPort.class);
+    private final UserNotificationPublisher notifications = mock(UserNotificationPublisher.class);
     private final UserContext user = new UserContext("tenant", "user", "User");
     private final DomainAgentRequest request = new DomainAgentRequest(user, "session", "run", "skill", "remote", "Q",
             List.of(), Map.of("agentId", "injected", "tenant", "untrusted"), RuntimeForwardHeaders.empty());
@@ -103,13 +107,13 @@ class WorkbenchAuthorizationBoundaryTest {
         var changes = mock(WorkbenchTaskStateChanges.class);
         var outputs = mock(WorkbenchTaskOutputs.class);
         var create = new WorkbenchTaskCreation(store, access, mock(WorkbenchTaskExtensions.class),
-                mock(WorkbenchTaskLedger.class), json, mock(UserNotificationPublisher.class));
+                mock(WorkbenchTaskLedger.class), json, notifications);
         var ingress = new WorkbenchTaskIngress(access, changes, outputs, new StaticListableBeanFactory()
                 .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
         assertThatThrownBy(() -> create.create(json.object())).hasMessage("TASK_RESOURCE_NOT_FOUND");
         assertThatThrownBy(() -> ingress.sync("T", json.object())).hasMessage("TASK_RESOURCE_NOT_FOUND");
         assertThat(access.issue(request)).isNull();
-        verifyNoInteractions(store, changes, outputs, port);
+        verifyNoInteractions(store, changes, outputs, port, notifications);
     }
 
     @Test
@@ -182,19 +186,19 @@ class WorkbenchAuthorizationBoundaryTest {
                 {"channel":"CHAT","appId":"app","appName":"App","requestId":"request","locale":"en","title":"Review",
                  "status":"PENDING","agentExecutionStatus":"IDLE","owner":{"id":"user","name":"User"},
                  "creator":{"type":"USER","id":"user","name":"User"},"responsibleAgent":{"id":"A","name":"Agent"},
-                 "executingAgents":[]}
+                 "participants":[{"id":"user","name":"User"},{"id":"reviewer","name":"Reviewer"}],"executingAgents":[]}
                 """);
         var store = mock(WorkbenchTaskRepository.class);
         var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
                 new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json), json,
-                mock(UserNotificationPublisher.class));
+                notifications);
         assertThatThrownBy(() -> create.create(body)).hasMessage("INVALID_sessionId");
         body.put("sessionId", "session");
         assertThatThrownBy(() -> create.create(body.deepCopy().put("channel", "AGENT"))).hasMessage("INVALID_sessionId");
         var wrongCreator = body.deepCopy();
         wrongCreator.withObject("/creator").put("id", "other-user");
         assertThatThrownBy(() -> create.create(wrongCreator)).hasMessage("TASK_ACCESS_DENIED");
-        verifyNoInteractions(store, port);
+        verifyNoInteractions(store, port, notifications);
 
         when(store.lockSourceSession(any())).thenReturn(user.tenantId());
         when(store.activeSourceRun(anyString())).thenReturn("active-run");
@@ -216,6 +220,7 @@ class WorkbenchAuthorizationBoundaryTest {
         assertThat(source.getValue()).containsEntry("task_id", taskId)
                 .containsEntry("tenant_id", user.tenantId()).containsEntry("user_id", "user")
                 .containsEntry("session_id", "session").containsEntry("relation_type", "SOURCE");
+        verifySourceSessionIsOnlySentToOwner(taskId);
         verifyNoInteractions(port);
     }
 
@@ -227,12 +232,12 @@ class WorkbenchAuthorizationBoundaryTest {
                 {"channel":"CHAT","appId":"app","appName":"App","requestId":"request","locale":"en","title":"Review",
                  "status":"PENDING","agentExecutionStatus":"IDLE","owner":{"id":"user","name":"User"},
                  "creator":{"type":"USER","id":"user","name":"User"},"responsibleAgent":{"id":"A","name":"Agent"},
-                 "executingAgents":[]}
+                 "participants":[{"id":"user","name":"User"},{"id":"reviewer","name":"Reviewer"}],"executingAgents":[]}
                 """).put("taskCreationContext", access.issue(request));
         var store = mock(WorkbenchTaskRepository.class);
         var signals = mock(WorkbenchTaskSignals.class);
         var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
-                new WorkbenchTaskLedger(store, signals, json), json, mock(UserNotificationPublisher.class));
+                new WorkbenchTaskLedger(store, signals, json), json, notifications);
         when(store.creationReceipt(any())).thenReturn(null);
         when(store.lockSourceSession(any())).thenReturn(user.tenantId());
         when(store.schema(any())).thenReturn(Map.of("schema_version", "1", "definition_json", "{}"));
@@ -244,7 +249,7 @@ class WorkbenchAuthorizationBoundaryTest {
                     assertThat(fault.status()).isEqualTo(403);
                     assertThat(fault.getMessage()).isEqualTo("TASK_ACCESS_DENIED");
                 });
-        verifyNoInteractions(store, signals);
+        verifyNoInteractions(store, signals, notifications);
         var accepted = create.create(body.deepCopy().put("tenantId", user.tenantId()));
         assertThat(accepted.created()).isTrue();
         String id = accepted.response().required("taskId").textValue();
@@ -255,6 +260,7 @@ class WorkbenchAuthorizationBoundaryTest {
         assertThat(newTask.getValue()).containsEntry("tenant_id", user.tenantId());
         verify(store).insertEvent(receipt.capture());
         verify(signals).changed(id, null);
+        verifySourceSessionIsOnlySentToOwner(id);
         when(store.creationReceipt(any())).thenReturn(receipt.getValue());
         clearInvocations(store, signals);
 
@@ -265,6 +271,15 @@ class WorkbenchAuthorizationBoundaryTest {
         assertThat(replay.created()).isFalse();
         assertThat(replay.response().required("taskId").textValue()).isEqualTo(id);
         verifyNoInteractions(signals);
+        verifyNoMoreInteractions(notifications);
+    }
+
+    private void verifySourceSessionIsOnlySentToOwner(String taskId) {
+        verify(notifications).publish(new UserNotificationRecipient(user.tenantId(), user.ownerUserId()),
+                new UserNotification("task.created", Map.of("taskId", taskId, "sessionId", "session")));
+        verify(notifications).publish(new UserNotificationRecipient(user.tenantId(), "reviewer"),
+                new UserNotification("task.created", Map.of("taskId", taskId)));
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test

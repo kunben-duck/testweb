@@ -129,6 +129,8 @@ x-websocket:
       $ref: '#/components/examples/WebSocketAsyncFinishedNotification'
     taskCreatedNotification:
       $ref: '#/components/examples/WebSocketTaskCreatedNotification'
+    chatTaskCreatedOwnerNotification:
+      $ref: '#/components/examples/WebSocketChatTaskCreatedOwnerNotification'
   scenarioGuide:
     connection: ../websocket-response-examples.md#s01
     domainAgent: ../websocket-response-examples.md#s02
@@ -2477,13 +2479,22 @@ components:
             runId: run_example
             status: COMPLETED
     WebSocketTaskCreatedNotification:
-      summary: 工作台首次建单已提交，负责人和初始参与人刷新任务列表
+      summary: 聊天建单的其他初始参与人，或非聊天建单的所有接收人
       value:
         type: notification
         notification:
           type: task.created
           data:
             taskId: task_example
+    WebSocketChatTaskCreatedOwnerNotification:
+      summary: 聊天建单的创建用户（任务负责人）收到平台来源会话 ID
+      value:
+        type: notification
+        notification:
+          type: task.created
+          data:
+            taskId: task_example
+            sessionId: session_source_example
     WebSocketSubscribeReply:
       summary: 订阅受理，不表示历史补发完成
       value:
@@ -5270,7 +5281,9 @@ components:
       description: |
         16KiB以内的best-effort用户级提示，不提供离线补发或Run序号。
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，
-        status为COMPLETED、FAILED或CANCELLED，超时为FAILED。task.created 的 data 仅含 taskId。前端忽略未来未知通知类型。
+        status为COMPLETED、FAILED或CANCELLED，超时为FAILED。task.created 的 data 包含 taskId。
+        CHAT 建单时仅发给创建用户（任务负责人）的 data 包含来源平台会话的 sessionId。
+        其他参与人及非 CHAT 建单的所有接收人的 data 均省略 sessionId。前端忽略未来未知通知类型。
       properties:
         type:
           type: string

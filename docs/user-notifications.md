@@ -90,6 +90,14 @@ DomainAgent 异步回调、Stop或Watchdog成功收口后：
 
 工作台任务首次创建并提交后，任务所属租户的负责人（`owner.id`）和初始参与人（`participants[].id`）可以收到建单通知。同一用户兼具两种身份时只发布一次，同一建单请求的幂等重试也只返回原回执。
 
+从聊天建单（`channel=CHAT`）时，任务负责人与创建用户是同一人。发给该用户的 `data.sessionId` 是发起建单的平台来源会话 ID，前端可用它将新任务关联到对应会话。
+
+```json
+{"type":"notification","notification":{"type":"task.created","data":{"taskId":"task_example","sessionId":"session_source_example"}}}
+```
+
+同一任务的其他初始参与人只收到 `taskId`。通过 `AGENT`、`SCHEDULED`、`EXTERNAL` 渠道建单时，所有接收人的消息也使用以下格式，省略 `sessionId` 字段。
+
 ```json
 {"type":"notification","notification":{"type":"task.created","data":{"taskId":"task_example"}}}
 ```

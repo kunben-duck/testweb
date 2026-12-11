@@ -98,19 +98,25 @@ public class WorkbenchTaskCreation {
             store.insertSource(link(task, source));
         }
         var result = finish(task, hash, source);
-        notifyCreated(task, body.path("participants"));
+        notifyCreated(task, body.path("participants"), source);
         return result;
     }
 
-    private void notifyCreated(Map<String, Object> task, JsonNode participants) {
+    private void notifyCreated(Map<String, Object> task, JsonNode participants, ChatSource source) {
+        String ownerId = (String) task.get("owner_id");
         var recipients = new LinkedHashSet<String>();
-        recipients.add((String) task.get("owner_id"));
+        recipients.add(ownerId);
         for (var participant : participants) {
             recipients.add(participant.path("id").textValue());
         }
         String tenantId = (String) task.get("tenant_id");
-        var notification = new UserNotification(TASK_CREATED, Map.of("taskId", task.get("task_id")));
+        String taskId = (String) task.get("task_id");
+        var taskNotification = new UserNotification(TASK_CREATED, Map.of("taskId", taskId));
         for (String userId : recipients) {
+            // The SOURCE session is private to the chat user who created the task.
+            var notification = source != null && userId.equals(ownerId)
+                    ? new UserNotification(TASK_CREATED, Map.of("taskId", taskId, "sessionId", source.sessionId()))
+                    : taskNotification;
             notifications.publish(new UserNotificationRecipient(tenantId, userId), notification);
         }
     }

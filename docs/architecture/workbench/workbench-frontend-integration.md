@@ -600,7 +600,15 @@
 {"id":"sub-wb-user","type":"subscribe-user-notifications"}
 ```
 
-首次建单事务提交后，服务向任务所属租户的负责人和初始参与人各发布一条实时提示，同一用户兼具两种身份时只发布一次。幂等重试只返回原建单回执。示例消息如下。
+首次建单事务提交后，服务向任务所属租户的负责人和初始参与人各发布一条实时提示，同一用户兼具两种身份时只发布一次。幂等重试只返回原建单回执。
+
+聊天建单（`channel=CHAT`）时，负责该任务的创建用户还会收到 `data.sessionId`，可用它关联发起建单的平台会话。
+
+```json
+{"type":"notification","notification":{"type":"task.created","data":{"taskId":"task_0123456789abcdef0123456789abcdef","sessionId":"session_source_example"}}}
+```
+
+其他初始参与人的消息只含 `taskId`。非聊天渠道建单时，所有接收人也只收到 `taskId`。
 
 ```json
 {"type":"notification","notification":{"type":"task.created","data":{"taskId":"task_0123456789abcdef0123456789abcdef"}}}
