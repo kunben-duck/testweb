@@ -8,6 +8,7 @@
 
 | 要做的事 | 入口 |
 |---|---|
+| 评审日历 POC（拟议，未上线） | [日历与日程设计](calendar-activity-task-design.md) · [前端创建与选择日历](前端日历对接指南.md) · [领域 Agent 批量登记日程](领域Agent日历日程与任务对接指南.md) |
 | 看职责、状态机、物理表与 67 项映射 | [详细设计与逐笔账本](workbench-task-redesign.md) · [原始字段说明（原文）](workbench-task-fields.md) · [生命周期](task-lifecycle.md) |
 | 产品建单、Agent 汇报变化与原始帧 | [两个机机接口：字段字典、枚举和逐场景请求/回执](domain-agent-machine-api.md) · [产品与 Agent 手册](workbench-agent-integration.md) · [Agent Swagger](../../openapi/workbench-agent-v1.json) |
 | 前端查任务、展开步骤、开私聊或请求控制 | [前端手册](workbench-frontend-integration.md) · [前端 Swagger](../../openapi/workbench-frontend-v1.json) · [总 Swagger](../../openapi/workbench-tasks-v1.json) |
