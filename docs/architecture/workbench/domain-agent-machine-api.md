@@ -41,8 +41,8 @@
 | channel | string | 是 | `EXTERNAL` 外部应用或人工在应用内发起；`AGENT` Agent 自主发起；`SCHEDULED` 定时触发；`CHAT` 在已有聊天 Run 中发起。 |
 | locale | string | 是 | `zh` 中文；`en` 英文。 |
 | appId / appName | id / string | 都是 | 归属应用的稳定 ID 和展示名（≤256）；不是租户、Agent 或多级分类。 |
-| owner | 身份对象 | 是 | 任务责任人。 |
-| creator | object | 是 | `type/id/name` 全必填。`PRODUCT` 表示产品，id 必须等于 appId；`USER` 表示用户。没有 `AGENT` 创建者类型，自主 Agent 建单也可用所属产品作为 creator。 |
+| owner | 身份对象 | 非 CHAT 必填 | 任务责任人。CHAT 可省略，使用来源会话用户。 |
+| creator | object | 非 CHAT 必填 | 显式传入时 `type/id/name` 全必填。`PRODUCT` 的 id 必须等于 appId；CHAT 只允许来源会话用户，类型为 `USER`。 |
 | responsibleAgent | 身份对象 | 是 | 整单责任 Agent，使用工作台业务 agentId，不是聊天 skillId。任务交接要用 `task.assigned`。 |
 | executingAgents | 身份对象数组 | 是 | 当前执行方；无人执行传 `[]`，不要省略。不是给各步骤授予执行权限。 |
 | title | string | 是 | 任务名，非空白，≤300。 |
@@ -182,7 +182,7 @@ HTTP 201：
 <a id="ex-tx16"></a>
 ### 2.3.4 CHAT：在已有对话中建单
 
-传 `creator.type=USER`，`creator.id` 和 `owner.id` 均填写来源会话所属用户。取 Agent 入参的 `chatSessionId` 作为建单的 `sessionId`。Agent 入参的 `sessionId` 用于领域侧会话续接，可能与平台会话 ID 不同。服务在同一事务内建单并绑定来源会话。
+取 Agent 入参的 `chatSessionId` 作为建单的 `sessionId`，而非领域侧续接会话 ID。可同时省略 owner 和 creator，服务端用来源会话用户 ID 作为两者的身份及显示名。只提供一项时缺省项复用其显示名；显式传入的 ID 必须匹配会话用户，creator.type 须为 USER。使用旧签名凭据时同样允许省略。幂等重试保留首次提交的字段。
 
 请求：
 

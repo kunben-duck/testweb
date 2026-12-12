@@ -44,10 +44,10 @@ public interface WorkbenchTaskRepository {
      */
     int audit(Map<String, Object> args);
 
-    /** 锁定未删除且归属一致的来源会话，返回该会话的租户。
+    /** 锁定未删除的来源会话，核对已提供的归属并返回租户和用户。
      * @param args 本操作的可信关联键及行字段
      */
-    String lockSourceSession(Map<String, Object> args);
+    Map<String, Object> lockSourceSession(Map<String, Object> args);
 
     /** 校验来源会话未被占用。
      * @param args 本操作的可信关联键及行字段

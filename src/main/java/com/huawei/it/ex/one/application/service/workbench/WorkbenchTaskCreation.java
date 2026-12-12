@@ -72,7 +72,7 @@ public class WorkbenchTaskCreation {
             var link = link(task, source);
             // Direct callers already locked the session to obtain the tenant.
             if (source.signedClaims() != null) {
-                lockSourceTenant(link);
+                requireSourceSession(link);
                 prior = store.creationReceipt(task);
                 if (prior != null) return replay(prior, hash, source);
             }
@@ -127,8 +127,7 @@ public class WorkbenchTaskCreation {
             throw WorkbenchTaskJson.bad("TENANT_ID");
         }
         if (source != null) {
-            String tenant = source.signedClaims() == null ? lockSourceTenant(link(task, source))
-                    : source.signedClaims().get("tenant").textValue();
+            String tenant = resolveChatIdentity(task, source);
             if (supplied != null && !supplied.equals(tenant)) throw WorkbenchTaskJson.denied();
             return tenant;
         }
@@ -139,9 +138,28 @@ public class WorkbenchTaskCreation {
         return tenants.getFirst();
     }
 
-    private String lockSourceTenant(Map<String, Object> link) {
-        String tenant = store.lockSourceSession(link);
-        if (tenant == null) throw WorkbenchTaskJson.missing();
+    private Map<String, Object> requireSourceSession(Map<String, Object> link) {
+        var session = store.lockSourceSession(link);
+        if (session == null) throw WorkbenchTaskJson.missing();
+        return session;
+    }
+
+    private String resolveChatIdentity(Map<String, Object> task, ChatSource source) {
+        String tenant;
+        String user;
+        if (source.signedClaims() == null) {
+            var session = requireSourceSession(link(task, source));
+            tenant = (String) session.get("tenant_id");
+            user = (String) session.get("user_id");
+        } else {
+            tenant = source.signedClaims().required("tenant").textValue();
+            user = source.signedClaims().required("user").textValue();
+        }
+        task.put("owner_id", user);
+        task.put("creator_id", user);
+        task.put("creator_type", "USER");
+        task.putIfAbsent("owner_name", task.getOrDefault("creator_name", user));
+        task.putIfAbsent("creator_name", task.get("owner_name"));
         return tenant;
     }
 
@@ -164,23 +182,26 @@ public class WorkbenchTaskCreation {
         WorkbenchTaskJson.text(body, "title", 300);
         WorkbenchTaskJson.text(body, "agentExecutionStatus", 128);
         WorkbenchTaskJson.text(body, "status", 32);
-        if (!body.has("owner")) throw WorkbenchTaskJson.bad("owner");
+        boolean chat = "CHAT".equals(channel);
+        if (!chat && !body.has("owner")) throw WorkbenchTaskJson.bad("owner");
         WorkbenchTaskJson.items(body, "executingAgents", 128);
         WorkbenchSnapshotFields.patchTask(row, body);
         WorkbenchSnapshotFields.transition(row, body, false, now, false);
         WorkbenchSnapshotFields.identity(row, body.path("responsibleAgent"), "responsible_agent");
-        JsonNode creator = body.path("creator");
-        WorkbenchTaskJson.only(creator, Set.of("type", "id", "name"));
-        row.put("creator_type", WorkbenchTaskJson.text(creator, "type", 32));
-        row.put("creator_id", WorkbenchTaskJson.id(creator, "id"));
-        row.put("creator_name", WorkbenchTaskJson.text(creator, "name", 256));
+        if (!chat || body.has("creator")) {
+            JsonNode creator = body.path("creator");
+            WorkbenchTaskJson.only(creator, Set.of("type", "id", "name"));
+            row.put("creator_type", WorkbenchTaskJson.text(creator, "type", 32));
+            row.put("creator_id", WorkbenchTaskJson.id(creator, "id"));
+            row.put("creator_name", WorkbenchTaskJson.text(creator, "name", 256));
+        }
         return row;
     }
 
     private ChatSource chatSource(ObjectNode body, Map<String, Object> task) {
         if ("PRODUCT".equals(task.get("creator_type"))) {
             if (!task.get("app_id").equals(task.get("creator_id"))) throw WorkbenchTaskJson.denied();
-        } else if (!"USER".equals(task.get("creator_type"))) {
+        } else if (body.has("creator") && !"USER".equals(task.get("creator_type"))) {
             throw WorkbenchTaskJson.bad("creator");
         }
         if (!"CHAT".equals(task.get("channel"))) {
@@ -190,14 +211,16 @@ public class WorkbenchTaskCreation {
             }
             return null;
         }
-        if (!"USER".equals(task.get("creator_type")) || !task.get("owner_id").equals(task.get("creator_id"))) {
+        Object expectedUser = task.getOrDefault("owner_id", task.get("creator_id"));
+        if (body.has("creator") && (!"USER".equals(task.get("creator_type"))
+                || !task.get("creator_id").equals(expectedUser))) {
             throw WorkbenchTaskJson.denied();
         }
         if (body.has("sessionId") || !body.has("taskCreationContext")) {
             return new ChatSource(WorkbenchTaskJson.id(body, "sessionId"), null);
         }
         var claims = access.verify(WorkbenchTaskJson.text(body, "taskCreationContext", 4096), (String) task.get("app_id"),
-                (String) task.get("responsible_agent_id"), (String) task.get("owner_id"));
+                (String) task.get("responsible_agent_id"), (String) expectedUser);
         return new ChatSource(claims.get("session").textValue(), claims);
     }
 
@@ -218,7 +241,8 @@ public class WorkbenchTaskCreation {
     }
 
     private Map<String, Object> link(Map<String, Object> row, ChatSource source) {
-        return args("task_id", row.get("task_id"), "tenant_id", row.get("tenant_id"), "user_id", row.get("owner_id"),
+        return args("task_id", row.get("task_id"), "tenant_id", row.get("tenant_id"),
+                "user_id", row.getOrDefault("owner_id", row.get("creator_id")),
                 "session_id", source.sessionId(), "relation_type", "SOURCE", "open_request_id",
                 row.get("create_request_id"), "creation_date", row.get("creation_date"), "last_update_date",
                 row.get("creation_date"));

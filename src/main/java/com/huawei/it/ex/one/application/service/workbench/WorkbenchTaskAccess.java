@@ -74,7 +74,8 @@ public class WorkbenchTaskAccess {
         if (c.path("expires").asLong() <= Instant.now().getEpochSecond() || !present(c.path("run").textValue())
                 || !present(c.path("session").textValue())) throw WorkbenchTaskJson.denied();
         String tenant = c.path("tenant").textValue();
-        if (!validTenant(tenant) || !user.equals(c.path("user").textValue())
+        String signedUser = c.path("user").textValue();
+        if (!validTenant(tenant) || !present(signedUser) || (user != null && !user.equals(signedUser))
                 || !agent.equals(c.path("agent").textValue())) throw WorkbenchTaskJson.denied();
         String skill = skills.skill(tenant, agent);
         if (skill == null || !skill.equals(c.path("skillId").textValue())) throw WorkbenchTaskJson.denied();

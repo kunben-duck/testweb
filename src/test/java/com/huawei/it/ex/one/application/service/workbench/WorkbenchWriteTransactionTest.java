@@ -7,6 +7,7 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -138,6 +140,28 @@ class WorkbenchWriteTransactionTest {
                 .hasMessage("SESSION_ALREADY_LINKED");
     }
 
+    @ParameterizedTest
+    @CsvSource({"sessionId,false,false", "sessionId,true,false", "sessionId,false,true",
+            "taskCreationContext,false,false", "taskCreationContext,true,false", "taskCreationContext,false,true"})
+    void chatCanOmitEitherIdentity(String source, boolean owner, boolean creator) {
+        String session = uuid();
+        jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES (?,'demo','owner','ACTIVE')", session);
+        var body = chatBody(uuid()).put(source, session);
+        if (!owner) body.remove("owner");
+        if (!creator) body.remove("creator");
+        var first = tx(s -> services(s).creation.create(body));
+        String taskId = first.response().required("taskId").asText();
+        String name = owner || creator ? "Owner" : "owner";
+        assertThat(jdbc.queryForMap("SELECT owner_id,owner_name,creator_type,creator_id,creator_name "
+                        + "FROM fin_ex_wb_task_t WHERE task_id=?", taskId))
+                .containsEntry("owner_id", "owner").containsEntry("owner_name", name)
+                .containsEntry("creator_type", "USER").containsEntry("creator_id", "owner").containsEntry("creator_name", name);
+        assertThat(value("SELECT user_id FROM fin_ex_wb_task_session_t WHERE task_id=?", taskId)).isEqualTo("owner");
+        var retry = tx(s -> services(s).creation.create(body));
+        assertThat(retry.created()).isFalse();
+        assertThat(retry.response()).isEqualTo(first.response());
+    }
+
     @Test
     void directChatCreateRejectsMissingDeletedForeignOrTenantMismatchedSourcesWithoutWritingATask() {
         String request = uuid();
@@ -146,6 +170,12 @@ class WorkbenchWriteTransactionTest {
         assertThatThrownBy(() -> tx(s -> services(s).creation.create(body))).hasMessage("TASK_RESOURCE_NOT_FOUND");
         jdbc.update("INSERT INTO fin_ex_chat_session_t(id,tenant_id,user_id,status) VALUES (?,'session-tenant','other','ACTIVE')", session);
         assertThatThrownBy(() -> tx(s -> services(s).creation.create(body))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        for (String omitted : List.of("owner", "creator")) {
+            var partial = body.deepCopy();
+            partial.remove(omitted);
+            assertThatThrownBy(() -> tx(s -> services(s).creation.create(partial))).hasMessage("TASK_RESOURCE_NOT_FOUND");
+        }
+        body.remove(List.of("owner", "creator"));
         jdbc.update("UPDATE fin_ex_chat_session_t SET user_id='owner',status='DELETED' WHERE id=?", session);
         assertThatThrownBy(() -> tx(s -> services(s).creation.create(body))).hasMessage("TASK_RESOURCE_NOT_FOUND");
         jdbc.update("UPDATE fin_ex_chat_session_t SET status='ACTIVE' WHERE id=?", session);
@@ -533,7 +563,7 @@ class WorkbenchWriteTransactionTest {
         var access = mock(WorkbenchTaskAccess.class);
         when(access.enabled()).thenReturn(true);
         // The race starts after successful identity verification; do not simulate authentication over the network.
-        when(access.verify(anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> json.object()
+        when(access.verify(anyString(), anyString(), anyString(), nullable(String.class))).thenAnswer(i -> json.object()
                 .put("tenant", "demo").put("session", i.<String>getArgument(0)).put("run", "run")
                 .put("user", "owner").put("agent", "lead").put("skillId", "skill"));
         return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json,

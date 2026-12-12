@@ -23,7 +23,7 @@
 
 ### 请求字段
 
-`POST /v1/internal/tasks` 接收 12 个各渠道共用的必填字段。独立渠道通常另传 `tenantId`，CHAT 渠道另传 `sessionId`。
+`POST /v1/internal/tasks` 的独立渠道需要下列 12 个字段，通常另传 `tenantId`；CHAT 渠道另传来源 `sessionId`，下表中的 `owner` 和 `creator` 可分别省略。
 
 | 必填字段 | 类型 | 用途与约束 |
 | --- | --- | --- |
@@ -32,8 +32,8 @@
 | `locale` | string | `zh` 或 `en`。 |
 | `appId`、`appName` | string | 所属应用的稳定标识与显示名。显示名非空白，最多 256 个字符。 |
 | `title` | string | 任务名称，非空白，最多 300 个字符。 |
-| `owner` | object | 任务责任用户，填写其 `id`、`name`。 |
-| `creator` | object | 填 `type`、`id`、`name`。产品创建时 `type="PRODUCT"` 且 `id=appId`；用户创建时 `type="USER"`。 |
+| `owner` | object | 任务责任用户，填写其 `id`、`name`；CHAT 可省略。 |
+| `creator` | object | 填 `type`、`id`、`name`；CHAT 可省略。产品创建时 `type="PRODUCT"` 且 `id=appId`；用户创建时 `type="USER"`。 |
 | `responsibleAgent` | object | 唯一任务主责 Agent，填写工作台业务 Agent 的 `id`、`name`。 |
 | `executingAgents` | array | 任务级当前执行方。无人执行时填 `[]`。某一步的执行资格单独由该步骤的 `executingAgents` 授予。 |
 | `status` | string | 建单固定 `PENDING`。实际启动后用状态批上报 `RUNNING`。 |
@@ -70,7 +70,7 @@
 
 ### A　领域 Agent 最小建单
 
-本例提交 12 个共用必填字段和独立建单的 `tenantId`，省略扩展字段。任务建成后，再按需要创建分组和步骤。
+本例提交独立渠道的 12 个必填字段和 `tenantId`，省略扩展字段。任务建成后，再按需要创建分组和步骤。
 
 请求　`POST /v1/internal/tasks`
 
@@ -809,7 +809,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 
 ### 5.1　从已有对话创建任务
 
-用户 `u-lin` 在已有对话中请求创建任务。Agent 读取 ChatService 调用请求顶层的 `chatSessionId`，原样赋给建单请求的 `sessionId`。调用请求中另一个字段 `sessionId` 用于领域 Agent 自身的对话续接，值可能与平台会话 ID 不同。本例由平台会话确定租户，`creator.type` 填 `USER`，`creator.id` 和 `owner.id` 都填该会话的用户。
+用户 `u-lin` 在已有对话中请求创建任务。Agent 将聊天请求的 `chatSessionId` 原样填入建单的 `sessionId`，不要使用领域侧续接会话 ID。以下示例省略 owner 和 creator，服务端从来源会话取得租户及用户，两者的显示名均为用户 ID。只提交其中一个时复用经校验的显示名。旧签名凭据建单也支持省略；重试须保持首次请求的字段。
 
 **请求**　`POST /v1/internal/tasks`
 
@@ -821,8 +821,6 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
   "appId": "finance",
   "appName": "财经工作台",
   "title": "十二月月结差异复核",
-  "owner": {"id": "u-lin", "name": "林会计"},
-  "creator": {"type": "USER", "id": "u-lin", "name": "林会计"},
   "responsibleAgent": {"id": "close-lead", "name": "月结主责"},
   "executingAgents": [],
   "status": "PENDING",
@@ -961,7 +959,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 渠道、语言与初态 | 按第 2 节提交必填字段。渠道、语言或业务执行状态格式错误分别返回 `400 INVALID_channel`、`INVALID_locale`、`INVALID_agentExecutionStatus`。业务状态拼写错误返回 `400 INVALID_status`；合法枚举用于建单时仅接受 `PENDING`，例如直接传 `RUNNING` 返回 `400 INVALID_INITIAL_STATUS`。 |
 | 创建者与租户 | `creator.type` 限 `PRODUCT` 或 `USER`，其他值返回 `400 INVALID_creator`。`PRODUCT` 的 `creator.id` 须等于 `appId`，误填租户 ID 会返回 `403 TASK_ACCESS_DENIED`。独立渠道显式传 SDK 的 `tenantId`；值无效或省略后按应用查不到租户返回 `400 INVALID_TENANT_ID`，查到多个不同租户返回 `409 APP_TENANT_AMBIGUOUS`。 |
 | CHAT 建单参数 | 仅 CHAT 接收 `sessionId` 和兼容字段 `taskCreationContext`。同时提交时以 `sessionId` 为准。两者均未提交或会话 ID 格式有误返回 `400 INVALID_sessionId`。仅提交旧凭据时仍校验签名、有效期、应用、用户和 Agent/Skill 绑定。 |
-| CHAT 来源会话 | `creator.type` 必须为 `USER`，`creator.id` 与 `owner.id` 相同。该用户下找不到有效会话返回 `404 TASK_RESOURCE_NOT_FOUND`。显式租户与会话租户不符返回 `403 TASK_ACCESS_DENIED`。另一建单请求重复绑定同一会话返回 `409 SESSION_ALREADY_LINKED`。 |
+| CHAT 来源会话 | 显式提供 owner 或 creator 时，其 ID 必须匹配会话用户；Creator 类型只能是 USER。会话不存在、已删除或不属于所填用户时返回 `404 TASK_RESOURCE_NOT_FOUND`。显式租户与会话租户不符返回 `403 TASK_ACCESS_DENIED`。另一建单请求重复绑定同一会话返回 `409 SESSION_ALREADY_LINKED`。 |
 | 扩展字段 | `extensions` 可省略或填 `{}`。传入时须为对象，最多 64 个键，类型或数量超限可返回 `400 INVALID_extensions`。无对应字典返回 `400 INVALID_SCHEMA_REQUIRED`，键未登记返回 `400 INVALID_UNREGISTERED_FIELD`。已登记键可传 null。TEXT 须为至多 300 个码点的字符串，NUMBER 为 JSON 数值，BOOLEAN 为 JSON 布尔值，TIME 为可解析的时间点（如 `2026-12-07T01:20:00Z`）。字典的类型定义本身不受支持时返回 `400 INVALID_extensionType`；字段值类型不符分别返回 `400 INVALID_extensionText`、`INVALID_extensionNumber`、`INVALID_extensionBoolean`、`INVALID_extensionTime`。 |
 | 计划时间与幂等 | `plannedStart`、`plannedEnd` 可独立省略或传 null。格式或日期错误返回 `400 INVALID_PLAN_TIME`；合并已有值后开始晚于结束返回 `400 INVALID_PLAN_INTERVAL`。同一租户、应用、`requestId` 的内容须一致，重试返回原建单回执和 HTTP 200；键已接受又改变内容，返回 `409 CREATE_KEY_CONFLICT`。 |
 

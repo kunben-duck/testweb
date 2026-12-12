@@ -87,10 +87,11 @@
             #{detail_json}, #{creation_date}, #{last_update_date})
     </insert>
 
-    <!-- 锁定用户的来源会话并读取租户。旧签名凭证的租户参与查询。 -->
-    <select id="lockSourceSession" resultType="string" flushCache="true" useCache="false">
-        SELECT tenant_id FROM fin_ex_chat_session_t
-        WHERE id=#{session_id} AND user_id=#{user_id} AND status!='DELETED'
+    <!-- 锁定未删除的来源会话并读取租户、用户。入参：session_id；若已提供 user_id 或签名租户 tenant_id，必须匹配。 -->
+    <select id="lockSourceSession" resultType="map" flushCache="true" useCache="false">
+        SELECT tenant_id,user_id FROM fin_ex_chat_session_t
+        WHERE id=#{session_id} AND status!='DELETED'
+        <if test="user_id != null">AND user_id=#{user_id}</if>
         <if test="tenant_id != null">AND tenant_id=#{tenant_id}</if>
         FOR UPDATE
     </select>

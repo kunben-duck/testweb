@@ -50,6 +50,13 @@ def validate_identity(spec, route, op):
         validator = OAS30WriteValidator(local_schema(spec, request["schema"]))
         validator.validate({**base, "taskCreationContext": "legacy-token"})
         validator.validate({**chat, "taskCreationContext": "unused-token"})
+        for keys in ({"owner"}, {"creator"}, {"owner", "creator"}):
+            partial = {k: v for k, v in chat.items() if k not in keys}
+            validator.validate(partial)
+            partial.pop("sessionId")
+            validator.validate({**partial, "taskCreationContext": "legacy-token"})
+            for channel in ("EXTERNAL", "AGENT", "SCHEDULED"):
+                assert not validator.is_valid({**partial, "channel": channel})
         for invalid in (base, {**chat, "sessionId": ""}, {**chat, "sessionId": "bad id"},
                         {**chat, "creator": {**chat["creator"], "type": "PRODUCT"}},
                         {**chat, "channel": "AGENT"}, {**base, "channel": "AGENT", "taskCreationContext": "token"}):

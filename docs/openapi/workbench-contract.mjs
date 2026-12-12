@@ -94,7 +94,8 @@ const schema = {
   Create: one(obj({ ...create, channel: enums('EXTERNAL','AGENT','SCHEDULED') }, createRequired),
     { ...obj({ ...create, channel: enums('CHAT'), creator:obj({...creator.properties,type:enums('USER')}),
         sessionId:{...id,description:'来源平台会话 ID，取 ChatService 发给 Agent 的 chatSessionId。'},
-        taskCreationContext:{deprecated:true,description:'兼容旧请求。提供 sessionId 时忽略此字段。'} }, createRequired),
+        taskCreationContext:{deprecated:true,description:'兼容旧请求。提供 sessionId 时忽略此字段。'} },
+        createRequired.filter(key => !['owner','creator'].includes(key))),
       anyOf:[{required:['sessionId']}, {required:['taskCreationContext'],properties:{taskCreationContext:{...text,maxLength:4096}}}] }),
   CreateAck: obj({taskId:id, status:enums('PENDING'), taskVersion:positive, assignmentVersion:positive, feedSeq:positive, referenceToken:{...text,description:'CHAT 来源任务的短期展示凭据。按会话建单时，平台须已配置签名密钥，且建单时来源会话正在执行的 Run 在返回回执时仍活跃。'}},
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
@@ -189,7 +190,7 @@ const [waitWithCards, waitWithCardsAck, addWaitCard, addWaitCardAck] = blocks(se
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
-operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。creator.type 为 USER，owner.id 和 creator.id 填会话用户。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。',[],
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。owner 和 creator 均可省略，由来源会话用户确定。显式提交须匹配该用户，creator.type 为 USER；只填一项时复用其显示名，都不填时以用户 ID 展示。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。',[],
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
     400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
     409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);

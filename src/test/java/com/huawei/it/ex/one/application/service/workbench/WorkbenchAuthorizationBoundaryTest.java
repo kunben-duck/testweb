@@ -200,7 +200,9 @@ class WorkbenchAuthorizationBoundaryTest {
         assertThatThrownBy(() -> create.create(wrongCreator)).hasMessage("TASK_ACCESS_DENIED");
         verifyNoInteractions(store, port, notifications);
 
-        when(store.lockSourceSession(any())).thenReturn(user.tenantId());
+        when(store.creationReceipt(any())).thenReturn(null);
+        when(store.schema(any())).thenReturn(null);
+        when(store.lockSourceSession(any())).thenReturn(Map.of("tenant_id", user.tenantId(), "user_id", "user"));
         when(store.activeSourceRun(anyString())).thenReturn("active-run");
         when(store.insertTask(any())).thenReturn(1);
         var result = create.create(body);
@@ -239,7 +241,7 @@ class WorkbenchAuthorizationBoundaryTest {
         var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
                 new WorkbenchTaskLedger(store, signals, json), json, notifications);
         when(store.creationReceipt(any())).thenReturn(null);
-        when(store.lockSourceSession(any())).thenReturn(user.tenantId());
+        when(store.lockSourceSession(any())).thenReturn(Map.of("tenant_id", user.tenantId(), "user_id", "user"));
         when(store.schema(any())).thenReturn(Map.of("schema_version", "1", "definition_json", "{}"));
         when(store.insertTask(any())).thenReturn(1);
 
@@ -250,6 +252,7 @@ class WorkbenchAuthorizationBoundaryTest {
                     assertThat(fault.getMessage()).isEqualTo("TASK_ACCESS_DENIED");
                 });
         verifyNoInteractions(store, signals, notifications);
+        body.remove(List.of("owner", "creator"));
         var accepted = create.create(body.deepCopy().put("tenantId", user.tenantId()));
         assertThat(accepted.created()).isTrue();
         String id = accepted.response().required("taskId").textValue();
@@ -257,7 +260,9 @@ class WorkbenchAuthorizationBoundaryTest {
         ArgumentCaptor<Map<String, Object>> receipt = ArgumentCaptor.captor();
         ArgumentCaptor<Map<String, Object>> newTask = ArgumentCaptor.captor();
         verify(store).insertTask(newTask.capture());
-        assertThat(newTask.getValue()).containsEntry("tenant_id", user.tenantId());
+        assertThat(newTask.getValue()).containsEntry("tenant_id", user.tenantId())
+                .containsEntry("owner_id", "user").containsEntry("creator_id", "user")
+                .containsEntry("owner_name", "user").containsEntry("creator_name", "user");
         verify(store).insertEvent(receipt.capture());
         verify(signals).changed(id, null);
         verifySourceSessionIsOnlySentToOwner(id);

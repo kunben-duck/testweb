@@ -25,8 +25,8 @@
 | requestId、channel、locale（string） | 必填；requestId 是租户和应用范围内的稳定建单号；channel 为 EXTERNAL/AGENT/SCHEDULED/CHAT；locale 为 zh/en |
 | tenantId（顶层 string） | 独立建单传企业 SDK 使用的原始 Unicode 字符串，非空白，最多 128 个 Unicode 码点，不含 NUL（U+0000）或未配对的代理码元。兼容旧请求和 CHAT 的规则见上文。 |
 | appId、appName（顶层 string） | 均必填。appId 与 tenantId 共同确定应用和建单幂等范围。appName 用于展示。 |
-| owner、responsibleAgent（{id,name}） | 必填；分别指定任务责任用户和初始主责 Agent |
-| creator（{type,id,name}）、title、status、agentExecutionStatus | 必填；创建者是产品或用户；PRODUCT 的 id 与 appId 一致，CHAT 须为 USER，creator 和 owner 均与来源会话用户一致；任务名称 ≤300 字，初态 PENDING；机机状态按产品登记字典，不对前端展示 |
+| owner、responsibleAgent（{id,name}） | 主责 Agent 必填。CHAT 的 owner 可省略，使用来源会话用户；其他渠道必填。 |
+| creator（{type,id,name}）、title、status、agentExecutionStatus | CHAT 的 creator 可省略，默认为来源会话用户、类型 USER。显式填 owner 或 creator 时须匹配该用户；缺一项复用另一项的显示名，两项均缺时用用户 ID 展示。其他渠道 creator 必填；PRODUCT 的 id 与 appId 一致。其余三项各渠道均必填：任务名称 ≤300 字，初态 PENDING，机机状态按产品定义。 |
 | executingAgents（对象数组） | 必传，允许 []；参与人 participants、协作 collaboratingAgents、recommendedSkills 同为 {id,name} 数组但可省略 |
 | businessCode、tags、description、statusDescription、progressSummary | 可选；分别为业务编码、标签字符串数组、描述、状态说明和进展简述；描述/进展简述 ≤1000 字 |
 | plannedStart、plannedEnd（string） | 分别可选；任务和步骤均使用北京时间的分钟字符串，例如 `2026-11-30T09:03`。不另传精度、时区或偏移量 |

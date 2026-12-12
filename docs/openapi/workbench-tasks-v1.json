@@ -199,7 +199,7 @@
         ],
         "operationId": "createWorkbenchTask",
         "summary": "创建任务",
-        "description": "CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。creator.type 为 USER，owner.id 和 creator.id 填会话用户。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。",
+        "description": "CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。owner 和 creator 均可省略，由来源会话用户确定。显式提交须匹配该用户，creator.type 为 USER；只填一项时复用其显示名，都不填时以用户 ID 展示。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。",
         "x-enterprise-authentication": "企业网关负责调用方鉴权。若限定调用方可代表的应用，在网关配置允许的 appId。CHAT 建单核对来源会话与用户归属，同步时校验业务指派和版本。",
         "requestBody": {
           "required": true,
@@ -3239,9 +3239,7 @@
               "locale",
               "appId",
               "appName",
-              "owner",
               "responsibleAgent",
-              "creator",
               "title",
               "status",
               "agentExecutionStatus",
