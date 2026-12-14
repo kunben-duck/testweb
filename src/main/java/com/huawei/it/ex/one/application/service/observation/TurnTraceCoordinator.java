@@ -160,11 +160,11 @@ public final class TurnTraceCoordinator {
             TurnTraceContext context = context(run.id());
             if (context == null) {
                 context = ObservationMetadata.read(run.metadata(), run.tenantId(), run.userId());
-                if (context == null && legacyStop) {
-                    context = legacyStopContext(run);
-                    if (context == null) { return null; }
-                    publish(context, snapshot(context, "STARTED", 0, null, null));
-                }
+            }
+            if (context == null && legacyStop) {
+                context = legacyStopContext(run);
+                if (context == null) { return null; }
+                publish(context, snapshot(context, "STARTED", 0, null, null));
             }
             return context;
         } catch (RuntimeException ignored) { diagnostics.dropped("restore"); return null; }
