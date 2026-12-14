@@ -33,12 +33,12 @@ public class WorkbenchCalendarChatAdmission {
     @Transactional(timeoutString = "${financeex.chat-run.external-terminal-transaction-timeout-seconds:10}")
     public Started admit(WorkbenchCalendarInvocation invocation, String runId) {
         var claim = invocation.claim();
-        if (!invocation.grant().permits(claim) || !"READY".equals(mapper.eligibility(claim))) {
-            throw new IllegalStateException("Calendar admission is no longer authorized");
+        if (!"READY".equals(mapper.eligibility(claim))) {
+            throw new IllegalStateException("Calendar claim is no longer eligible");
         }
         ChatSession session = sessions.loadOrCreate(claim.command(null));
         ChatCommand command = claim.command(session.id());
-        var result = admission.commitDirectDomainAgent(invocation.grant().user(), command, session, runId, List.of());
+        var result = admission.commitDirectDomainAgent(invocation.user(), command, session, runId, List.of());
         if (mapper.attach(claim, session.id(), runId) != 1) {
             // A competing owner, deadline, or committed task won. Roll back even the new session.
             throw new IllegalStateException("Lost calendar admission fence");

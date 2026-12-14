@@ -13,9 +13,12 @@ import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.service.calendar.ScheduledActivityStore.Candidate;
 import com.huawei.it.ex.one.application.service.calendar.ScheduledActivityStore.Due;
 import com.huawei.it.ex.one.application.service.calendar.ScheduledActivityStore.Stop;
+import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Claim;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Result;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -99,8 +102,56 @@ class WorkbenchCalendarSchedulerTest {
         verify(store, times(4)).stop(captor.capture());
         assertThat(captor.getAllValues()).extracting(Stop::status)
                 .containsExactly("FAILED", "MISSED", "VERIFYING", "FAILED");
+        assertThat(captor.getAllValues().getFirst().error()).isEqualTo("MISSING_DISPATCH_SKILL");
         verifyNoInteractions(chat);
         verify(store, never()).acquire(any());
+    }
+
+    @Test
+    void missingArrangerCannotAcquireOrStartAChat() {
+        enable();
+        when(store.scan(32)).thenReturn(List.of(key));
+        when(store.lockDue(key)).thenReturn(new Due("PENDING", now, null, "agent", null, "query", "source",
+                null, false, 0, 0, now));
+        scheduler.runBatch();
+        verify(store).stop(new Stop(key, "FAILED", "INVALID_DISPATCH_SNAPSHOT"));
+        verify(store, never()).acquire(any());
+        verifyNoInteractions(chat);
+    }
+
+    @Test
+    void tenantMappingTakesPrecedenceAndRoutesTheExactQuestionDirectlyToTheSkill() {
+        enable();
+        workbench.setAgentSkillMappings(Map.of("t", Map.of("agent", "mapped")));
+        when(store.scan(32)).thenReturn(List.of(key));
+        when(store.lockDue(key)).thenReturn(due("PENDING", null, "source", false, now, 0));
+        when(store.acquire(any())).thenReturn(1);
+        when(chat.dispatch(any())).thenReturn(Result.ADMITTED);
+        scheduler.runBatch();
+        var captured = ArgumentCaptor.forClass(Claim.class);
+        verify(chat).dispatch(captured.capture());
+        var claim = captured.getValue();
+        var command = claim.command(null);
+        assertThat(command.targetType()).isEqualTo("DOMAIN_AGENT");
+        assertThat(command.targetId()).isEqualTo("mapped");
+        assertThat(command.commandId()).isEqualTo(claim.triggerId());
+        assertThat(command.userId()).isEqualTo("arranger");
+        assertThat(command.message()).isEqualTo("  original query  ");
+        verify(store).finish(new ScheduledActivityStore.Completion(claim, "DISPATCHING", null,
+                config.getResultTimeout().toMillis()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Result.class, names = {"CHAT_ACCESS_DENIED", "HISTORY_REQUIRED"})
+    void definiteAdmissionFailureKeepsItsCauseAndDoesNotRetry(Result result) {
+        enable();
+        when(store.scan(32)).thenReturn(List.of(key));
+        when(store.lockDue(key)).thenReturn(due("PENDING", null, "source", false, now, 0));
+        when(store.acquire(any())).thenReturn(1);
+        when(chat.dispatch(any())).thenReturn(result);
+        scheduler.runBatch();
+        verify(store).finish(argThat(c -> "FAILED".equals(c.status()) && result.name().equals(c.error())
+                && c.waitMillis() == 0));
     }
 
     @Test
@@ -135,7 +186,7 @@ class WorkbenchCalendarSchedulerTest {
     }
 
     private Due due(String status, String trigger, String skill, boolean evidence, Instant at, int attempts) {
-        return new Due(status, at, trigger, "agent", "arranger", "ref", "  original query  ",
+        return new Due(status, at, trigger, "agent", "arranger", "  original query  ",
                 skill, skill, evidence, attempts, attempts, now);
     }
 

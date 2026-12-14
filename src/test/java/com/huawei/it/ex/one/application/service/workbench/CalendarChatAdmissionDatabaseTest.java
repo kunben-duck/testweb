@@ -14,7 +14,6 @@ import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatAd
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Claim;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Result;
-import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarDelegationPort;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarInvocation;
 import com.huawei.it.ex.one.application.service.chat.ChatRunAdmissionCommitService;
 import com.huawei.it.ex.one.application.service.chat.SessionApplicationService;
@@ -74,18 +73,11 @@ class CalendarChatAdmissionDatabaseTest {
             var chat = mock(WorkbenchCalendarChatLauncher.class);
             var bothInserted = new CountDownLatch(2);
             stubChatWrites(jdbc, sessions, admission, bothInserted);
-            var exchanged = new AtomicInteger();
-            WorkbenchCalendarDelegationPort broker = c -> {
-                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-                exchanged.incrementAndGet();
-                return new WorkbenchCalendarDelegationPort.Grant(new UserContext("t", "u", "user"), "app", "skill",
-                        WorkbenchCalendarDelegationPort.PURPOSE, true, true, true, Instant.now().plusSeconds(90), "token");
-            };
             TestPropertyValues.of("financeex.workbench.enabled=true", "financeex.workbench.calendar.enabled=true",
                     "financeex.memory.short-term.storage.database-required=true").applyTo(app);
             var beans = app.getBeanFactory();
             beans.registerSingleton("transactionManager", new DataSourceTransactionManager(db.dataSource));
-            for (var bean : List.of(mapper, broker, permissions, sessions, admission, chat)) {
+            for (var bean : List.of(mapper, permissions, sessions, admission, chat)) {
                 beans.registerSingleton("test_" + System.identityHashCode(bean), bean);
             }
             app.register(Transactions.class, WorkbenchCalendarChatAdmission.class, WorkbenchCalendarChatAdapter.class);
@@ -94,6 +86,9 @@ class CalendarChatAdmissionDatabaseTest {
             var id = new AtomicInteger();
             when(chat.startRun(any())).thenAnswer(args -> Mono.fromCallable(() -> {
                 WorkbenchCalendarInvocation invocation = args.getArgument(0);
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                assertThat(invocation.user()).isEqualTo(new UserContext("t", "u", "u"));
+                assertThat(invocation.command().targetId()).isEqualTo("skill");
                 String run = "r" + id.incrementAndGet();
                 var started = committed.admit(invocation, run);
                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -105,7 +100,7 @@ class CalendarChatAdmissionDatabaseTest {
             assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(Result.ADMITTED, Result.ALREADY_ADMITTED);
             assertThat(adapter.dispatch(claim)).isEqualTo(Result.ALREADY_ADMITTED);
-            assertThat(exchanged).hasValue(2);
+            assertThat(id).hasValue(2);
             for (var table : List.of("fin_ex_chat_session_t", "fin_ex_chat_run_t", "test_user_message")) {
                 assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).isOne();
             }
@@ -141,7 +136,7 @@ class CalendarChatAdmissionDatabaseTest {
     }
 
     private static Claim claim(long version, Instant deadline) {
-        return new Claim("t", "app", "a", "trg", "u", "ref", "skill", "  original task\n", "w", version, deadline);
+        return new Claim("t", "app", "a", "trg", "u", "skill", "  original task\n", "w", version, deadline);
     }
 
     private static void seed(JdbcTemplate jdbc) {
@@ -150,9 +145,9 @@ class CalendarChatAdmissionDatabaseTest {
         jdbc.update("""
                 insert into fin_ex_wb_activity_t
                 (activity_id,calendar_id,tenant_id,app_id,name,start_time,end_time,participant_json,created_by,
-                 agent_id,task_detail,trigger_at,arranger_id,delegation_ref,dispatch_status,trigger_id,dispatch_skill_id,
+                 agent_id,task_detail,trigger_at,arranger_id,dispatch_status,trigger_id,dispatch_skill_id,
                  dispatch_owner_id,dispatch_task_detail,lease_owner,lease_version,lease_until,creation_date,last_update_date)
-                values ('a','c','t','app','activity',now(),now(),'[]','agent','agent',?,now(),'u','ref',
+                values ('a','c','t','app','activity',now(),now(),'[]','agent','agent',?,now(),'u',
                  'DISPATCHING','trg','skill','u',?,'w',1,now()+interval '5 minutes',now(),now())
                 """, "  original task\n", "  original task\n");
     }

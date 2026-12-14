@@ -157,8 +157,8 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
     private WebClient.ResponseSpec postChat(ExchangeRequest request, AgentObservationRecorder.Scope observation) {
         var calendar = request.forwardHeaders() == null ? null : request.forwardHeaders().calendarInvocation();
         String url = fullUrl(properties.getChatPath());
-        if (calendar != null && (!url.startsWith("https://") || !request.body().containsKey("scheduleTrigger"))) {
-            throw new IllegalStateException("Delegated credentials require a trusted HTTPS calendar query");
+        if (calendar != null && !request.body().containsKey("scheduleTrigger")) {
+            throw new IllegalStateException("Scheduled query is missing its trigger");
         }
         WebClient.Builder builder = webClientBuilder;
         if (request.body().containsKey("workbenchAction") || calendar != null) {
@@ -175,7 +175,7 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
                     applyOutboundHeaders(headers, request.forwardHeaders());
                     if (calendar != null) {
                         headers.remove(HttpHeaders.COOKIE);
-                        headers.setBearerAuth(calendar.takeBearer());
+                        calendar.markSubmitted();
                     }
                     observation.headers(headers);
                 })

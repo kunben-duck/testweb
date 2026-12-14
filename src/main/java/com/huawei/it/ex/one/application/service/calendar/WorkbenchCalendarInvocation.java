@@ -13,21 +13,20 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Process-local authority for exactly one query. Not reconstructed from persisted metadata. */
+/** Binds one scheduled query to the session, run and message committed for its claim. */
 public final class WorkbenchCalendarInvocation {
     private final WorkbenchCalendarChatPort.Claim claim;
-    private final WorkbenchCalendarDelegationPort.Grant grant;
+    private final UserContext user;
     private final AtomicBoolean submitted = new AtomicBoolean();
     private final AtomicReference<Ids> admission = new AtomicReference<>();
 
-    WorkbenchCalendarInvocation(WorkbenchCalendarChatPort.Claim claim, WorkbenchCalendarDelegationPort.Grant grant) {
+    WorkbenchCalendarInvocation(WorkbenchCalendarChatPort.Claim claim) {
         this.claim = claim;
-        this.grant = grant;
+        this.user = new UserContext(claim.tenantId(), claim.arrangerUserId(), claim.arrangerUserId());
     }
 
     WorkbenchCalendarChatPort.Claim claim() { return claim; }
-    WorkbenchCalendarDelegationPort.Grant grant() { return grant; }
-    public UserContext user() { return grant.user(); }
+    public UserContext user() { return user; }
     public ChatCommand command() { return claim.command(null); }
 
     public void committed(String session, String run, String message) {
@@ -38,9 +37,9 @@ public final class WorkbenchCalendarInvocation {
 
     public Map<String, String> trigger(DomainAgentRequest request) {
         var ids = new Ids(request.sessionId(), request.runId(), request.messageId());
-        if (!ids.equals(admission.get()) || !grant.permits(claim) || !sameUser(request.user())
+        if (!ids.equals(admission.get()) || !sameUser(request.user())
                 || !claim.dispatchSkillId().equals(request.domainAgentId()) || !claim.taskDetail().equals(request.query())) {
-            throw new IllegalStateException("Calendar query does not match delegated scope");
+            throw new IllegalStateException("Calendar query does not match the admitted run");
         }
         return Map.of("activityId", claim.activityId(), "triggerId", claim.triggerId());
     }
@@ -51,11 +50,10 @@ public final class WorkbenchCalendarInvocation {
 
     private record Ids(String session, String run, String message) {}
 
-    public String takeBearer() {
-        if (admission.get() == null || !grant.permits(claim) || Instant.now().isAfter(claim.firstSendDeadline())
+    public void markSubmitted() {
+        if (admission.get() == null || Instant.now().isAfter(claim.firstSendDeadline())
                 || !submitted.compareAndSet(false, true)) {
-            throw new IllegalStateException("Calendar delegation no longer available");
+            throw new IllegalStateException("Calendar query cannot be submitted");
         }
-        return grant.bearer();
     }
 }

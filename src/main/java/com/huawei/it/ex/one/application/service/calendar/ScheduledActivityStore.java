@@ -13,7 +13,7 @@ public interface ScheduledActivityStore {
 
     // For a takeover the owner, agent, skill and query come from the persisted dispatch snapshot.
     record Due(String dispatchStatus, Instant triggerAt, String triggerId, String agentId, String arrangerId,
-               String delegationRef, String taskDetail, String creationChatSkillId, String dispatchSkillId,
+               String taskDetail, String creationChatSkillId, String dispatchSkillId,
                boolean possiblySent, long leaseVersion, int attemptCount, Instant dbNow) {
         @Override public String toString() { return "Due[dispatchStatus=" + dispatchStatus + "]"; }
     }

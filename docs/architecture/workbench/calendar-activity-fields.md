@@ -30,7 +30,7 @@ EX 从登录上下文取得租户和建卡人，连同前端提交的应用 ID �
 
 本期移除日程类型编码 `activityCategoryCode`，不传、不存，也不要求在扩展字段中补填。
 
-例如，陈某创建税务日历，林某通过对话请税务 Agent 在该日历登记日程。默认安排人仍为陈某。`createdBy=agent_tax` 表示 Agent 执行登记，`activityowner=u_chen` 表示陈某管理日程，`participant=["u_chen","u_lin"]` 表示陈某和林某参与，不表示只有两人能看提醒。到点调用 Agent 使用安排人的离线委托；查看任务详情由工作台独立授权。
+例如，陈某创建税务日历，林某通过对话请税务 Agent 在该日历登记日程。默认安排人仍为陈某。`createdBy=agent_tax` 表示 Agent 执行登记，`activityowner=u_chen` 表示陈某管理日程，`participant=["u_chen","u_lin"]` 表示陈某和林某参与，不表示只有两人能看提醒。到点后 EX 在安排人名下发起对话，按技能 ID 直连领域 Agent。工作台单独校验任务详情的访问权限。
 
 ## 3. 日程上的任务与触发字段
 
@@ -60,7 +60,7 @@ EX 从登录上下文取得租户和建卡人，连同前端提交的应用 ID �
 | `version` | 日程版本，初始值为 `1`。并发认领时与投递状态一起校验。 |
 | `dispatchStatus` | 日程的建单投递状态。登记时为 `PENDING`，确认真实任务后为 `TASK_CREATED`。任务进展由工作台维护。 |
 | `creationChatSkillId` | EX 从同一租户、安排人和日历的 `DOMAIN_AGENT` 对话中匹配来源技能。无匹配来源时为空，调用方不能直接填写。 |
-| `dispatchSkillId` | 首次投递按租户内的 `agentId` 映射选择技能。仅在没有映射时使用 `creationChatSkillId`，两者均无则不投递。首次确定后重试不换技能。 |
+| `dispatchSkillId` | 首次认领按租户和 `agentId` 映射选择技能。无映射时使用已有的 `creationChatSkillId`。两者均无则记录 `FAILED / MISSING_DISPATCH_SKILL`。实际选中的值作为请求的 `skillId`，重试沿用原值。 |
 | `triggerId` | 登记时为空。EX 到点首次认领时为每条日程独立生成并持久化。Agent 在任一渠道建单时均以此作为 `requestId`，重试及接管沿用原号、原渠道和业务参数。 |
 | 触发会话引用 `sessionId/runId`（内部） | 到点首次启动普通聊天时关联安排人名下的新会话与本轮 Run；同一触发接管时复用。消息原文和助手输出保存在普通聊天历史，不复制进日程，也不随共享提醒返回。 |
 | `taskId` | 初始为 `null`。核对已提交任务的租户、应用、触发号及创建审计的原 owner/原 Agent，不读当前可变指派。如与冻结的安排人/业务 Agent 不符则不绑定，记 `FAILED` / `TASK_OWNERSHIP_CONFLICT`。首次关联和补写均不筛 `channel`，不覆盖已有任务。 |
@@ -128,7 +128,7 @@ POC 不提供日程改期或取消。后续扩展时，仅允许在认领前变�
 
 ## 5. POC 校验口径
 
-- `participant` 必传数组，可为空，不要求包含负责人。显式传 `activityowner` 时必须是非空白 ID。两者均不授予写权限、任务读权或下游离线权限。
-- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。EX 将安排人保存为预期任务 owner，日程的 `createdBy`、`activityowner` 均不改变这一归属。到点仍需核验离线委托，技能已确定但缺少有效委托时进入 `AUTH_REQUIRED`。
+- `participant` 必传数组，可为空，不要求包含负责人。显式传 `activityowner` 时必须是非空白 ID。两者均不授予写权限、任务读权或下游业务权限。
+- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。EX 将安排人保存为预期任务 owner，日程的 `createdBy`、`activityowner` 均不改变这一归属。到点派发沿用本地聊天权限和历史持久化检查。
 - 标题最多 300 字符，业务 ID 最多 128 字符。`extensions` 是可选 JSON 对象，不在共享提醒中展示。未知顶层字段和未知日程字段返回 400。
 - 三种时间输入须带偏移，精度不细于微秒。`endTime > startTime`，不限制 `triggerAt` 是否在展示区间内。提醒返回 UTC，登记回执保留该批请求的触发时间文本。

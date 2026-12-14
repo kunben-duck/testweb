@@ -58,9 +58,9 @@ class CalendarClaimAdmissionDatabaseTest {
         jdbc.update("""
                 INSERT INTO fin_ex_wb_activity_t
                   (activity_id,calendar_id,tenant_id,app_id,name,start_time,end_time,participant_json,created_by,
-                   agent_id,task_detail,trigger_at,arranger_id,delegation_ref,creation_date,last_update_date)
+                   agent_id,task_detail,trigger_at,arranger_id,creation_date,last_update_date)
                 VALUES ('act','cal','t','app','Reminder',now(),now(),'[]','registrar','agent',' exact query ',
-                        now()-interval '1 second','arranger','grant-ref',now(),now())
+                        now()-interval '1 second','arranger',now(),now())
                 """);
     }
 
@@ -158,7 +158,7 @@ class CalendarClaimAdmissionDatabaseTest {
             var command = acquisition(key, row, owner, first);
             assertThat(schedule.acquire(command)).isOne();
             return new Claim(key.tenantId(), key.appId(), key.activityId(), command.triggerId(), row.arrangerId(),
-                    row.delegationRef(), command.skill(), row.taskDetail(), owner, row.leaseVersion() + 1,
+                    command.skill(), row.taskDetail(), owner, row.leaseVersion() + 1,
                     row.triggerAt().plusSeconds(300));
         });
     }

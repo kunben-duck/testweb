@@ -54,9 +54,9 @@ Sec-WebSocket-Key/Version 等由 HTTP/WS 客户端生成。网关、APM 和部�
 | Referer | `domain-agent.referer` trim 后非空值，否则回退 trim 后 base-url；仍空则省略 | 同左 | 未显式设置 |
 | X-Trace-Id | 可信观测 Scope 有值时 | 同左 | 建连时可信观测 Scope 有值时 |
 | X-Observation-Id | 同一次调用的观测 ID | Stop 使用自己的观测 ID | 问答、问卷、临时 Stop 各自的观测 ID |
-| Authorization / SGOV / API Key | 普通在线请求不追加；日历离线 query 见下文 | 不追加 | 不追加 |
+| Authorization / SGOV / API Key | 不追加 | 不追加 | 不追加 |
 
-**日历离线 query 是单独的授权路径。** 普通聊天会把所选 `metadata.calendarId` 作为业务字段传给 Agent，但它不证明写权限；普通调用方的 `scheduleTrigger` 不能成为可信触发指令。只有已准入的内部日历调用才在请求顶层注入 `scheduleTrigger={activityId,triggerId}`，使用已核验的短期 Bearer 访问 HTTPS 下游且不发 Cookie。服务间身份只用于向委托服务交换凭据，不等于用户授权。下游不接受该凭据时，不能回退到浏览器 Cookie 或通用服务身份。参见[日历部署前置](architecture/workbench/README.md#日历部署前置)。
+**日程到点后按 `skillId` 直连现有 DomainAgent 问答接口。** 普通聊天可以透传用户选中的 `metadata.calendarId`。只有通过内部日程准入的请求才由 EX 写入顶层 `scheduleTrigger={activityId,triggerId}`。定时请求不发浏览器 Cookie，不调用额外的授权接口，也不添加日历专用 Bearer。下游按现有接入规则鉴权，`skillId` 只决定调用哪项技能。参见[日历部署前置](architecture/workbench/README.md#日历部署前置)。
 
 Cookie 入口受 `financeex.agent-runtime.forward-cookie.enabled`（默认 true）及 `max-length`（默认8192字符）
 约束，捕获后随内部请求传递，不从后台线程重新读取 HTTP ThreadLocal，不把 Cookie 自动写入业务 body。
@@ -96,6 +96,7 @@ X-Observation-Id: obs_0123456789abcdef0123456789abcdef
 | runId | string，可信非空时 | 先移除 metadata 同名值，再写本次 Run ID |
 | messageId | string，可信非 null 时 | 先移除 metadata 同名值，再写本 Run user 消息；正常公开入口有值 |
 | skillId | string，固定写入 | 最终路由领域技能，覆盖 metadata |
+| scheduleTrigger | object，仅内部日程触发 | EX 写入本次日程 ID 和触发号。普通消息无法通过 metadata 注入该字段。 |
 | query | string，固定写入 | 本轮可信问题；重试原技能使用保存的原问题，覆盖 metadata |
 | sessionId | string，固定写入 | 非空 runtimeSessionId，否则本地 sessionId；覆盖 metadata |
 | messages | array，启用短期记忆时固定写入，可为空数组 | 服务端历史 `role/content/skillId`；覆盖 metadata.messages。未启用时 Mapper 不主动生成，也不专门删除同名业务扩展，前端不要自行伪造历史 |

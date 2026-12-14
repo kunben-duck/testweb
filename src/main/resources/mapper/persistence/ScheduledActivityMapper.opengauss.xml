@@ -30,7 +30,6 @@
         SELECT dispatch_status, trigger_at, trigger_id,
                CASE WHEN dispatch_status = 'PENDING' THEN agent_id ELSE dispatch_agent_id END AS agent_id,
                CASE WHEN dispatch_status = 'PENDING' THEN arranger_id ELSE dispatch_owner_id END AS arranger_id,
-               delegation_ref,
                CASE WHEN dispatch_status = 'PENDING' THEN task_detail ELSE dispatch_task_detail END AS task_detail,
                creation_chat_skill_id, dispatch_skill_id, <include refid="possibleSend"/> AS possibly_sent,
                lease_version, attempt_count, CURRENT_TIMESTAMP AS db_now
@@ -76,11 +75,11 @@
     <update id="finish">
         UPDATE fin_ex_wb_activity_t SET
             dispatch_status = CASE
-                WHEN #{status} IN ('AUTH_REQUIRED','MISSED') AND <include refid="possibleSend"/> THEN 'VERIFYING'
+                WHEN #{status} IN ('FAILED','MISSED') AND <include refid="possibleSend"/> THEN 'VERIFYING'
                 WHEN #{status} = 'DISPATCHING' AND (session_id IS NULL OR run_id IS NULL) THEN 'VERIFYING'
                 ELSE #{status} END,
             error_code = CASE
-                WHEN #{status} IN ('AUTH_REQUIRED','MISSED') AND <include refid="possibleSend"/> THEN 'DISPATCH_UNCONFIRMED'
+                WHEN #{status} IN ('FAILED','MISSED') AND <include refid="possibleSend"/> THEN 'DISPATCH_UNCONFIRMED'
                 WHEN #{status} = 'DISPATCHING' AND (session_id IS NULL OR run_id IS NULL) THEN 'ADMISSION_REFS_MISSING'
                 ELSE #{error,jdbcType=VARCHAR} END,
             next_retry_at = CASE WHEN #{status} = 'DISPATCHING' AND session_id IS NOT NULL AND run_id IS NOT NULL

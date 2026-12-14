@@ -52,7 +52,8 @@ class WorkbenchCalendarDatabaseContractTest {
                 .anyMatch(s -> s.endsWith("(tenant_id, calendar_id, start_time, activity_id)"))
                 .anyMatch(s -> s.contains("(trigger_at, activity_id) WHERE task_id IS NULL AND run_id IS NOT NULL "
                         + "AND (error_code IS NULL OR error_code <> 'TASK_OWNERSHIP_CONFLICT')"));
-        assertThat(objects).noneMatch(s -> s.contains("task_created ") || s.contains("activity_category_code"));
+        assertThat(objects).noneMatch(s -> s.contains("task_created ") || s.contains("activity_category_code")
+                || s.contains("delegation_ref"));
     }
 
     private static List<String> statements(String ddl) throws SQLException {

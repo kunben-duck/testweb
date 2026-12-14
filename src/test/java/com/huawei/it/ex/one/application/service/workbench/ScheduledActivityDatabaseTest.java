@@ -157,7 +157,7 @@ class ScheduledActivityDatabaseTest {
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
-            return Result.AUTH_REQUIRED;
+            return Result.CHAT_ACCESS_DENIED;
         }).scan();
         try {
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
@@ -181,7 +181,7 @@ class ScheduledActivityDatabaseTest {
             assertThat(next.arrangerUserId()).isEqualTo("arranger");
             assertThat(next.taskDetail()).isEqualTo("  exact query  ");
             assertThat(next.dispatchSkillId()).isEqualTo("mapped");
-            assertThat(mapper.finish(new ScheduledActivityStore.Completion(original, "AUTH_REQUIRED", "late", 0))).isZero();
+            assertThat(mapper.finish(new ScheduledActivityStore.Completion(original, "FAILED", "late", 0))).isZero();
             assertThat(status("race")).isEqualTo("DISPATCHING");
         } finally {
             release.countDown();
@@ -212,22 +212,26 @@ class ScheduledActivityDatabaseTest {
     }
 
     @Test
-    void expiredGraceAndUnavailableDelegationOnlyStopWhenDefinitelyUnsent() {
-        for (String id : List.of("missed", "auth", "uncertain", "partial")) insert(id);
+    void expiredGraceAndAdmissionFailureOnlyStopWhenDefinitelyUnsent() {
+        for (String id : List.of("missed", "denied", "uncertain", "partial")) insert(id);
         jdbc.update("UPDATE fin_ex_wb_activity_t SET trigger_at=now()-interval '1 day' WHERE activity_id IN ('missed','partial')");
         jdbc.update("UPDATE fin_ex_wb_activity_t SET run_id='orphaned' WHERE activity_id='partial'");
-        jdbc.update("UPDATE fin_ex_wb_activity_t SET delegation_ref=NULL WHERE activity_id='auth'");
         var calls = new CopyOnWriteArrayList<String>();
         worker(c -> {
             calls.add(c.activityId());
+            if ("denied".equals(c.activityId())) return Result.CHAT_ACCESS_DENIED;
             admit(c);
-            return Result.AUTH_REQUIRED; // Contradictory late report; durable evidence wins.
+            return Result.HISTORY_REQUIRED; // Contradictory late report; durable evidence wins.
         }).scan();
         awaitStatus("missed", "MISSED");
         awaitStatus("partial", "VERIFYING");
-        awaitStatus("auth", "AUTH_REQUIRED");
+        awaitStatus("denied", "FAILED");
         awaitStatus("uncertain", "VERIFYING");
-        assertThat(calls).containsExactly("uncertain");
+        assertThat(jdbc.queryForObject("SELECT error_code FROM fin_ex_wb_activity_t WHERE activity_id='denied'",
+                String.class)).isEqualTo("CHAT_ACCESS_DENIED");
+        assertThat(jdbc.queryForObject("SELECT error_code FROM fin_ex_wb_activity_t WHERE activity_id='uncertain'",
+                String.class)).isEqualTo("DISPATCH_UNCONFIRMED");
+        assertThat(calls).containsExactlyInAnyOrder("denied", "uncertain");
         assertThat(mapper.scan(32)).isEmpty();
     }
 
@@ -239,10 +243,10 @@ class ScheduledActivityDatabaseTest {
         jdbc.update("""
                 INSERT INTO fin_ex_wb_activity_t
                 (activity_id,calendar_id,tenant_id,app_id,name,start_time,end_time,participant_json,activity_owner,
-                created_by,agent_id,task_detail,trigger_at,arranger_id,task_owner_id,delegation_ref,
+                created_by,agent_id,task_detail,trigger_at,arranger_id,task_owner_id,
                 creation_chat_skill_id,creation_date,last_update_date)
                 VALUES (?,'cal','t','app','name',now(),now(),'[]','manager','creator','business-agent','  exact query  ',
-                now()-interval '2 seconds','arranger','arranger','ref','actual-source',now(),now())
+                now()-interval '2 seconds','arranger','arranger','actual-source',now(),now())
                 """, id);
     }
 

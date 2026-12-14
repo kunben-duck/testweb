@@ -59,7 +59,7 @@
         "tags": ["机机登记"],
         "operationId": "registerCalendarActivities",
         "summary": "批量登记日程及待创建任务",
-        "description": "服务端根据路径中的 calendarId 读取日历所属租户和应用。日历在租户内共享，默认由建卡人担任本批日程的安排人和预期任务负责人。按租户、应用和 requestId 去重。到点派发时另行验证离线委托。",
+        "description": "服务端根据路径中的 calendarId 读取日历所属租户和应用。日历在租户内共享，默认由建卡人担任本批日程的安排人和预期任务负责人。按租户、应用和 requestId 去重。到点后按解析出的 skillId 直接调用现有领域 Agent 问答接口。",
         "x-enterprise-authentication": "internal-gateway",
         "parameters": [{"$ref": "#/components/parameters/CalendarId"}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},

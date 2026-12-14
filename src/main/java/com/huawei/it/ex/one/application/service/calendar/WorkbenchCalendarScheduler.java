@@ -93,7 +93,8 @@ public class WorkbenchCalendarScheduler {
         if (row.possiblySent()) return stop(key, "VERIFYING", "TASK_RESULT_UNCONFIRMED");
         if (row.dbNow().isAfter(deadline)) return stop(key, "MISSED", "FIRST_SEND_GRACE_EXPIRED");
         if (row.attemptCount() >= config.getMaxClaimAttempts()) return stop(key, "FAILED", "CLAIM_LIMIT");
-        if (first != (row.triggerId() == null) || blank(row.taskDetail()) || blank(row.agentId())) {
+        if (first != (row.triggerId() == null) || blank(row.taskDetail()) || blank(row.agentId())
+                || blank(row.arrangerId())) {
             return stop(key, "FAILED", "INVALID_DISPATCH_SNAPSHOT");
         }
 
@@ -114,7 +115,7 @@ public class WorkbenchCalendarScheduler {
                 row.dbNow().plus(config.getLeaseDuration()));
         if (store.acquire(acquisition) != 1) return null;
         return new Claim(key.tenantId(), key.appId(), key.activityId(), trigger, row.arrangerId(),
-                row.delegationRef(), skill, row.taskDetail(), instance, row.leaseVersion() + 1, deadline);
+                skill, row.taskDetail(), instance, row.leaseVersion() + 1, deadline);
     }
 
     private Claim stop(Candidate key, String status, String error) {
@@ -124,22 +125,18 @@ public class WorkbenchCalendarScheduler {
 
     private void dispatch(Claim claim) {
         Result result;
-        if (blank(claim.arrangerUserId()) || blank(claim.delegationRef())) {
-            result = Result.AUTH_REQUIRED;
-        } else {
-            try {
-                result = chat.dispatch(claim);
-            } catch (RuntimeException uncertain) {
-                // Admission may have committed. Do not re-enter chat on an unknown outcome.
-                result = Result.VERIFYING;
-            }
+        try {
+            result = chat.dispatch(claim);
+        } catch (RuntimeException uncertain) {
+            // Admission may have committed. Do not re-enter chat on an unknown outcome.
+            result = Result.VERIFYING;
         }
         if (result == null) result = Result.VERIFYING;
         switch (result) {
             case STALE_CLAIM -> { /* Only the current lease owner may write. */ }
             case ADMITTED -> finish(claim, "DISPATCHING", null, config.getResultTimeout().toMillis());
             case ALREADY_ADMITTED, VERIFYING -> finish(claim, "VERIFYING", "DISPATCH_UNCONFIRMED", 0);
-            case AUTH_REQUIRED -> finish(claim, "AUTH_REQUIRED", "DELEGATION_REQUIRED", 0);
+            case CHAT_ACCESS_DENIED, HISTORY_REQUIRED -> finish(claim, "FAILED", result.name(), 0);
             case MISSED -> finish(claim, "MISSED", "FIRST_SEND_GRACE_EXPIRED", 0);
         }
     }

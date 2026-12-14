@@ -9,7 +9,6 @@
     AND lease_version = #{c.leaseVersion} AND lease_until &gt; clock_timestamp()
     AND arranger_id = #{c.arrangerUserId} AND dispatch_owner_id = #{c.arrangerUserId}
     AND dispatch_skill_id = #{c.dispatchSkillId} AND dispatch_task_detail = #{c.taskDetail}
-    AND delegation_ref IS NOT DISTINCT FROM #{c.delegationRef,jdbcType=VARCHAR}
   </sql>
   <!-- 查询是否已准入。入参：认领的租户、应用、日程、冻结快照与租约。 -->
   <select id="eligibility" resultType="string" useCache="false" flushCache="true">

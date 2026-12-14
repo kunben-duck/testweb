@@ -12,7 +12,7 @@ import java.util.List;
 
 @Mapper
 public interface ScheduledActivityMapper extends ScheduledActivityStore {
-    /** 按就绪时间合并三类有界队列，不读取任务正文或委托引用。
+    /** 按就绪时间合并三类有界队列，不读取任务正文。
      * @param limit 本批日程数上限
      */
     List<Candidate> scan(int limit);

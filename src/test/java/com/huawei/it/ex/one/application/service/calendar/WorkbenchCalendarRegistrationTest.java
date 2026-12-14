@@ -75,7 +75,9 @@ class WorkbenchCalendarRegistrationTest {
         assertThat(rows.get(0).path("dispatchStatus").asText()).isEqualTo("PENDING");
         assertThat(persistedRows.getFirst()).containsEntry("taskOwnerId", "arranger").containsEntry("arrangerId", "arranger")
                 .containsEntry("creationChatSkillId", "origin").containsEntry("activityowner", "manager")
-                .containsEntry("delegationRef", "ref-A").containsEntry("agentId", "target");
+                .containsEntry("agentId", "target");
+        assertThat(persistedRows).allSatisfy(row -> assertThat(row).doesNotContainKey("delegationRef"));
+        assertThat(persistedReceipt.get("ack_json").toString()).doesNotContain("delegationRef", "ref-A");
         persistedRows.getFirst().put("taskId", "real-task");
         var replay = registration.register("cal", body.deepCopy().put("delegationRef", "ref-B")
                 .put("appId", "other-app").put("sessionId", "other-session").put("runId", "other-run"));
@@ -83,8 +85,7 @@ class WorkbenchCalendarRegistrationTest {
         assertThat(replay.response()).isEqualTo(first.response());
         body.remove(List.of("appId", "sessionId", "runId", "delegationRef"));
         assertThat(registration.register("cal", body).response()).isEqualTo(first.response());
-        assertThat(persistedRows.getFirst()).containsEntry("creationChatSkillId", "origin")
-                .containsEntry("delegationRef", "ref-A");
+        assertThat(persistedRows.getFirst()).containsEntry("creationChatSkillId", "origin");
         verify(store, times(1)).creationChatSkill(anyMap());
         verify(store, times(1)).insertActivities(anyMap());
     }
@@ -110,7 +111,7 @@ class WorkbenchCalendarRegistrationTest {
         assertThat(registration.register("cal", body).created()).isTrue();
         assertThat(persistedRows.get(1)).containsEntry("createdBy", "other").containsEntry("agentId", "other-target")
                 .containsEntry("arrangerId", "arranger").containsEntry("taskOwnerId", "arranger")
-                .containsEntry("delegationRef", null).containsEntry("creationChatSkillId", null);
+                .doesNotContainKey("delegationRef").containsEntry("creationChatSkillId", null);
         verify(store).registrationCalendar(Map.of("calendarId", "cal"));
         verify(store, never()).calendar(anyMap());
         var retry = body.deepCopy().put("appId", "other-app").put("sessionId", "stale").put("runId", "later");
@@ -192,7 +193,7 @@ class WorkbenchCalendarRegistrationTest {
             body.set(field, json.parse(raw));
         }
         assertThat(registration.register("cal", body).created()).isTrue();
-        assertThat(persistedRows.getFirst()).containsEntry("delegationRef", null)
+        assertThat(persistedRows.getFirst()).doesNotContainKey("delegationRef")
                 .containsEntry("creationChatSkillId", null).containsEntry("arrangerId", "arranger")
                 .containsEntry("taskOwnerId", "arranger");
         verify(store, never()).creationChatSkill(anyMap());
@@ -204,7 +205,7 @@ class WorkbenchCalendarRegistrationTest {
         body.put("appId", longId).put("sessionId", longId).put("runId", longId).put("delegationRef", "a\0b");
         assertThat(registration.register("cal", body).created()).isTrue();
         assertThat(persistedRows.getFirst()).containsEntry("creationChatSkillId", null)
-                .containsEntry("delegationRef", null);
+                .doesNotContainKey("delegationRef");
     }
 
     @ParameterizedTest

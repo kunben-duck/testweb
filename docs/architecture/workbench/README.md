@@ -27,15 +27,28 @@
 1. **数据库先行。** 新装先准备 ChatService 与工作台；存量环境由 DBA 核对迁移记录。必须具备日历、日程和批次回执结构，再开放入口、调度和建单对账。不可仅凭原有工作台表已存在就开启日历。
 2. **双开关。** `financeex.workbench.enabled=true` **且** `financeex.workbench.calendar.enabled=true` 才启用日历。任一为 false 或未配置，日历的 HTTP 操作、定时扫描、聊天准入和任务对账均不应生效。只打开日历开关不是只读或试运行模式。
 3. **前端登录与内部登记。** 租户和建卡人由登录身份确定。前端需同步升级，在[创建日历](前端日历对接指南.md)时提交 `calendarname` 和 `appId`，无需配置租户与应用的映射。日程登记接口仅向受控网关内的服务开放。EX 按路径中的 `calendarId` 读取日历所属租户和应用，默认由建卡人担任安排人。见[领域 Agent 登记参数](领域Agent日历日程与任务对接指南.md)。
-4. **离线派发另行验收。** 登记成功只表示日程已保存。自动建单需要安排人的有效离线委托。技能已确定但缺少委托时，到点进入 `AUTH_REQUIRED`，不会调用 Agent。委托服务及下游须支持用户离线授权，领域 Agent 要能按触发号去重。不要保存 Cookie 或令牌。
+4. **按技能直连。** 日程到点时，EX 为安排人启动一轮普通领域对话，按 `skillId` 调用现有问答接口。无需单独的授权交换服务。调度器不携带浏览器 Cookie，下游仍按现有接入规则鉴权，并须按触发号去重。若下游只接受浏览器 Cookie，定时请求会被拒绝。
 
 | 配置 | 部署时核对 |
 |---|---|
-| `financeex.workbench.signing-key`、`financeex.workbench.agent-skill-mappings` | 各实例使用一致、至少 32 字符的密钥。按租户解析目标业务 Agent。只有无映射时才使用 EX 从来源 Run 查到的实际聊天技能。 |
-| `financeex.workbench.calendar.delegation-exchange-url` | 配置可信 HTTPS 委托交换服务和该服务的机器鉴权。缺少有效服务身份不能交换；下游聊天端也必须支持 HTTPS 及按用户、应用、技能和用途签发的短期 Bearer。 |
-| `financeex.memory.short-term.storage.database-required=true` | 准入需要可持久化的私聊历史；交换结果还须允许历史留存、定时建单、触发去重。不能退化为 no-store 或固定回答。 |
+| `financeex.workbench.signing-key` | 各实例使用一致、至少 32 字符的密钥。 |
+| `financeex.workbench.agent-skill-mappings` | 按租户和业务 `agentId` 查出 `skillId`。无映射时仅可回退到已确认的来源对话技能，两者均无则记录 `FAILED / MISSING_DISPATCH_SKILL`。 |
+| `financeex.domain-agent.enabled=true`、`base-url`、`chat-path` | 沿用现有领域 Agent 服务地址，`base-url` 必须非空，`chat-path` 默认 `/api/chat`。日历不单独指定调用地址。 |
+| `financeex.memory.short-term.storage.database-required=true` | 允许持久化私聊历史。关闭时记录 `FAILED / HISTORY_REQUIRED`。本地对话权限检查拒绝安排人时记录 `FAILED / CHAT_ACCESS_DENIED`。两种情况均不请求 Agent。 |
 | `financeex.workbench.calendar.*` 调度参数 | `batch-size=32`、`scan-interval=5s`、`lease-duration=1m`、`first-send-grace=15m`、`max-claim-attempts=3`、`result-timeout=5m` 为代码缺省值。次数限制是认领上限，不是已经准入的 HTTP 请求重发次数。 |
 | `financeex.workbench.calendar.reconcile-interval` | 建单后的周期补写间隔默认 30000 毫秒；同时监听已提交的建单事件。对账不重新调用 Agent。 |
+
+**最简登记请求的技能配置。** 只提交 `requestId` 和 `activities` 时，没有来源会话可供查询。请为目标业务 Agent 配置映射。以下片段将租户 `demo` 的 `agent_tax` 映射到 `skill_tax_017`。方括号用于保留键名中的下划线。前端建卡时传入的 `appId=finance` 随日历保存，不参与查找技能。
+
+```yaml
+financeex:
+  workbench:
+    agent-skill-mappings:
+      demo:
+        "[agent_tax]": "skill_tax_017"
+```
+
+**升级提示。** 旧版已进入 `AUTH_REQUIRED` 的日程不会自动重派。先核对原触发号是否已建单，避免重复创建任务。
 
 日历联调用[独立 OpenAPI](../../openapi/workbench-calendar-v1.json)，不改下方原工作台任务契约的导出流程。只验证日历文档可运行 `python3 docs/openapi/validate-calendar.py`（与工作台校验使用相同的 OpenAPI 验证依赖）。
 

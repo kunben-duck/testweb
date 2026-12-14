@@ -15,10 +15,10 @@ import java.util.Map;
 public interface WorkbenchCalendarChatPort {
     Result dispatch(Claim claim);
 
-    enum Result { ADMITTED, ALREADY_ADMITTED, AUTH_REQUIRED, STALE_CLAIM, VERIFYING, MISSED }
+    enum Result { ADMITTED, ALREADY_ADMITTED, CHAT_ACCESS_DENIED, HISTORY_REQUIRED, STALE_CLAIM, VERIFYING, MISSED }
 
     record Claim(String tenantId, String appId, String activityId, String triggerId, String arrangerUserId,
-                 String delegationRef, String dispatchSkillId, String taskDetail, String leaseOwner,
+                 String dispatchSkillId, String taskDetail, String leaseOwner,
                  long leaseVersion, Instant firstSendDeadline) {
         ChatCommand command(String sessionId) {
             return new ChatCommand(triggerId, tenantId, arrangerUserId, sessionId, null, null, taskDetail,

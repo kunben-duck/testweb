@@ -47,7 +47,7 @@ public class WorkbenchCalendarChatLauncher {
             var started = calendar.admit(invocation, attempt.runId());
             invocation.committed(started.session().id(), attempt.runId(), started.result().run().userMessageId());
             var target = new ExplicitRuntimeTarget(ExplicitRuntimeTarget.Type.DOMAIN_AGENT, started.command().targetId());
-            // This is a fresh private session. Its offline grant authorizes only the frozen query.
+            // The new private session starts with the skill and query frozen at first claim.
             var prepared = new StandardRunInputPreparer.PreparedRun(user, trace, headers, started.command(),
                     started.session(), List.of(), List.of(), MemoryContext.empty(), attempt.runId(), target,
                     false, true, attempt);

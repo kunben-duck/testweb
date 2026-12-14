@@ -30,7 +30,7 @@ import java.util.Set;
 @Service
 @ConditionalOnProperty(prefix = "financeex.workbench", name = {"enabled", "calendar.enabled"}, havingValue = "true")
 public class WorkbenchCalendarRegistration {
-    // Keep accepting context sent by older callers without requiring it for registration.
+    // Keep accepting legacy batch fields. appId and delegationRef are ignored.
     private static final Set<String> BATCH_FIELDS = Set.of("requestId", "activities",
             "tenantId", "userId", "appId", "sessionId", "runId", "delegationRef");
     private static final Set<String> FIELDS = Set.of("name", "startTime", "endTime", "participant", "activityowner",
@@ -59,7 +59,7 @@ public class WorkbenchCalendarRegistration {
         var receipt = args("tenant", registration.tenantId(), "app", registration.appId(), "requestId", requestId,
                 "calendarId", calendarId, "payloadHash", hash, "ackJson", batch.ack().toString());
         if (store.insertReceipt(receipt) == 0) return replay(registration, body, hash);
-        attachContext(registration, body, batch.rows());
+        attachCreationSkill(registration, body, batch.rows());
         insert(registration, batch.rows());
         return new Result(true, batch.ack());
     }
@@ -73,15 +73,13 @@ public class WorkbenchCalendarRegistration {
         return new Registration(calendarId, (String) card.get("tenant_id"), (String) card.get("app_id"), user);
     }
 
-    private void attachContext(Registration registration, ObjectNode body, List<Map<String, Object>> rows) {
+    private void attachCreationSkill(Registration registration, ObjectNode body, List<Map<String, Object>> rows) {
         String session = hint(body, "sessionId");
         String run = hint(body, "runId");
-        String delegation = hint(body, "delegationRef");
         String skill = session == null && run == null ? null : store.creationChatSkill(args(
                 "tenant", registration.tenantId(), "user", registration.userId(),
                 "calendarId", registration.calendarId(), "sessionId", session, "runId", run));
         for (var row : rows) {
-            row.put("delegationRef", delegation);
             row.put("creationChatSkillId", skill);
         }
     }

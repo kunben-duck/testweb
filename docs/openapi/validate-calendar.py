@@ -95,15 +95,21 @@ def main():
             schema(REGISTER, "post", status).validate(receipt)
         assert [(r["taskDetail"], r["triggerAt"]) for r in batch["activities"]] == [
             (r["taskDetail"], r["triggerAt"]) for r in receipt["activities"]]
+        dispatch, = (b for b in blocks if "scheduleTrigger" in b)
+        trigger = dispatch["scheduleTrigger"]
+        assert set(trigger) == {"activityId", "triggerId"} and trigger["triggerId"], manual
+        assert trigger["activityId"] == receipt["activities"][0]["activityId"], manual
+        assert dispatch["query"] == batch["activities"][0]["taskDetail"], manual
+        assert dispatch["skillId"] and dispatch["skillId"] != batch["activities"][0]["agentId"], manual
 
     assert "403" not in paths[REGISTER]["post"]["responses"]
     for field in fields:
         assert not registration.is_valid({k: v for k, v in example.items() if k != field}), field
     assert not registration.is_valid({**example, "requestId": " "})
-    for field in ("scheduleTrigger", "taskId", "arrangerId", "creationChatSkillId", "allowedAgentIds"):
+    for field in ("scheduleTrigger", "taskId", "arrangerId", "creationChatSkillId", "skillId", "allowedAgentIds"):
         assert not registration.is_valid({**example, field: "x"}), field
     item = batch["activities"][0]
-    for field in ("tenantId", "userId", "appId", "scheduleTrigger", "creationChatSkillId", "delegationRef", "taskId"):
+    for field in ("tenantId", "userId", "appId", "scheduleTrigger", "creationChatSkillId", "skillId", "taskId"):
         assert not registration.is_valid({**batch, "activities": [{**item, field: "x"}]}), field
     assert not registration.is_valid({**batch, "activities": []})
     assert not registration.is_valid({**batch, "activities": [{**item, "triggerAt": "2026-12-21"}]})
@@ -116,7 +122,7 @@ def main():
     for created, task, valid in [(False, None, True), (True, None, True), (True, "task_1", True),
                                  (False, "task_1", False)]:
         assert reminders.is_valid({**page, "items": [{**row, "taskCreated": created, "taskId": task}]}) == valid
-    for field in ("sessionId", "runId", "taskDetail", "participant", "triggerId", "delegationRef"):
+    for field in ("sessionId", "runId", "taskDetail", "participant", "triggerId", "dispatchSkillId"):
         assert not reminders.is_valid({**page, "items": [{**row, field: "private"}]}), field
     print("Calendar OpenAPI: 4 operations, examples, replay and reminder privacy checks passed.")
 

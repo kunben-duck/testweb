@@ -40,7 +40,7 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 
 按接入方选择：[产品与 Agent 手册](docs/architecture/workbench/workbench-agent-integration.md)（[Swagger](docs/openapi/workbench-agent-v1.json)）或[前端 HTTP 与 WS 手册](docs/architecture/workbench/workbench-frontend-integration.md)（[Swagger](docs/openapi/workbench-frontend-v1.json)）；另有[完整工作台 Swagger](docs/openapi/workbench-tasks-v1.json)。
 
-日历 POC 有[独立 OpenAPI](docs/openapi/workbench-calendar-v1.json)。部署先核对[数据库、身份及离线授权前置](docs/architecture/workbench/README.md#日历部署前置)：工作台和日历开关必须同时开启（`financeex.workbench.enabled=true`、`financeex.workbench.calendar.enabled=true`）。仅开启日历不应暴露部分能力；使用默认身份、缺少有效委托或下游不支持离线授权时，不能宣称可真实自动派发。
+日历 POC 有[独立 OpenAPI](docs/openapi/workbench-calendar-v1.json)。部署前核对[数据库、登录身份和技能映射](docs/architecture/workbench/README.md#日历部署前置)，同时开启 `financeex.workbench.enabled` 和 `financeex.workbench.calendar.enabled`。到点后，EX 按 `skillId` 直连现有领域 Agent 问答接口，无需单独的授权交换服务。定时请求不携带浏览器 Cookie，下游须支持此类调用并按触发号去重。
 
 - `interfaces`：`/v1/chat/runs`、WebSocket run topic subscribe、Event Resume、会话和文档上传协议适配。
 - `application`：聊天主编排、会话、记忆、RuntimeBinding、DomainAgent 会话绑定调用和 Relay Runtime 调用。

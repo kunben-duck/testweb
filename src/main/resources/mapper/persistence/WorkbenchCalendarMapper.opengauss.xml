@@ -76,12 +76,12 @@
         INSERT INTO fin_ex_wb_activity_t
             (activity_id, calendar_id, tenant_id, app_id, name, start_time, end_time, participant_json,
              activity_owner, created_by, content, extensions_json, agent_id, task_detail, trigger_at,
-             arranger_id, delegation_ref, task_owner_id, creation_chat_skill_id, creation_date, last_update_date)
+             arranger_id, task_owner_id, creation_chat_skill_id, creation_date, last_update_date)
         VALUES
         <foreach collection="rows" item="r" separator=",">
             (#{r.activityId}, #{calendarId}, #{tenant}, #{app}, #{r.name}, #{r.startTime}, #{r.endTime},
              #{r.participantJson}, #{r.activityowner}, #{r.createdBy}, #{r.content}, #{r.extensionsJson},
-             #{r.agentId}, #{r.taskDetail}, #{r.triggerAt}, #{r.arrangerId}, #{r.delegationRef},
+             #{r.agentId}, #{r.taskDetail}, #{r.triggerAt}, #{r.arrangerId},
              #{r.taskOwnerId}, #{r.creationChatSkillId}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         </foreach>
     </insert>

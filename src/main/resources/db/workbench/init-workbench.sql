@@ -336,7 +336,6 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_activity_t (
     task_detail TEXT NOT NULL,
     trigger_at TIMESTAMPTZ NOT NULL,
     arranger_id NVARCHAR2(128),
-    delegation_ref TEXT,
     task_owner_id NVARCHAR2(128),
     creation_chat_skill_id NVARCHAR2(128),
     version BIGINT NOT NULL DEFAULT 1,
@@ -625,15 +624,14 @@ COMMENT ON COLUMN fin_ex_wb_activity_t.name IS '共享提醒标题';
 COMMENT ON COLUMN fin_ex_wb_activity_t.start_time IS '计划展示开始时刻，提醒分页排序键';
 COMMENT ON COLUMN fin_ex_wb_activity_t.end_time IS '计划展示结束时刻';
 COMMENT ON COLUMN fin_ex_wb_activity_t.participant_json IS '业务参与人数组，不是提醒或任务的读权限';
-COMMENT ON COLUMN fin_ex_wb_activity_t.activity_owner IS '日程管理人，不推断为授权安排人或任务 owner';
+COMMENT ON COLUMN fin_ex_wb_activity_t.activity_owner IS '日程管理人，不决定日程安排人或任务 owner';
 COMMENT ON COLUMN fin_ex_wb_activity_t.created_by IS '登记创建方业务标识';
 COMMENT ON COLUMN fin_ex_wb_activity_t.content IS '展示说明，不作为触发 query';
 COMMENT ON COLUMN fin_ex_wb_activity_t.extensions_json IS '登记方扩展业务数据';
 COMMENT ON COLUMN fin_ex_wb_activity_t.agent_id IS '负责建单的业务 Agent 标识';
 COMMENT ON COLUMN fin_ex_wb_activity_t.task_detail IS '登记的待创建任务原文';
 COMMENT ON COLUMN fin_ex_wb_activity_t.trigger_at IS '约定首次触发时刻';
-COMMENT ON COLUMN fin_ex_wb_activity_t.arranger_id IS '日程安排人，默认取建卡用户，离线派发时另行核验委托';
-COMMENT ON COLUMN fin_ex_wb_activity_t.delegation_ref IS '受保护的委托引用，不保存凭据';
+COMMENT ON COLUMN fin_ex_wb_activity_t.arranger_id IS '日程安排人，默认取建卡用户，到点发起该用户的技能对话';
 COMMENT ON COLUMN fin_ex_wb_activity_t.task_owner_id IS '预期任务 owner，取日程安排人';
 COMMENT ON COLUMN fin_ex_wb_activity_t.creation_chat_skill_id IS '登记所在轮次的可信实际出站技能，无证据时为空';
 COMMENT ON COLUMN fin_ex_wb_activity_t.version IS '日程版本，用于条件写入';

@@ -14,10 +14,8 @@ import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatAd
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Claim;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Result;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatStore;
-import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarDelegationPort;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
-import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatCommand;
 import com.huawei.it.ex.one.domain.chat.ChatMessage;
 import com.huawei.it.ex.one.infrastructure.runtime.domainagent.ConfiguredDomainAgentClient;
@@ -59,6 +57,7 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         var builder = WebClient.builder().defaultCookie("browser-session", "must-not-forward")
                 .defaultHeader(HttpHeaders.COOKIE, "browser-session=must-not-forward").exchangeFunction(request -> {
             calls.incrementAndGet();
+            assertThat(request.url().toString()).isEqualTo("http://domain.invalid/api/chat");
             assertThat(request.cookies()).isEmpty();
             capturedHeaders.set(request.headers());
             var http = new MockClientHttpRequest(request.method(), request.url());
@@ -69,19 +68,15 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         });
         var props = new DomainAgentProperties();
         props.setEnabled(true);
-        props.setBaseUrl("https://domain.invalid");
+        props.setBaseUrl("http://domain.invalid");
         var wireMapper = new DomainAgentChatRequestMapper(props);
         ReflectionTestUtils.invokeMethod(wireMapper, "setWorkbenchTaskBinding", mock(WorkbenchTaskChatBinding.class));
         var client = new ConfiguredDomainAgentClient(builder, props, wireMapper, new DomainAgentResponseNormalizer(json));
         var service = financeServiceWithDomainClientAndBindings(sessions, messages, runs, events, runtimeRouteService(),
                 client, noopRuntime(), runtimeBindingRepository(), props);
         var store = new ReferenceStore();
-        var adapter = new WorkbenchCalendarChatAdapter(store, c -> {
-            assertThat(store.run.get()).isNull();
-            return new WorkbenchCalendarDelegationPort.Grant(new UserContext("t", "arranger", "User"), "app",
-                    "skill", WorkbenchCalendarDelegationPort.PURPOSE, true, true, true, Instant.now().plusSeconds(120), "short-lived");
-        }, launcher(service, store), new PermissionChecker(), true);
-        var claim = new Claim("t", "app", "a", "trg_01234567890123456789012345678901", "arranger", "ref", "skill",
+        var adapter = new WorkbenchCalendarChatAdapter(store, launcher(service, store), new PermissionChecker(), true);
+        var claim = new Claim("t", "app", "a", "trg_01234567890123456789012345678901", "arranger", "skill",
                 "  actual question\n", "worker", 1, Instant.now().plusSeconds(60));
         assertThat(adapter.dispatch(claim)).isEqualTo(Result.ADMITTED);
         assertThat(adapter.dispatch(claim)).isEqualTo(Result.ALREADY_ADMITTED);
@@ -89,8 +84,7 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         awaitEvent(events, "run.completed");
 
         assertThat(calls).hasValue(1);
-        assertThat(capturedHeaders.get().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer short-lived");
-        assertThat(capturedHeaders.get()).doesNotContainKey(HttpHeaders.COOKIE);
+        assertThat(capturedHeaders.get()).doesNotContainKeys(HttpHeaders.AUTHORIZATION, HttpHeaders.COOKIE);
         var wire = json.readTree(body.get());
         assertThat(wire.path("query").asText()).isEqualTo(claim.taskDetail());
         assertThat(wire.path("skillId").asText()).isEqualTo(claim.dispatchSkillId());
@@ -98,14 +92,14 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         assertThat(wire.path("chatSessionId").asText()).isEqualTo(store.session.get());
         assertThat(wire.path("runId").asText()).isEqualTo(store.run.get());
         assertThat(wire.path("messageId").asText()).isEqualTo(messages.messages.getFirst().id());
-        assertThat(body.get()).doesNotContain("short-lived", "delegationRef", "leaseOwner");
+        assertThat(body.get()).doesNotContain("must-not-forward", "delegationRef", "leaseOwner");
         assertThat(sessions.sessions).hasSize(1);
         assertThat(runs.runs).hasSize(1);
         assertThat(sessions.findByTenantIdAndUserIdAndId("t", "reader", store.session.get())).isEmpty();
         assertThat(messages.messages).extracting(ChatMessage::userId).containsOnly("arranger");
         assertThat(messages.messages).extracting(ChatMessage::content).containsExactly(claim.taskDetail(), "Real answer.");
         assertThat(messages.parts).isNotEmpty();
-        assertThat(messages.messages.toString()).doesNotContain("short-lived");
+        assertThat(messages.messages.toString()).doesNotContain("must-not-forward");
     }
 
     @Test

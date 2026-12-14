@@ -28,7 +28,7 @@ public record RuntimeForwardHeaders(@JsonIgnore String cookieHeader, Instant cre
 
     public RuntimeForwardHeaders {
         if (calendarInvocation != null && cookieHeader != null) {
-            throw new IllegalArgumentException("Offline delegation cannot carry a browser Cookie");
+            throw new IllegalArgumentException("Scheduled queries cannot carry a browser Cookie");
         }
     }
     private static final RuntimeForwardHeaders EMPTY = new RuntimeForwardHeaders(null, Instant.EPOCH);

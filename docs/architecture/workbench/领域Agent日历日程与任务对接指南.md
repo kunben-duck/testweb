@@ -14,7 +14,7 @@
 
 Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。**请求体顶层只需填写 `requestId` 和 `activities`。** 每批只对应一张日历和一位安排人。只登记一条日程也使用 `activities[]`。
 
-**登记成功只表示日程已保存。** 到点自动建单需要有效的离线委托。目标技能可用但缺少委托时，日程进入 `AUTH_REQUIRED`，EX 不会调用 Agent。
+**登记成功只表示日程已保存。** 到点后 EX 按 `skillId` 调用现有领域 Agent 问答接口。Agent 收到 `scheduleTrigger` 后，按触发号去重并提交工作台任务。
 
 ### 获取日历 ID
 
@@ -40,14 +40,14 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 
 日程继承日历的租户和前端建卡时指定的应用，Agent 登记时无需再传应用 ID。即使其他同事在共享日历中发起对话，**默认安排人仍是建卡人**。到点会话归安排人，任务的 `owner.id` 须与安排人一致。
 
-EX 按业务 Agent 的映射选择技能。无映射时，EX 尝试使用已匹配的来源对话技能。
+按上表登记时，先为租户配置 `agentId` 到 `skillId` 的[映射](README.md#日历部署前置)。EX 优先使用映射，缺失时只可使用登记时已匹配的来源对话技能。两者均无则记录 `FAILED / MISSING_DISPATCH_SKILL`，不调用 Agent。
 
 | 每条日程的字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `name` | string | 是 | 日程标题。 |
 | `startTime`、`endTime` | string | 均是 | 日历展示的起止时间，带时区偏移。EX 不从中推算触发时间。 |
 | `participant` | string[] | 是 | 这条日程的业务参与人，不是共享提醒的可见名单。同租户登录用户均可查看名称和计划时间；标题不要包含敏感明细。 |
-| `activityowner` | string | 否 | 日程业务负责人。省略时不推定负责人，不能凭此字段代替安排人授权。 |
+| `activityowner` | string | 否 | 日程业务负责人。省略时不推定负责人，不影响安排人和预期任务归属。 |
 | `createdBy` | string | 是 | 记录实际登记方，本例为 Agent。登记方、目标 Agent 和安排人可以不同。 |
 | `content` | string | 否 | 日程说明，供展示使用。 |
 | `extensions` | object | 否 | 自定义标签，例如税种、税期。 |
@@ -150,7 +150,7 @@ EX 按业务 Agent 的映射选择技能。无映射时，EX 尝试使用已匹�
 
 ### 创建日程后回复用户
 
-Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中的任务内容和触发时间对应起来，在原对话中逐条说明。已知缺少离线委托时，应提醒用户“日程已保存，缺少离线委托，暂时无法自动建单”。
+Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中的任务内容和触发时间对应起来，在原对话中逐条说明。
 
 > 已在税务日历创建 3 条日程。以下是待创建的任务和计划触发时间，均为北京时间。
 >
@@ -175,7 +175,9 @@ Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中�
 | --- | --- | --- | --- |
 | `demo` / `finance` | `trg_40e84e7f9f8646ce84dedaa2d757d5a8` | `cal_tax_01` → `act_tax_202612_01` | `null` |
 
-成功准入时，EX 为安排人新建带日历应用 ID 的平台会话并发起普通 Run，用户消息保存为 `taskDetail`。EX 用受保护的委托引用向可信 HTTPS 交换服务申请短期 Bearer，仅用于冻结技能的一次 HTTPS 领域聊天请求（如 `POST /api/chat`），不恢复 Cookie，不把凭据放入消息或数据库。下游须接受并校验这份受限凭据、支持触发去重；只接受浏览器 Cookie 的 Agent 不支持此方式。默认身份、无有效委托或不允许留存问答时不可作为真实自动派发环境。[部署前置](README.md#日历部署前置)列出需要联调的配置。
+EX 检查本地对话权限和历史持久化条件。成功准入时，EX 为安排人新建带日历应用 ID 的平台会话，发起普通 Run，把 `taskDetail` 保存为用户消息。EX 使用选定的 `skillId` 直连现有领域 Agent 问答接口，默认路径为 `POST /api/chat`。
+
+定时请求不携带浏览器 Cookie，也不通过额外接口交换令牌。下游按原有接入规则鉴权，并按触发号去重。若下游只接受浏览器 Cookie，请先确认其后台调用方式。参见[部署前置](README.md#日历部署前置)。
 
 ```json
 {
