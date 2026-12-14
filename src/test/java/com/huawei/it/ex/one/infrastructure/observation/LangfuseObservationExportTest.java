@@ -39,6 +39,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
@@ -264,6 +265,43 @@ class LangfuseObservationExportTest {
             f.turns.committed(run.failed(1), PRIVATE);
             await(() -> f.traces.stream().anyMatch(s -> "FAILED".equals(s.status())));
             await(() -> receiver.meters.find("financeex.observation.dropped").tag("reason", "export_http").counter() != null);
+        }
+    }
+
+    @Test
+    void closeWakesIdleWorkerWithoutSendingAPlaceholder() throws InterruptedException {
+        try (var receiver = new Receiver(200); var exporter = receiver.exporter()) {
+            var worker = (Thread) ReflectionTestUtils.getField(exporter, "worker");
+            await(() -> worker.getState() == Thread.State.WAITING);
+            exporter.close();
+            exporter.close();
+            assertThat(worker.join(Duration.ofSeconds(2))).isTrue();
+            assertThat(receiver.bodies).isEmpty();
+            assertThat(receiver.meters.find("financeex.observation.dropped").counters()).isEmpty();
+        }
+    }
+
+    @Test
+    void closeCancelsStalledExportAndDiscardsQueueWithoutReportingHttpFailure() throws InterruptedException {
+        try (var receiver = new Receiver(200, Mono.never()); var exporter = receiver.exporter();
+             var f = fixture(new OpenTelemetryObservationIdGenerator(), exporter)) {
+            var worker = (Thread) ReflectionTestUtils.getField(exporter, "worker");
+            f.start("stalled");
+            await(() -> !receiver.bodies.isEmpty() && !f.traces.isEmpty());
+            var snapshot = f.traces.getFirst();
+            for (int i = 0; i < 600; i++) {
+                exporter.stage(snapshot, f.ids.newObservationId(), null);
+            }
+            var rejected = receiver.meters.counter("financeex.observation.dropped", "reason", "export_queue");
+            double beforeClose = rejected.count();
+            assertThat(beforeClose).isPositive();
+            exporter.close();
+            assertThat(worker.join(Duration.ofSeconds(2))).isTrue();
+            exporter.stage(snapshot, f.ids.newObservationId(), null);
+            assertThat(receiver.bodies).hasSize(1);
+            assertThat(receiver.meters.find("financeex.observation.dropped").tag("reason", "export_http").counter())
+                    .isNull();
+            assertThat(rejected.count()).isEqualTo(beforeClose + 1);
         }
     }
 

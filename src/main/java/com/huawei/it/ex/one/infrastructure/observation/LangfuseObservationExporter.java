@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.api.trace.SpanId;
 import io.opentelemetry.api.trace.TraceId;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.netty.http.client.HttpClient;
 
 import org.springframework.http.HttpHeaders;
@@ -31,6 +32,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 public final class LangfuseObservationExporter implements ObservationExporter, AutoCloseable {
     private static final int BATCH_SIZE = 64;
+    private static final Map<String, Object> STOP = Map.of();
+    private final Object lifecycle = new Object();
+    private final Sinks.Empty<Void> stopSending = Sinks.empty();
     private final ArrayBlockingQueue<Map<String, Object>> queue = new ArrayBlockingQueue<>(512);
     private final ObservationDiagnostics diagnostics;
     private final URI endpoint;
@@ -52,7 +56,8 @@ public final class LangfuseObservationExporter implements ObservationExporter, A
                 .defaultHeader("x-langfuse-ingestion-version", "4")
                 .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(16 * 1024)).build();
         worker = Thread.ofPlatform().name("observation-langfuse-export").daemon()
-                .uncaughtExceptionHandler((thread, error) -> diagnostics.dropped("export_worker")).start(this::drain);
+                .uncaughtExceptionHandler((thread, error) -> diagnostics.dropped("export_worker")).unstarted(this::drain);
+        worker.start();
     }
 
     @Override
@@ -78,18 +83,27 @@ public final class LangfuseObservationExporter implements ObservationExporter, A
     }
 
     private void offer(Map<String, Object> span) {
-        if (closed || !queue.offer(span)) { diagnostics.dropped("export_queue"); }
+        synchronized (lifecycle) {
+            if (!closed && queue.offer(span)) { return; }
+        }
+        diagnostics.dropped("export_queue");
     }
 
     private void drain() {
-        while (!closed) {
+        while (true) {
             try {
+                var first = queue.take();
+                if (first == STOP) { return; }
                 var batch = new ArrayList<Map<String, Object>>(BATCH_SIZE);
-                batch.add(queue.take());
+                batch.add(first);
                 queue.drainTo(batch, BATCH_SIZE - 1);
+                // close 可能在 take 和 drainTo 之间放入 STOP，不能把它作为 span 发送。
+                if (closed) { return; }
                 send(batch);
             } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
+                // 这里是独立线程的最外层；意外中断时停止接收任务并结束线程。
+                close();
+                diagnostics.dropped("export_worker");
                 return;
             } catch (RuntimeException ignored) { diagnostics.dropped("export_http"); }
         }
@@ -104,14 +118,22 @@ public final class LangfuseObservationExporter implements ObservationExporter, A
                     return response.bodyToMono(JsonNode.class)
                             .map(json -> json.path("partialSuccess").path("rejectedSpans").asLong() == 0)
                             .switchIfEmpty(Mono.just(true));
-                }).block(Duration.ofSeconds(5));
-        if (!Boolean.TRUE.equals(ok)) { diagnostics.dropped("export_http"); }
+                })
+                .takeUntilOther(stopSending.asMono())
+                .block(Duration.ofSeconds(5));
+        // HTTP 空响应已在上面转为 true；因关闭取消等待时 block 返回 null。
+        if (Boolean.FALSE.equals(ok)) { diagnostics.dropped("export_http"); }
     }
 
     @Override
     public void close() {
-        closed = true;
-        worker.interrupt();
-        queue.clear();
+        synchronized (lifecycle) {
+            if (closed) { return; }
+            closed = true;
+            queue.clear();
+            if (Thread.currentThread() != worker) { queue.add(STOP); }
+        }
+        // 不在锁内调用 Reactor 的取消回调。
+        stopSending.tryEmitEmpty();
     }
 }
