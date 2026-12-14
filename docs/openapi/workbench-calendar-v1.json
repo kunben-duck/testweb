@@ -3,7 +3,7 @@
   "info": {
     "title": "FinanceEX 工作台日历 POC",
     "version": "1.0.0",
-    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。用户操作使用登录身份。机机登记由内部网关控制接入，日程归属由路径中的日历确定。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
+    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。前端操作与任务接口共用统一用户上下文。机机登记由内部网关控制接入，EX 不读取登录上下文，也不校验调用方权限。日程归属由路径中的日历确定。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
   },
   "tags": [{"name": "前端"}, {"name": "机机登记"}],
   "paths": {
@@ -80,7 +80,7 @@
     },
     "responses": {
       "BadInput": {"description": "字段、JSON 或查询参数非法；登记整批不写。格式错误等框架层拒绝可使用框架错误体。", "content": {"application/json": {"schema": {"type": "object"}, "example": {"code": "INVALID_FIELD"}}}},
-      "NoUser": {"description": "没有可信登录身份（含固定开发 Provider）。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "VERIFIED_USER_IDENTITY_REQUIRED"}}}},
+      "NoUser": {"description": "统一用户上下文缺少租户或用户身份。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "VERIFIED_USER_IDENTITY_REQUIRED"}}}},
       "NotFound": {"description": "该租户内找不到指定日历。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_NOT_FOUND"}}}},
       "Receipt": {"description": "201 返回首次登记结果，200 重放原始回执。各条目与请求同序。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BatchReceipt"}, "example": {"calendarId": "cal_tax_01", "activities": [{"activityId": "act_check", "version": 1, "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00", "dispatchStatus": "PENDING", "taskId": null}]}}}}
     },

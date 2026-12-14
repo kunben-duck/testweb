@@ -102,7 +102,7 @@ def main():
         assert dispatch["query"] == batch["activities"][0]["taskDetail"], manual
         assert dispatch["skillId"] and dispatch["skillId"] != batch["activities"][0]["agentId"], manual
 
-    assert "403" not in paths[REGISTER]["post"]["responses"]
+    assert {"401", "403"}.isdisjoint(paths[REGISTER]["post"]["responses"])
     for field in fields:
         assert not registration.is_valid({k: v for k, v in example.items() if k != field}), field
     assert not registration.is_valid({**example, "requestId": " "})

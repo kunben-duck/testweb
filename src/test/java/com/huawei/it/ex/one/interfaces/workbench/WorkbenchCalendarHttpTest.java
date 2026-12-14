@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
+import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarProperties;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarRegistration;
@@ -24,12 +25,15 @@ import com.huawei.it.ex.one.infrastructure.security.ApplicationAuthContextProvid
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import reactor.core.publisher.Mono;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.web.reactive.context.ReactiveWebApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -53,19 +57,41 @@ class WorkbenchCalendarHttpTest {
     private final WorkbenchCalendarRegistration registration =
             new WorkbenchCalendarRegistration(store, new WorkbenchTaskJson(json));
     private final WorkbenchCalendarService calendars = mock(WorkbenchCalendarService.class);
-    private final AuthContextProvider provider = mock(AuthContextProvider.class);
+    private final AuthContextProvider provider = mock(ApplicationAuthContextProvider.class);
     private final UserContext user = new UserContext("tenant", "user", "User");
 
     @Test
-    void userApiUsesCurrentLoginAndDisallowsAnonymousIncludingLocalPlaceholder() {
-        var web = users(provider);
-        web.get().uri(USER_PATH).header("X-User-Id", "pretend").exchange().expectStatus().isUnauthorized();
-        users(new ApplicationAuthContextProvider()).get().uri(USER_PATH).exchange().expectStatus().isUnauthorized();
+    void userHeaderCannotReplaceTheSharedUserContext() {
+        users(provider).get().uri(USER_PATH).header("X-User-Id", "pretend").exchange()
+                .expectStatus().isUnauthorized().expectBody().jsonPath("$.code").isEqualTo("VERIFIED_USER_IDENTITY_REQUIRED");
         verifyNoInteractions(calendars);
+    }
+
+    @Test
+    void calendarReadsUseTheSelectedApplicationProviderOncePerRequest() {
+        var web = users(provider);
         when(provider.resolve()).thenReturn(user);
+        when(calendars.list(user)).thenReturn(json.createObjectNode());
         when(calendars.reminders(user, "cal", 50, null)).thenReturn(json.createObjectNode().putNull("nextCursor"));
+        web.get().uri(USER_PATH).exchange().expectStatus().isOk();
         web.get().uri(USER_PATH + "/cal/activities").exchange().expectStatus().isOk();
+        verify(provider, times(2)).resolve();
+        verify(calendars).list(user);
         verify(calendars).reminders(user, "cal", 50, null);
+    }
+
+    @Test
+    void reactiveCalendarUsesTheSameSubscriberIdentityAsTasks() {
+        var reactive = mock(VerifiedWorkbenchIdentity.class);
+        var identity = new WorkbenchIdentityTrust(reactive, mock(ReactiveWebApplicationContext.class));
+        var web = WebTestClient.bindToController(new WorkbenchCalendarController(calendars, identity)).build();
+        when(reactive.resolveReactive()).thenReturn(Mono.empty()).thenReturn(Mono.just(user));
+        web.get().uri(USER_PATH).exchange().expectStatus().isUnauthorized();
+        verifyNoInteractions(calendars);
+        when(calendars.list(user)).thenReturn(json.createObjectNode());
+        web.get().uri(USER_PATH).exchange().expectStatus().isOk();
+        verify(calendars).list(user);
+        verify(reactive, never()).resolve();
     }
 
     @Test
@@ -74,7 +100,7 @@ class WorkbenchCalendarHttpTest {
         var codec = new WorkbenchTaskJson(json);
         var service = new WorkbenchCalendarService(store, new WorkbenchQueryCursor(codec, new WorkbenchProperties()), codec);
         var web = WebTestClient.bindToController(new WorkbenchCalendarController(
-                service, new WorkbenchIdentityTrust(provider), provider)).build();
+                service, new WorkbenchIdentityTrust(provider))).build();
         web.post().uri(USER_PATH).contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("calendarname", "tax"))
                 .exchange().expectStatus().isBadRequest().expectBody().jsonPath("$.code").isEqualTo("INVALID_appId");
         verifyNoInteractions(store);
@@ -111,7 +137,7 @@ class WorkbenchCalendarHttpTest {
     }
 
     @Test
-    void servletRegistersWithOnlyRequestIdAndActivitiesAndReactiveReplayReturnsSameReceipt() throws Exception {
+    void servletAndReactiveRegistrationNeedNoUserContextAndShareTheReceipt() throws Exception {
         var mvc = MockMvcBuilders.standaloneSetup(new WorkbenchInternalCalendarController(input, registration)).build();
         when(store.registrationCalendar(Map.of("calendarId", "cal"))).thenReturn(
                 Map.of("tenant_id", "tenant", "app_id", "finance", "created_by", "user"));
@@ -127,6 +153,7 @@ class WorkbenchCalendarHttpTest {
         when(store.receipt(anyMap())).thenReturn(Map.of("calendar_id", saved.get("calendarId"),
                 "payload_hash", saved.get("payloadHash"), "ack_json", saved.get("ackJson")));
         postBody(machine(), BODY).expectStatus().isOk().expectBody().json(response.getContentAsString());
+        verify(store, times(2)).registrationCalendar(Map.of("calendarId", "cal"));
         verify(store, times(1)).insertActivities(anyMap());
     }
 
@@ -168,7 +195,7 @@ class WorkbenchCalendarHttpTest {
     }
 
     private WebTestClient users(AuthContextProvider selected) {
-        var controller = new WorkbenchCalendarController(calendars, new WorkbenchIdentityTrust(selected), selected);
+        var controller = new WorkbenchCalendarController(calendars, new WorkbenchIdentityTrust(selected));
         return WebTestClient.bindToController(controller).build();
     }
 

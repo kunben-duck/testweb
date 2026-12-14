@@ -253,7 +253,7 @@ sequence 分配顺序，但不执行 Event INSERT；`run.lastSeq` 和 `stream-st
 缺口，页面未订阅或断线期间遗漏的业务内容不可恢复。
 
 当前 `ApplicationAuthContextProvider` 直接构造完整 `UserContext`，不再通过配置文件或环境变量模拟
-tenant/user。工作台不能使用这个占位实现；企业身份接入条件见[工作台入口](docs/architecture/workbench/README.md)。
+tenant/user。默认固定身份仅供本地单用户调试，生产环境须接入真实登录身份，详见[工作台入口](docs/architecture/workbench/README.md)。
 
 同一个 ChatService 会话下，Relay Delegate 与 Domain Expert 分别维护可恢复会话：各 Profile 首次进入时使用 `new`，再次命中相同 Profile 和相同 `appMode/roleName` 时使用 `resume`。敏感信息意图与普通复杂任务共用 Delegate Profile，但仅该 run 保留答案 `message.delta/message.snapshot`、问卷和必要会话状态；Relay 的 thinking、progress、agent、tool、reference、普通 card 及未知过程事件会在公共 Event 管线前丢弃，不推送、不落库且不生成历史 Parts。答案仍逐帧实时输出并可通过 Event Resume 恢复。该模式只保存在 run 私有 metadata，不写入 Binding，因此后续普通 Delegate run 恢复完整事件流。Delegate正常完成后把Binding从`ACTIVE`改为`RESUMABLE`，下一轮重新路由；Domain Expert默认保持`ACTIVE`并优先续接。两者均保留真实`runtimeSessionId`，不同Profile和角色不交叉复用。
 

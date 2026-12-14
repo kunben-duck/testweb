@@ -4,13 +4,10 @@
 
 package com.huawei.it.ex.one.interfaces.workbench;
 
-import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarService;
-import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson;
 import com.huawei.it.ex.one.domain.auth.UserContext;
-import com.huawei.it.ex.one.infrastructure.security.ApplicationAuthContextProvider;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -38,30 +35,26 @@ import java.util.function.Function;
 public class WorkbenchCalendarController extends WorkbenchTaskHttpErrors {
     private final WorkbenchCalendarService calendars;
     private final WorkbenchIdentityTrust identity;
-    private final boolean placeholder;
 
-    public WorkbenchCalendarController(WorkbenchCalendarService calendars, WorkbenchIdentityTrust identity,
-            AuthContextProvider selectedProvider) {
+    public WorkbenchCalendarController(WorkbenchCalendarService calendars, WorkbenchIdentityTrust identity) {
         this.calendars = calendars;
         this.identity = identity;
-        // The built-in local provider returns a fixed demo identity even on anonymous requests.
-        this.placeholder = selectedProvider instanceof ApplicationAuthContextProvider;
     }
 
     @PostMapping(consumes = "application/json")
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<ObjectNode> create(@RequestBody ObjectNode body) {
-        return authenticated(user -> calendars.create(user, body));
+        return withUser(user -> calendars.create(user, body));
     }
 
     @GetMapping
     public Mono<ObjectNode> list() {
-        return authenticated(calendars::list);
+        return withUser(calendars::list);
     }
 
     @GetMapping("/{calendarId}/activities")
     public Mono<ObjectNode> reminders(@PathVariable String calendarId, @RequestParam MultiValueMap<String, String> params) {
-        return authenticated(user -> {
+        return withUser(user -> {
             // POC: only a forward keyset page, without date/participant filters.
             if (!Set.of("limit", "cursor").containsAll(params.keySet())) throw WorkbenchTaskJson.bad("query");
             for (var values : params.values()) {
@@ -75,19 +68,8 @@ public class WorkbenchCalendarController extends WorkbenchTaskHttpErrors {
         });
     }
 
-    private <T> Mono<T> authenticated(Function<UserContext, T> work) {
-        if (placeholder) throw unauthenticated();
-        Mono<UserContext> user;
-        try {
-            user = identity.captureUser();
-        } catch (SecurityException ex) {
-            throw unauthenticated();
-        }
-        return user.onErrorMap(SecurityException.class, ex -> unauthenticated())
-                .flatMap(u -> Mono.fromCallable(() -> work.apply(u)).subscribeOn(Schedulers.boundedElastic()));
-    }
-
-    private static WorkbenchTaskFault unauthenticated() {
-        return new WorkbenchTaskFault(401, "VERIFIED_USER_IDENTITY_REQUIRED");
+    private <T> Mono<T> withUser(Function<UserContext, T> work) {
+        return identity.captureUser().flatMap(user ->
+                Mono.fromCallable(() -> work.apply(user)).subscribeOn(Schedulers.boundedElastic()));
     }
 }

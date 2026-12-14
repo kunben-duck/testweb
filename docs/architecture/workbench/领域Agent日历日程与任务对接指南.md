@@ -12,7 +12,7 @@
 
 ## 1. 批量登记日程
 
-Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。**请求体顶层只需填写 `requestId` 和 `activities`。** 每批只对应一张日历和一位安排人。只登记一条日程也使用 `activities[]`。
+Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。EX 登记时不读取登录用户上下文，也不校验调用方权限。**请求体顶层只需填写 `requestId` 和 `activities`。** 每批只对应一张日历和一位安排人。只登记一条日程也使用 `activities[]`。
 
 **登记成功只表示日程已保存。** 到点后 EX 按 `skillId` 调用现有领域 Agent 问答接口。Agent 收到 `scheduleTrigger` 后，按触发号去重并提交工作台任务。
 
