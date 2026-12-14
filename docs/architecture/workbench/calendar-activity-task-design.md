@@ -58,7 +58,7 @@ sequenceDiagram
 
 ### 2.2 一次提交日程、任务内容和触发时间
 
-Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`。同一张日历、同一安排人的多条日程可一次提交。批次顶层必填 `requestId`、`tenantId`、`userId` 和 `activities`。EX 从日历读取 `appId`，如传入则须一致。`sessionId`、`runId` 用于查找来源技能，`delegationRef` 用于离线派发，三者均为可选登记参数。每条日程除基本字段外还需填写下列三个字段。
+Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`。同一张日历、同一安排人的多条日程可一次提交。批次顶层只需填写 `requestId`、`tenantId`、`userId` 和 `activities`，所属应用由 EX 从日历读取。每条日程除基本字段外还需填写下列三个字段。
 
 | 日程字段 | 含义 | 取值规则 |
 | --- | --- | --- |
@@ -73,10 +73,6 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
   "requestId": "reg_tax_check_01",
   "tenantId": "demo",
   "userId": "u_chen",
-  "appId": "finance",
-  "delegationRef": "deleg_tax_01",
-  "sessionId": "session_tax_01",
-  "runId": "run_tax_arrange_01",
   "activities": [
     {
       "name": "申报核账",
@@ -117,9 +113,9 @@ EX 按租户和日历 ID 确定应用归属，校验整批数据后一次提交�
 
 ### 2.3 登记失败或回执丢失
 
-- 缺少批次必填字段或任一日程字段不合法，返回 `400`，整批不写入。日历不存在、租户不匹配或所传 `appId` 与日历不一致，返回 `404 CALENDAR_NOT_FOUND`。
+- 缺少批次必填字段或任一日程字段不合法，返回 `400`，整批不写入。日历不存在或不属于请求租户时，返回 `404 CALENDAR_NOT_FOUND`。
 - 登记 `requestId` 标识整批。回执丢失时，沿用原路径、请求号和有序请求体重发。EX 在同一租户、应用内按登记请求号去重，重放成功返回 `200` 和原始回执。即使日程已触发，原始回执也不会变成实时状态。
-- 同一登记键更换日历、`userId`、`sessionId`、`runId`、日程内容或顺序，返回 `409 CALENDAR_REQUEST_CONFLICT`。`delegationRef` 不参与指纹计算，重放不会补填或替换原引用。调度重试不重新登记日程。
+- 同一登记键更换日历、`userId`、日程内容或顺序，返回 `409 CALENDAR_REQUEST_CONFLICT`。重放不会修改已登记的日程。调度重试不重新登记日程。
 
 ### 2.4 按日历查全部提醒，按工作台权限打开任务（本期）
 
@@ -136,9 +132,9 @@ EX 按租户和日历 ID 确定应用归属，校验整批数据后一次提交�
 
 **登记和重放。** 内部服务通过网关接入，EX 直接读取批次里的 `tenantId` 和 `userId`。登记路径不再调用专用授权服务，不比对 `createdBy` 与调用主体，也不校验 `agentId` 白名单。`userId` 决定到点会话的安排人和建单时预期的 `owner.id`。前端接口仍使用登录身份。
 
-**离线派发。** 缺少 `delegationRef` 仍可登记。若需要自动建单，首次登记就要提供有效的委托业务引用。技能已确定但缺少该引用时，到点将进入 `AUTH_REQUIRED`，不发送请求。EX 到点按安排人、租户、应用和技能核验委托并换取短期凭据，不保存 Cookie 或短期令牌。触发后的问答按普通会话的消息留存规则保存，不复制到日程中。参见[领域聊天出站鉴权](../../agent-runtime-forwarding.md)。
+**离线派发。** 登记成功只表示日程已保存。自动建单需要安排人的有效离线委托。技能已确定但缺少委托时，到点将进入 `AUTH_REQUIRED`，不发送请求。EX 到点按安排人、租户、应用和技能核验委托并换取短期凭据，不保存 Cookie 或短期令牌。触发后的问答按普通会话的消息留存规则保存，不复制到日程中。参见[领域聊天出站鉴权](../../agent-runtime-forwarding.md)。
 
-**来源技能。** EX 只读取同一租户、安排人和日历的 `DOMAIN_AGENT` 对话。传 `runId` 时按该轮查询，同时传 `sessionId` 时需属于该平台会话。仅传 `sessionId` 时查该会话中状态为 `RUNNING` 的对话。匹配后将实际技能保存为只读的 `creationChatSkillId`，省略两个 ID 或未匹配时留空。对话后续切换技能不影响已登记日程。
+**来源技能。** EX 只在同一租户、安排人和日历的 `DOMAIN_AGENT` 对话中匹配来源技能。匹配后将实际技能保存为只读的 `creationChatSkillId`，未匹配时留空。对话后续切换技能不影响已登记日程。
 
 | 首次投递时的条件 | EX 如何选定 `dispatchSkillId` |
 | --- | --- |
@@ -245,9 +241,9 @@ data: {"content":"与总账金额。","endFlag":true}
 | 同一轮对话安排三件独立工作 | 选中的日历新增三条日程。Agent 逐条确认任务与时间。到点前新增工作台任务数为零。 |
 | 陈某建卡并登记三条；同租户未参与的用户换设备登录 | 列表含该卡，按卡可分页读全三条提醒；同一开始时间的不同日程不遗漏，其他日历的提醒不混入，跨租户不可查。 |
 | 核账任务回填前后刷新同一日历 | 核账行由 false/null 变为 true/真实 ID；无任务权限者看到 true/null，其他日程仍为 false/null。有权限者可打开现有工作台详情，撤权后不能打开。 |
-| 登记未提供 `delegationRef`，目标技能可解析 | 登记返回 `201`。到点进入 `AUTH_REQUIRED`，不会发起聊天或创建工作台任务。 |
+| 目标技能可解析，安排人缺少有效离线委托 | 登记返回 `201`。到点进入 `AUTH_REQUIRED`，不会发起聊天或创建工作台任务。 |
 | 缺少批次 `tenantId`、`userId` 或第二条的触发时间 | 返回 `400`，整批不落库，Agent 不回复已安排。 |
-| 日历不属于请求租户，或显式提供的 `appId` 与日历不一致 | 返回 `404 CALENDAR_NOT_FOUND`，不写入也不返回历史回执。 |
+| 日历不存在或不属于请求租户 | 返回 `404 CALENDAR_NOT_FOUND`，不写入也不返回历史回执。 |
 | 登记回执丢失后整批重发 | 返回同一组三个日程 ID。更改顺序或目标日历后用原号提交，返回冲突。 |
 | 关闭浏览器，三条日程依次到点或同一时间到点 | 各有独立触发号。全部成功后得到三个不同任务，每条日程只指向自己的那一个。 |
 | 无人在线时触发，Agent 只返回普通正文和结束帧 | 安排人稍后能在会话历史看到 taskDetail 和实际回复。只有聊天而没有建单提交时仍显示任务未创建；建单先完成时不必等待流结束。其他日历读者不能读取该私聊。 |

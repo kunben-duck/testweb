@@ -30,8 +30,9 @@ import java.util.Set;
 @Service
 @ConditionalOnProperty(prefix = "financeex.workbench", name = {"enabled", "calendar.enabled"}, havingValue = "true")
 public class WorkbenchCalendarRegistration {
-    private static final Set<String> BATCH_FIELDS = Set.of("requestId", "tenantId", "appId", "userId",
-            "sessionId", "runId", "delegationRef", "activities");
+    // Keep accepting context sent by older callers without requiring it for registration.
+    private static final Set<String> BATCH_FIELDS = Set.of("requestId", "tenantId", "userId", "activities",
+            "appId", "sessionId", "runId", "delegationRef");
     private static final Set<String> FIELDS = Set.of("name", "startTime", "endTime", "participant", "activityowner",
             "createdBy", "content", "extensions", "agentId", "taskDetail", "triggerAt");
     private static final int INSERT_GROUP = 256;
@@ -46,8 +47,7 @@ public class WorkbenchCalendarRegistration {
     public record Result(boolean created, ObjectNode response) { }
     private record Batch(List<Map<String, Object>> rows, ObjectNode ack) { }
 
-    private record Registration(String calendarId, String tenantId, String appId, String userId,
-                                String delegationRef, String creationChatSkillId) { }
+    private record Registration(String calendarId, String tenantId, String appId, String userId) { }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result register(String calendarId, ObjectNode body) {
@@ -55,10 +55,11 @@ public class WorkbenchCalendarRegistration {
         String requestId = required(body, "requestId", 128);
         Registration registration = resolve(calendarId, body);
         var batch = prepare(body.path("activities"), registration);
-        String hash = fingerprint(body, registration);
+        String hash = fingerprint(body, registration, false);
         var receipt = args("tenant", registration.tenantId(), "app", registration.appId(), "requestId", requestId,
                 "calendarId", calendarId, "payloadHash", hash, "ackJson", batch.ack().toString());
-        if (store.insertReceipt(receipt) == 0) return replay(registration, requestId, hash);
+        if (store.insertReceipt(receipt) == 0) return replay(registration, body, hash);
+        attachContext(registration, body, batch.rows());
         insert(registration, batch.rows());
         return new Result(true, batch.ack());
     }
@@ -66,21 +67,27 @@ public class WorkbenchCalendarRegistration {
     private Registration resolve(String calendarId, ObjectNode body) {
         String tenant = required(body, "tenantId", 64);
         String user = required(body, "userId", 64);
-        String app = optional(body, "appId", 128);
-        String delegation = optional(body, "delegationRef", Integer.MAX_VALUE);
         var card = valid(calendarId, 64) ? store.calendar(args("tenant", tenant, "calendarId", calendarId)) : null;
-        if (card == null || (app != null && !app.equals(card.get("app_id")))) {
-            throw new WorkbenchTaskFault(404, "CALENDAR_NOT_FOUND");
-        }
-        String session = optional(body, "sessionId", 64);
-        String run = optional(body, "runId", 64);
-        String skill = session == null && run == null ? null : store.creationChatSkill(args("tenant", tenant,
-                "user", user, "calendarId", calendarId, "sessionId", session, "runId", run));
-        return new Registration(calendarId, tenant, (String) card.get("app_id"), user, delegation, skill);
+        if (card == null) throw new WorkbenchTaskFault(404, "CALENDAR_NOT_FOUND");
+        return new Registration(calendarId, tenant, (String) card.get("app_id"), user);
     }
 
-    private static String optional(ObjectNode body, String name, int max) {
-        return body.has(name) ? required(body, name, max) : null;
+    private void attachContext(Registration registration, ObjectNode body, List<Map<String, Object>> rows) {
+        String session = hint(body, "sessionId");
+        String run = hint(body, "runId");
+        String delegation = hint(body, "delegationRef");
+        String skill = session == null && run == null ? null : store.creationChatSkill(args(
+                "tenant", registration.tenantId(), "user", registration.userId(),
+                "calendarId", registration.calendarId(), "sessionId", session, "runId", run));
+        for (var row : rows) {
+            row.put("delegationRef", delegation);
+            row.put("creationChatSkillId", skill);
+        }
+    }
+
+    private static String hint(ObjectNode body, String name) {
+        String value = body.path(name).textValue();
+        return value == null || value.isBlank() || !WorkbenchCalendarInput.storable(value) ? null : value;
     }
 
     private Batch prepare(JsonNode activities, Registration registration) {
@@ -99,27 +106,32 @@ public class WorkbenchCalendarRegistration {
         return new Batch(rows, ack);
     }
 
-    private String fingerprint(ObjectNode body, Registration registration) {
-        // Preserve the original key for batches registered before the change. The card scopes app and tenant.
-        // A refreshed reference on a retry must never update the original schedule.
+    private String fingerprint(ObjectNode body, Registration registration, boolean legacy) {
         var request = json.object().put("requestId", body.get("requestId").textValue());
         request.set("activities", body.get("activities"));
-        if (body.has("sessionId")) request.set("sessionId", body.get("sessionId"));
-        if (body.has("runId")) request.set("runId", body.get("runId"));
+        // Only old receipts included the conversation identifiers. Never write that format again.
+        if (legacy && body.has("sessionId")) request.set("sessionId", body.get("sessionId"));
+        if (legacy && body.has("runId")) request.set("runId", body.get("runId"));
         var envelope = json.object().put("calendarId", registration.calendarId()).put("arrangerId", registration.userId())
                 .put("registeringSubject", body.path("activities").get(0).path("createdBy").textValue());
         envelope.set("request", request);
         return json.hash(envelope);
     }
 
-    private Result replay(Registration registration, String requestId, String hash) {
-        var key = args("tenant", registration.tenantId(), "app", registration.appId(), "requestId", requestId);
+    private Result replay(Registration registration, ObjectNode body, String hash) {
+        var key = args("tenant", registration.tenantId(), "app", registration.appId(),
+                "requestId", body.get("requestId").textValue());
         var prior = store.receipt(key);
         if (prior == null || !registration.calendarId().equals(prior.get("calendar_id"))
-                || !hash.equals(prior.get("payload_hash"))) {
+                || !matchesReceipt(prior.get("payload_hash"), hash, body, registration)) {
             throw new WorkbenchTaskFault(409, "CALENDAR_REQUEST_CONFLICT");
         }
         return new Result(false, json.read((String) prior.get("ack_json")));
+    }
+
+    private boolean matchesReceipt(Object saved, String hash, ObjectNode body, Registration registration) {
+        if (hash.equals(saved)) return true;
+        return (body.has("sessionId") || body.has("runId")) && fingerprint(body, registration, true).equals(saved);
     }
 
     private void insert(Registration registration, List<Map<String, Object>> rows) {
@@ -156,7 +168,6 @@ public class WorkbenchCalendarRegistration {
                 "participantJson", participants.toString(), "activityowner", owner, "createdBy", creator,
                 "content", content, "extensionsJson", extensions == null ? "{}" : extensions.toString(),
                 "agentId", agent, "taskDetail", detail, "triggerAt", trigger, "arrangerId", registration.userId(),
-                "delegationRef", registration.delegationRef(), "taskOwnerId", registration.userId(),
-                "creationChatSkillId", registration.creationChatSkillId());
+                "taskOwnerId", registration.userId());
     }
 }

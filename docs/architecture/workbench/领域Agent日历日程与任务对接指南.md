@@ -12,19 +12,17 @@
 
 ## 1. 批量登记日程
 
-Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。首次登记和重放均由内部服务在请求体顶层提供租户和安排人，EX 不再调用单独的登记授权服务。每批只对应一张日历和一位安排人。只登记一条日程也使用 `activities[]`。
+Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。**请求体顶层只需填写 `requestId`、`tenantId`、`userId` 和 `activities`。** 每批只对应一张日历和一位安排人。只登记一条日程也使用 `activities[]`。
 
-**登记成功只表示日程已保存。** 如需到点自动建单，首次提交时请带上有效的 `delegationRef`。省略它也能登记，但在目标技能可用时，到点将进入 `AUTH_REQUIRED`，不会调用 Agent。请勿使用 Cookie 或访问令牌代替业务引用。
+**登记成功只表示日程已保存。** 到点自动建单需要有效的离线委托。目标技能可用但缺少委托时，日程进入 `AUTH_REQUIRED`，EX 不会调用 Agent。
 
 ### 获取日历 ID
 
-用户在 EX 选好日历后，Agent 从本轮普通聊天请求的**顶层**读取 `calendarId`。本例的聊天业务字段如下。
+用户在 EX 选好日历后，Agent 从本轮普通聊天请求的**顶层**读取 `calendarId`。下面节选与选取日历有关的字段。
 
 ```json
 {
   "skillId": "skill_tax_chat",
-  "chatSessionId": "session_tax_01",
-  "runId": "run_tax_arrange_01",
   "query": "在税务日历安排 12 月 21 日 09:30 核账、14:00 汇总差异，12 月 23 日 10:00 归档申报资料。核账和汇总这两条日程也让林某查看。",
   "calendarId": "cal_tax_01"
 }
@@ -40,13 +38,9 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 | `requestId` | string | 是 | **整批登记**的唯一请求号。回执丢失时保留原号及整个请求内容。 |
 | `tenantId` | string | 是 | 日历所属租户，1–64 字符。 |
 | `userId` | string | 是 | 安排人的平台用户 ID，1–64 字符。到点为该用户发起对话，任务创建时的 `owner.id` 须与其一致。 |
-| `appId` | string | 否 | EX 从日历记录取得。如传入，必须与记录一致。 |
-| `delegationRef` | string | 否 | 用于离线派发的非空委托业务引用。重放不更新已保存的引用。 |
-| `sessionId` | string | 否 | 取普通聊天请求的 `chatSessionId`，1–64 字符。不要填下游会话号。 |
-| `runId` | string | 否 | 取登记日程的那轮平台 Run ID，1–64 字符。 |
 | `activities` | object[] | 是 | 至少一条。每条日程独立填写下表中的字段。 |
 
-`sessionId` 和 `runId` 仅用于查询来源技能。EX 在同一租户、安排人、日历下匹配 `DOMAIN_AGENT` 对话。传 `runId` 时按该轮查找，同时传 `sessionId` 时还须属于该会话。仅传 `sessionId` 时只查该会话处于 `RUNNING` 的对话。省略两者或查不到匹配记录时来源技能留空，仍可按已配置的业务 Agent 映射派发。请勿传 `creationChatSkillId`。
+EX 从日历读取所属应用，按业务 Agent 的映射选择技能。无映射时，EX 尝试使用已匹配的来源对话技能。
 
 | 每条日程的字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -63,7 +57,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 
 ### 一次登记三条日程
 
-请求体和日程对象只接受上表字段，`extensions` 可携带业务字段。`participant` 必传，可为 `[]`。日程内的 ID 非空白且至多 128 字符，标题至多 300 字符。`endTime` 必须晚于 `startTime`，三种时间均带偏移且精度不细于微秒，不要求 `triggerAt` 落在展示区间内。请求体超过工作台限额返回 `413 BATCH_TOO_LARGE`。
+`participant` 必传，可为 `[]`。日程内的 ID 非空白且至多 128 字符，标题至多 300 字符。`endTime` 必须晚于 `startTime`，三种时间均带偏移且精度不细于微秒，不要求 `triggerAt` 落在展示区间内。请求体超过工作台限额返回 `413 BATCH_TOO_LARGE`。
 
 本例中，陈某已确认展示区间，林某的用户 ID 已核实为 `u_lin`。税务 Agent 将三条日程一次提交至 `POST /v1/internal/calendars/cal_tax_01/activities`。
 
@@ -72,10 +66,6 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
   "requestId": "reg_tax_dec_batch_01",
   "tenantId": "demo",
   "userId": "u_chen",
-  "appId": "finance",
-  "delegationRef": "deleg_tax_01",
-  "sessionId": "session_tax_01",
-  "runId": "run_tax_arrange_01",
   "activities": [
     {
       "name": "申报核账",
@@ -162,9 +152,9 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 
 ### 创建日程后回复用户
 
-Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中的任务内容和触发时间对应起来，在原对话中逐条说明。未提供 `delegationRef` 时应说明“日程已保存，缺少离线委托，暂时无法自动建单”。下面的示例假设已提供有效委托。
+Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中的任务内容和触发时间对应起来，在原对话中逐条说明。已知缺少离线委托时，应提醒用户“日程已保存，缺少离线委托，暂时无法自动建单”。
 
-> 已在税务日历创建 3 条日程。以下均为北京时间，到点后将分别发起任务创建。
+> 已在税务日历创建 3 条日程。以下是待创建的任务和计划触发时间，均为北京时间。
 >
 > | 日程 | 待创建的任务 | 触发创建时间 |
 > | --- | --- | --- |
@@ -175,9 +165,9 @@ Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中�
 ### 失败和重试
 
 - 整批原子提交。例如第二条遗漏 `triggerAt`，EX 返回 `400`，三条日程均不创建。修正后提交完整批次。
-- 日历不存在、与 `tenantId` 不匹配或传入的 `appId` 与日历不一致时，返回 `404 CALENDAR_NOT_FOUND`。请核对请求路径和批次参数。
+- 日历不存在或不属于请求租户时，返回 `404 CALENDAR_NOT_FOUND`。请核对路径中的 `calendarId` 和请求体的 `tenantId`。
 - 未收到回执时，用原 `requestId`、原路径和相同的完整正文（含数组顺序）重发，不拆批也不换号。已成功登记的请求返回 `200` 和原整批回执。回执中的 `PENDING`、`null` 只反映登记时的状态，不能据此重复发起建单。
-- 在同一租户和日历应用内，使用原请求号更换日历、`userId`、`sessionId`、`runId`、日程内容或顺序，返回 `409 CALENDAR_REQUEST_CONFLICT`。`delegationRef` 不计入请求指纹，仅补传或换传该值仍返回原回执，不会修改原日程。
+- 在同一租户和日历应用内，使用原请求号更换日历、`userId`、日程内容或顺序，返回 `409 CALENDAR_REQUEST_CONFLICT`。重放不会修改已登记的日程。
 
 ## 2. 到点后在新会话中调用 Agent
 

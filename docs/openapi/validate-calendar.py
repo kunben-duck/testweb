@@ -64,10 +64,17 @@ def main():
         schema(path, method, status).validate(body)
 
     registration = schema(REGISTER, "post")
+    fields = {"requestId", "tenantId", "userId", "activities"}
+    assert set(registration.schema["properties"]) == fields
+    assert set(registration.schema["required"]) == fields
+    assert registration.schema["additionalProperties"] is False
+    example = paths[REGISTER]["post"]["requestBody"]["content"]["application/json"]["example"]
+    assert set(example) == fields
     for manual in ["领域Agent日历日程与任务对接指南.md", "calendar-activity-task-design.md"]:
         blocks = examples(manual)
         batch, = (b for b in blocks if "requestId" in b and "activities" in b)
         receipt, = (b for b in blocks if "calendarId" in b and "activities" in b)
+        assert set(batch) == fields, manual
         registration.validate(batch)
         for status in ("201", "200"):
             schema(REGISTER, "post", status).validate(receipt)
@@ -75,14 +82,12 @@ def main():
             (r["taskDetail"], r["triggerAt"]) for r in receipt["activities"]]
 
     assert "403" not in paths[REGISTER]["post"]["responses"]
-    minimum = {k: batch[k] for k in ("requestId", "tenantId", "userId", "activities")}
-    registration.validate(minimum)
-    for field in minimum:
-        assert not registration.is_valid({k: v for k, v in minimum.items() if k != field}), field
-    for field in ("tenantId", "userId", "sessionId", "runId", "appId", "delegationRef"):
-        assert not registration.is_valid({**minimum, field: " "}), field
+    for field in fields:
+        assert not registration.is_valid({k: v for k, v in example.items() if k != field}), field
+    for field in ("requestId", "tenantId", "userId"):
+        assert not registration.is_valid({**example, field: " "}), field
     for field in ("scheduleTrigger", "taskId", "arrangerId", "creationChatSkillId", "allowedAgentIds"):
-        assert not registration.is_valid({**minimum, field: "x"}), field
+        assert not registration.is_valid({**example, field: "x"}), field
     item = batch["activities"][0]
     for field in ("tenantId", "userId", "appId", "scheduleTrigger", "creationChatSkillId", "delegationRef", "taskId"):
         assert not registration.is_valid({**batch, "activities": [{**item, field: "x"}]}), field

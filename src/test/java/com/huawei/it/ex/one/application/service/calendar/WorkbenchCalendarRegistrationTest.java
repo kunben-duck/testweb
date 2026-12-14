@@ -59,7 +59,7 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @Test
-    void originalOrderedReceiptIsIndependentOfCurrentStateAndRotatingDelegationReference() {
+    void optionalContextDoesNotChangeReceiptOrOverwriteTheOriginalSchedule() {
         body.put("delegationRef", "ref-A").put("appId", "finance").put("sessionId", "session").put("runId", "run");
         when(store.creationChatSkill(Map.of("tenant", "tenant", "user", "arranger", "calendarId", "cal",
                 "sessionId", "session", "runId", "run"))).thenReturn("origin");
@@ -76,19 +76,23 @@ class WorkbenchCalendarRegistrationTest {
                 .containsEntry("creationChatSkillId", "origin").containsEntry("activityowner", "manager")
                 .containsEntry("delegationRef", "ref-A").containsEntry("agentId", "target");
         persistedRows.getFirst().put("taskId", "real-task");
-        var replay = registration.register("cal", body.deepCopy().put("delegationRef", "ref-B"));
+        var replay = registration.register("cal", body.deepCopy().put("delegationRef", "ref-B")
+                .put("appId", "other-app").put("sessionId", "other-session").put("runId", "other-run"));
         assertThat(replay.created()).isFalse();
         assertThat(replay.response()).isEqualTo(first.response());
+        body.remove(List.of("appId", "sessionId", "runId", "delegationRef"));
+        assertThat(registration.register("cal", body).response()).isEqualTo(first.response());
+        assertThat(persistedRows.getFirst()).containsEntry("creationChatSkillId", "origin")
+                .containsEntry("delegationRef", "ref-A");
+        verify(store, times(1)).creationChatSkill(anyMap());
         verify(store, times(1)).insertActivities(anyMap());
     }
 
     @Test
-    void changedUserCalendarSourceOrderOrBusinessContentCannotReplay() {
+    void changedUserCalendarOrderOrBusinessContentCannotReplay() {
         registration.register("cal", body);
         reject(409, () -> registration.register("cal", body.deepCopy().put("userId", "other-user")));
         reject(409, () -> registration.register("other", body));
-        reject(409, () -> registration.register("cal", body.deepCopy().put("sessionId", "new-session")));
-        reject(409, () -> registration.register("cal", body.deepCopy().put("runId", "new-run")));
         var reordered = body.deepCopy();
         ArrayNode rows = reordered.withArray("activities");
         rows.add(rows.remove(0));
@@ -108,12 +112,17 @@ class WorkbenchCalendarRegistrationTest {
                 .containsEntry("delegationRef", null).containsEntry("creationChatSkillId", null);
         verify(store).calendar(Map.of("tenant", "tenant", "calendarId", "cal"));
         verify(store, never()).creationChatSkill(anyMap());
-        assertThat(registration.register("cal", body.deepCopy().put("appId", "finance")).created()).isFalse();
+        var retry = body.deepCopy().put("appId", "other-app").put("sessionId", "stale").put("runId", "later");
+        assertThat(registration.register("cal", retry).created()).isFalse();
+        verify(store, never()).creationChatSkill(anyMap());
         verify(store).receipt(Map.of("tenant", "tenant", "app", "finance", "requestId", "reg-1"));
     }
 
-    @Test
-    void acceptsAReplayOfThePreviousRegistrationFormatWithoutDuplicateActivities() {
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"sessionId\":\"s\"}", "{\"runId\":\"r\"}",
+            "{\"sessionId\":\"s\",\"runId\":\"r\"}"})
+    void acceptsOriginalRequestsForOlderReceiptsWithoutDuplicateActivities(String source) {
+        body.setAll(json.read(source));
         var original = body.deepCopy();
         original.remove(List.of("tenantId", "userId"));
         var oldEnvelope = json.object().put("calendarId", "cal").put("arrangerId", "arranger")
@@ -122,13 +131,16 @@ class WorkbenchCalendarRegistrationTest {
         persistedReceipt = Map.of("calendar_id", "cal", "payload_hash", json.hash(oldEnvelope),
                 "ack_json", "{\"calendarId\":\"cal\",\"activities\":[]}");
         assertThat(registration.register("cal", body).created()).isFalse();
+        reject(409, () -> registration.register("cal", body.deepCopy().put("userId", "other-user")));
+        verify(store, never()).creationChatSkill(anyMap());
         verify(store, never()).insertActivities(anyMap());
     }
 
     @Test
-    void wrongAppOrUnknownCardCannotReadPriorReceipt() {
-        registration.register("cal", body);
-        reject(404, () -> registration.register("cal", body.deepCopy().put("appId", "other-app")));
+    void onlyTheTenantCalendarDeterminesTheApplication() {
+        assertThat(registration.register("cal", body.put("appId", "other-app")).created()).isTrue();
+        verify(store).insertReceipt(argThat(batch -> "finance".equals(batch.get("app"))));
+        verify(store).insertActivities(argThat(batch -> "finance".equals(batch.get("app"))));
         when(store.calendar(Map.of("tenant", "other", "calendarId", "cal"))).thenReturn(null);
         reject(404, () -> registration.register("cal", body.deepCopy().put("tenantId", "other")));
         verify(store, never()).receipt(anyMap());
@@ -144,10 +156,31 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"tenantId", "userId", "sessionId", "runId", "appId", "delegationRef"})
-    void blankContextFieldsAreInvalid(String field) {
+    @ValueSource(strings = {"tenantId", "userId", "requestId"})
+    void blankRequiredFieldsAreInvalid(String field) {
         reject(400, () -> registration.register("cal", body.put(field, "  ")));
         verify(store, never()).insertReceipt(anyMap());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "\"  \"", "\"\"", "42", "false", "{}", "[]"})
+    void unusableOptionalContextIsTreatedAsAbsent(String raw) {
+        for (String field : List.of("appId", "sessionId", "runId", "delegationRef")) {
+            body.set(field, json.parse(raw));
+        }
+        assertThat(registration.register("cal", body).created()).isTrue();
+        assertThat(persistedRows.getFirst()).containsEntry("delegationRef", null)
+                .containsEntry("creationChatSkillId", null);
+        verify(store, never()).creationChatSkill(anyMap());
+    }
+
+    @Test
+    void unmatchedSourceAndLongContextDoNotBlockRegistration() {
+        String longId = "x".repeat(256);
+        body.put("appId", longId).put("sessionId", longId).put("runId", longId).put("delegationRef", "a\0b");
+        assertThat(registration.register("cal", body).created()).isTrue();
+        assertThat(persistedRows.getFirst()).containsEntry("creationChatSkillId", null)
+                .containsEntry("delegationRef", null);
     }
 
     @ParameterizedTest

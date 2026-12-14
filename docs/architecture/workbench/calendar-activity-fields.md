@@ -42,10 +42,6 @@
 | `requestId` | 是 | 整批共用的登记请求号。 | `reg_tax_dec_batch_01` |
 | `tenantId` | 是 | 日历所属租户，1–64 字符。 | `demo` |
 | `userId` | 是 | 安排人和预期任务 owner 的用户 ID，1–64 字符。 | `u_chen` |
-| `appId` | 否 | 省略时取日历所属应用，提供时须与日历一致。 | `finance` |
-| `delegationRef` | 否 | 非空的离线委托业务引用。登记可省略，到点派发需有有效委托。 | `deleg_tax_01` |
-| `sessionId` | 否 | 原对话的平台 `chatSessionId`，1–64 字符。 | `session_tax_01` |
-| `runId` | 否 | 原对话的 Run ID，1–64 字符。 | `run_tax_arrange_01` |
 | `activities` | 是 | 至少一条日程，按请求顺序返回回执。 | 见下文 |
 
 在 `activities[]` 中，每条日程除基本字段外还需要填写以下三个非空字段。
@@ -64,7 +60,7 @@
 | --- | --- |
 | `version` | 日程版本，初始值为 `1`。并发认领时与投递状态一起校验。 |
 | `dispatchStatus` | 日程的建单投递状态。登记时为 `PENDING`，确认真实任务后为 `TASK_CREATED`。任务进展由工作台维护。 |
-| `creationChatSkillId` | EX 按同一租户、安排人和日历查询 `DOMAIN_AGENT` 来源技能。传 `runId` 时按该轮查询，若还传 `sessionId` 则须匹配该会话。仅传 `sessionId` 时查该会话的 `RUNNING` 对话。无匹配来源时为空，调用方不能直接填写。 |
+| `creationChatSkillId` | EX 从同一租户、安排人和日历的 `DOMAIN_AGENT` 对话中匹配来源技能。无匹配来源时为空，调用方不能直接填写。 |
 | `dispatchSkillId` | 首次投递按租户内的 `agentId` 映射选择技能。仅在没有映射时使用 `creationChatSkillId`，两者均无则不投递。首次确定后重试不换技能。 |
 | `triggerId` | 登记时为空。EX 到点首次认领时为每条日程独立生成并持久化。Agent 在任一渠道建单时均以此作为 `requestId`，重试及接管沿用原号、原渠道和业务参数。 |
 | 触发会话引用 `sessionId/runId`（内部） | 到点首次启动普通聊天时关联安排人名下的新会话与本轮 Run；同一触发接管时复用。消息原文和助手输出保存在普通聊天历史，不复制进日程，也不随共享提醒返回。 |
@@ -133,6 +129,6 @@ POC 不提供日程改期或取消。后续扩展时，仅允许在认领前变�
 ## 5. POC 校验口径
 
 - `participant` 必传数组，可为空，不要求包含负责人。显式传 `activityowner` 时必须是非空白 ID。两者均不授予写权限、任务读权或下游离线权限。
-- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。预期任务 owner 取批次的 `userId`。到点仍需核验离线委托，技能已确定但缺少 `delegationRef` 时进入 `AUTH_REQUIRED`。
+- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。预期任务 owner 取批次的 `userId`。到点仍需核验离线委托，技能已确定但缺少有效委托时进入 `AUTH_REQUIRED`。
 - 标题最多 300 字符，业务 ID 最多 128 字符。`extensions` 是可选 JSON 对象，不在共享提醒中展示。未知顶层字段和未知日程字段返回 400。
 - 三种时间输入须带偏移，精度不细于微秒。`endTime > startTime`，不限制 `triggerAt` 是否在展示区间内。提醒返回 UTC，登记回执保留该批请求的触发时间文本。
