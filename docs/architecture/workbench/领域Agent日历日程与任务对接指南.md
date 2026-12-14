@@ -5,14 +5,14 @@
 | 阶段 | Agent 的动作 | EX 的处理 |
 | --- | --- | --- |
 | 登记日程 | 为每条日程提供目标 Agent、任务内容和触发时间。登记成功后逐条告知用户。 | 返回日程 ID，暂不创建工作台任务。 |
-| 到点受理 | 保存该日程的触发号和建单所需信息，确认已受理。 | 按日程的 `triggerAt` 发起调用，重试沿用原触发号。 |
+| 到点对话 | 保存触发号以便幂等建单，按普通聊天协议返回实际回答。 | 到 `triggerAt` 为安排人新建会话和 Run；用任务详情提问，保存真实回答。 |
 | 异步建单 | 任选工作台支持的渠道，用触发号作为建单请求号。 | 核实任务已提交，直接将 `taskId` 写入对应日程。 |
 
-日程登记、定时受理和自动关联均为拟议能力。POC 暂不提供改期、取消或手动补发接口。
+日历只有一个机机写入口，见[独立 OpenAPI](../../openapi/workbench-calendar-v1.json)。已存在的任务创建与同步不属于新增日历接口。POC 不提供改期、取消、绑定回调或手动补发。
 
 ## 1. 批量登记日程
 
-Agent 调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。沿用服务间鉴权，无需传递用户的对话凭据。每次请求只对应一张日历。只登记一条日程也使用 `activities[]`。
+Agent 调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。企业接入的 `CalendarRegistrationAuthority` 必须认证机器、验证对该日历的写权限和安排人的有效委托，包括重放。没有可信授权返回 `403 CALENDAR_REGISTRATION_DENIED`。日历 ID、批次号、前端身份头不能充当委托；勿传用户 Cookie、token、租户、安排人、来源技能或调度字段。每次请求只对应一张日历。只登记一条日程也使用 `activities[]`。
 
 ### 获取日历 ID
 
@@ -40,9 +40,9 @@ Agent 调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头�
 | --- | --- | --- | --- |
 | `name` | string | 是 | 日程标题。 |
 | `startTime`、`endTime` | string | 均是 | 日历展示的起止时间，带时区偏移。EX 不从中推算触发时间。 |
-| `participant` | string[] | 是 | 可查看这条日程的用户 ID 列表，不自动应用到同批其他日程。 |
-| `activityowner` | string | 联调时显式传 | 日程负责人。正式必填性待确认。 |
-| `createdBy` | string | 是 | 创建方标识，本例为登记日程的业务 Agent ID。 |
+| `participant` | string[] | 是 | 这条日程的业务参与人，不是共享提醒的可见名单。同租户登录用户均可查看名称和计划时间；标题不要包含敏感明细。 |
+| `activityowner` | string | 否 | 日程业务负责人。省略时不推定负责人，不能凭此字段代替安排人授权。 |
+| `createdBy` | string | 是 | 必须匹配经授权的登记主体；本例为 Agent，未必等于目标 `agentId`。 |
 | `content` | string | 否 | 日程说明，供展示使用。 |
 | `extensions` | object | 否 | 自定义标签，例如税种、税期。 |
 | `agentId` | string | 是 | 目标业务 Agent ID，非空。不填聊天技能 ID。 |
@@ -50,6 +50,8 @@ Agent 调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头�
 | `taskDetail` | string | 是 | 这条日程对应的待创建任务内容，非空。到点调用 Agent 时原样作为 `query`。 |
 
 ### 一次登记三条日程
+
+请求体和日程对象只接受上表字段；`extensions` 可携带业务字段。`participant` 必传，可为 `[]`；ID 非空白且至多 128 字符，标题至多 300 字符。`endTime` 必须晚于 `startTime`，三种时间均带偏移且精度不细于微秒；不要求 `triggerAt` 落在展示区间内。请求体超过工作台限额返回 `413 BATCH_TOO_LARGE`。
 
 本例中，陈某已确认展示区间，林某的用户 ID 已核实为 `u_lin`。税务 Agent 将三条日程一次提交至 `POST /v1/internal/calendars/cal_tax_01/activities`。
 
@@ -157,43 +159,47 @@ Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中�
 - 整批原子提交。例如第二条遗漏 `triggerAt`，EX 返回 `400`，三条日程均不创建。修正后提交完整批次。
 - EX 在处理登记和重放前均校验日历写权限。日历不存在或无权写入时，EX 拒绝整批，也不返回之前的登记回执。不要自行改用其他日历重发。
 - 未收到回执时，用原 `requestId`、原路径和相同的完整正文（含数组顺序）重发，不拆批也不换号。已成功登记的请求返回 `200` 和原整批回执。回执中的 `PENDING`、`null` 只反映登记时的状态，不能据此重复发起建单。
-- 同一租户、应用内，若用已成功登记的请求号改传其他日历、日程或顺序，返回 `409`，原日程不变。
+- 同一租户、应用内，若用已成功登记的请求号改传其他日历、日程或顺序，返回 `409 CALENDAR_REQUEST_CONFLICT`，原日程不变。重放指纹同时绑定可信安排人和登记主体；即使是同一个机器调用方，也不能为另一个安排人取回原回执。
 
-## 2. 到点受理
+## 2. 到点后在新会话中调用 Agent
 
 12 月 21 日 09:30，EX 首次认领“申报核账”日程，生成 `triggerId`。**在发起 HTTP 请求前，EX 已将触发号及投递参数持久化到日程。** 不同日程独立触发，分别生成自己的触发号。同一日程重试或由其他实例接管时，沿用原号和原业务参数。
 
 | 租户 / 应用 | 触发号 | 日历 → 日程 | 当前任务 |
 | --- | --- | --- | --- |
-| `demo` / `finance` | `trg_check_01` | `cal_tax_01` → `act_tax_202612_01` | `null` |
+| `demo` / `finance` | `trg_40e84e7f9f8646ce84dedaa2d757d5a8` | `cal_tax_01` → `act_tax_202612_01` | `null` |
 
-EX 调用领域聊天入口，本例为 `POST /api/chat`，使用 `Content-Type: application/json` 并协商 SSE 响应。EX 使用安排人的离线委托，不复用浏览器 Cookie。委托凭据的传输方式须由企业身份平台与 Agent 联调确定。
+成功准入时，EX 为安排人新建带日历应用 ID 的平台会话并发起普通 Run，用户消息保存为 `taskDetail`。EX 用受保护的委托引用向可信 HTTPS 交换服务申请短期 Bearer，仅用于冻结技能的一次 HTTPS 领域聊天请求（如 `POST /api/chat`），不恢复 Cookie，不把凭据放入消息或数据库。下游须接受并校验这份受限凭据、支持触发去重；只接受浏览器 Cookie 的 Agent 不支持此方式。默认身份、无有效委托或不允许留存问答时不可作为真实自动派发环境。[部署前置](README.md#日历部署前置)列出需要联调的配置。
 
 ```json
 {
+  "runId": "run_check_01",
+  "messageId": "msg_check_user_01",
+  "sessionId": "domain_session_check_01",
+  "chatSessionId": "session_check_01",
   "skillId": "skill_tax_017",
-  "sessionId": "sched_session_check_01",
-  "messageId": "sched_msg_check_01",
   "query": "核对本期申报底表与总账金额。",
   "scheduleTrigger": {
-    "triggerId": "trg_check_01",
+    "triggerId": "trg_40e84e7f9f8646ce84dedaa2d757d5a8",
     "activityId": "act_tax_202612_01"
   }
 }
 ```
 
 - `skillId` 是本次实际调用的技能，本例由业务 Agent `agent_tax` 映射取得。`query` 原样取自日程的 `taskDetail`。
-- `sessionId`、`messageId` 是本例定时调用专用的下游会话和消息标识，不借用用户原对话，也不用于关联工作台任务。本例不创建聊天 Run，不传 `runId` 或私聊历史。
-- `scheduleTrigger` 只含日程标识 `activityId` 和触发号 `triggerId`。Agent 必须将二者连同任务详情和可信业务归属保存到后台作业，确保 SSE 结束后仍能建单。按租户、应用及触发号去重，重复投递相同内容可重复确认受理，不另起作业。同号异内容应返回冲突。
+- `runId` 是本次真实聊天 Run，`messageId` 是保存了 `taskDetail` 的用户消息 ID。本例工作台已启用，`chatSessionId` 指向新建的平台会话，`sessionId` 按普通聊天规则取下游会话。任务关联不使用这些聊天 ID。
+- `scheduleTrigger` 只含日程标识 `activityId` 和触发号 `triggerId`。Agent 必须将二者连同任务详情和可信业务归属保存到后台作业，确保 SSE 结束后仍能建单。按租户、应用及触发号去重，重复投递相同内容不另起作业。同号异内容应返回冲突。
 
-Agent 可靠保存作业后，返回 `HTTP 200`、`Content-Type: text/event-stream`，发送以下 SSE 受理事件并以空行结束。随后可关闭连接，无须等到任务创建。
+响应使用普通聊天的 `HTTP 200`、`Content-Type: text/event-stream`。例如下面两帧的正文拼成“正在核对本期申报底表与总账金额。”，作为本轮助手的真实回答进入会话历史：
 
 ```text
-data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"}
+data: {"content":"正在核对本期申报底表"}
+
+data: {"content":"与总账金额。","endFlag":true}
 
 ```
 
-`schedule.accepted` 是本方案拟议、待联调的定时受理帧。EX 核对事件类型、状态和触发号。受理时 `taskId` 仍可为空。若未收到有效受理帧，不能仅凭 HTTP 200 判定成功。EX 先按原建单键核对任务，需重投时仍用原触发号。
+不用发专用受理帧。日程只由第 1 节的批量登记接口创建，到点对话不得重复登记。聊天流和工作台建单互不等待：即使文字写着“已创建”，也不能代替第 3 节的接口提交；反之，建单已成功但聊天中途断开，也不会撤销任务。
 
 ## 3. Agent 异步创建工作台任务
 
@@ -204,13 +210,13 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 | `AGENT`、`EXTERNAL`、`SCHEDULED` | 显式传 `owner` 和 `creator`，建议直接传 `tenantId`。省略 `sessionId` 和 `taskCreationContext`。 |
 | `CHAT` | 使用有效的平台来源会话 `sessionId` 或原有签名凭据 `taskCreationContext`。可省略 `owner`、`creator`，显式传入时须匹配会话用户，且 `creator.type=USER`。 |
 
-定时调用示例中的 `sched_session_check_01` 是下游会话，不能作为 `CHAT` 的平台来源会话。同一平台会话已绑定任务时，不能再用它为另一条日程创建新任务。没有合适来源会话或凭据时，可选其他三个渠道。各渠道完整示例见[工作台机机接口第 2 节](domain-agent-machine-api.md)。
+本例若选择 `CHAT`，可按现有建单规则提供平台 `chatSessionId=session_check_01`，不能拿 `domain_session_check_01` 当平台来源会话。同一平台会话已绑定任务时，不能再用它为另一条日程创建新任务。没有合适来源会话或凭据时，可选其他三个渠道。各渠道完整示例见[工作台机机接口第 2 节](domain-agent-machine-api.md)。
 
 下面以 `AGENT` 建单。租户为 `demo`、应用为 `finance`，由产品创建任务，陈某负责。租户、应用与用户归属来自获授权的业务上下文，不从 `query` 猜测。
 
 ```json
 {
-  "requestId": "trg_check_01",
+  "requestId": "trg_40e84e7f9f8646ce84dedaa2d757d5a8",
   "channel": "AGENT",
   "tenantId": "demo",
   "appId": "finance",
@@ -226,7 +232,7 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 }
 ```
 
-示例中的 `trg_check_01` 来自本条日程的触发上下文。不要使用整批登记请求号或另生成随机号。建单无需额外传 `triggerId` 或 `activityId`。`responsibleAgent.id` 填工作台业务 Agent ID。
+示例中的 `trg_40e84e7f9f8646ce84dedaa2d757d5a8` 来自本条日程的触发上下文。不要使用整批登记请求号或另生成随机号。建单无需额外传 `triggerId` 或 `activityId`。`responsibleAgent.id` 填工作台业务 Agent ID。
 
 首次创建返回 `HTTP 201`。**同一次建单重试必须保留原渠道。** 工作台将 `channel` 计入请求内容。同租户、同应用下以原请求号和相同内容重试，返回 `HTTP 200` 和原建单结果。成功后将上例改为 `EXTERNAL` 并用原号重发，会返回 `409 CREATE_KEY_CONFLICT`。
 
@@ -242,7 +248,7 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 
 ## 4. EX 直接关联日程与任务
 
-EX 读取已提交的建单记录，在相同租户、应用下，用建单 `requestId` 匹配日程的 `triggerId` 并核对业务归属。**首次关联和对账补写均不按 `channel` 过滤。** 本例用 `(demo, finance, trg_check_01)` 唯一定位到日程 `act_tax_202612_01`。EX 将真实 `taskId` 写到该日程，Agent 无需再发绑定回调。
+EX 读取已提交的建单记录，在相同租户、应用下，用建单 `requestId` 匹配日程的 `triggerId` 并核对业务归属。**首次关联和对账补写均不按 `channel` 过滤。** 本例用 `(demo, finance, trg_40e84e7f9f8646ce84dedaa2d757d5a8)` 唯一定位到日程 `act_tax_202612_01`。EX 将真实 `taskId` 写到该日程，Agent 无需再发绑定回调。
 
 | 12 月 21 日 09:30 建单确认后 | 日程的投递状态 | 关联的工作台任务 |
 | --- | --- | --- |
@@ -252,4 +258,4 @@ EX 读取已提交的建单记录，在相同租户、应用下，用建单 `req
 
 日程的 `TASK_CREATED` 表示工作台已建单，任务本身仍可为 `PENDING`。后续进度按现有工作台协议上报。同批日程各自到点触发，彼此不等待任务完成。
 
-建单成功后若回执丢失或关联写入中断，EX 按原键核对并补写。重复关联同一任务不产生变化。查不到匹配触发、归属不符、日程已关联另一任务或任务已绑定其他日程时，EX 不写入、不覆盖，不按标题或时间猜测。触发号只用于幂等和匹配，不授予权限。本规则只用于日历触发，其他工作台建单的请求号约定不变。
+回执丢失或写回中断时按原键补写，重复关联同一任务无变化。首次关联与补写都比较**建单 CREATE 审计中的原 owner、原 responsibleAgent** 和认领时冻结的安排人、目标业务 Agent。任一不符，日程保持无任务关联，记 `FAILED` / `TASK_OWNERSHIP_CONFLICT`；不能用后来改派的负责人或 Agent 补过授权，也不回滚已提交的任务。无匹配触发或已有关联不覆盖，不按标题、时间或聊天内容猜测。聊天准入提交后即使崩溃在真正发 HTTP 之前，EX 也不会自动重发该 Run，只做核实。触发号不是授权凭据。

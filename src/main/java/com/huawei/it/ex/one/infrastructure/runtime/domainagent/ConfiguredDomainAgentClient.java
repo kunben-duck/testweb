@@ -155,17 +155,33 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
     }
 
     private WebClient.ResponseSpec postChat(ExchangeRequest request, AgentObservationRecorder.Scope observation) {
-        WebClient client = request.body().containsKey("workbenchAction")
-                ? webClientBuilder.clone().clientConnector(ControlTransport.CONNECTOR).build()
-                : webClientBuilder.build();
-        return client.post().uri(fullUrl(properties.getChatPath()))
+        var calendar = request.forwardHeaders() == null ? null : request.forwardHeaders().calendarInvocation();
+        String url = fullUrl(properties.getChatPath());
+        if (calendar != null && (!url.startsWith("https://") || !request.body().containsKey("scheduleTrigger"))) {
+            throw new IllegalStateException("Delegated credentials require a trusted HTTPS calendar query");
+        }
+        WebClient.Builder builder = webClientBuilder;
+        if (request.body().containsKey("workbenchAction") || calendar != null) {
+            builder = builder.clone().clientConnector(ControlTransport.CONNECTOR);
+        }
+        if (calendar != null) {
+            builder.defaultCookies(Map::clear).defaultHeaders(headers -> headers.remove(HttpHeaders.COOKIE));
+        }
+        WebClient client = builder.build();
+        return client.post().uri(url)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_NDJSON, MediaType.APPLICATION_JSON)
                 .headers(headers -> {
                     applyOutboundHeaders(headers, request.forwardHeaders());
+                    if (calendar != null) {
+                        headers.remove(HttpHeaders.COOKIE);
+                        headers.setBearerAuth(calendar.takeBearer());
+                    }
                     observation.headers(headers);
                 })
-                .bodyValue(request.body()).retrieve();
+                .bodyValue(request.body()).retrieve()
+                .onStatus(status -> calendar != null && !status.is2xxSuccessful(),
+                        response -> response.releaseBody().thenReturn(new IllegalStateException("Calendar query rejected")));
     }
 
     private static final class ControlTransport {

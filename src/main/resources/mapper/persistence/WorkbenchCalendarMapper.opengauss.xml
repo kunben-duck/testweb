@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchCalendarMapper">
+    <!-- Nested includes resolve in the consuming namespace. Delegate both fragments to the detail mapper. -->
+    <sql id="member"><include refid="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper.member"/></sql>
+
+    <!-- 新建共享卡片，登录用户仅作创建审计。入参：calendarId、tenant、app、calendarname、user。 -->
+    <insert id="insertCalendar">
+        INSERT INTO fin_ex_wb_calendar_t
+            (calendar_id, tenant_id, app_id, calendar_name, created_by, creation_date, last_update_date)
+        VALUES (#{calendarId}, #{tenant}, #{app}, #{calendarname}, #{user}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    </insert>
+
+    <!-- 读取本租户全部日历，不按用户或应用过滤。入参：tenant。 -->
+    <select id="listCalendars" resultType="map">
+        SELECT calendar_id, calendar_name FROM fin_ex_wb_calendar_t
+        WHERE tenant_id = #{tenant} ORDER BY calendar_id
+    </select>
+
+    <!-- 在租户内定位卡片，提供写授权所需的应用归属。入参：tenant、calendarId。 -->
+    <select id="calendar" resultType="map">
+        SELECT calendar_id, app_id FROM fin_ex_wb_calendar_t
+        WHERE tenant_id = #{tenant} AND calendar_id = #{calendarId}
+    </select>
+
+    <!-- 单次读取建单事实和可见 ID；任务详情的权限谓词仅限制外连接，不移除提醒。入参：tenant、calendarId、user、afterTime、afterId、take。 -->
+    <select id="reminders" resultType="map">
+        SELECT a.activity_id, a.name, a.start_time, a.end_time, a.trigger_at,
+               (a.task_id IS NOT NULL) AS task_created, t.task_id
+        FROM fin_ex_wb_activity_t a
+        LEFT JOIN fin_ex_wb_task_t t ON t.task_id = a.task_id AND t.app_id = a.app_id
+            AND <include refid="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper.visible"/>
+        WHERE a.tenant_id = #{tenant} AND a.calendar_id = #{calendarId}
+        <if test="afterId != null">
+            AND (a.start_time, a.activity_id) &gt; (#{afterTime}, #{afterId})
+        </if>
+        ORDER BY a.start_time, a.activity_id LIMIT #{take}
+    </select>
+
+    <!-- 以唯一批次键争抢写入，竞争失败不抛唯一键错误、不覆盖原回执。入参：tenant、app、requestId、calendarId、payloadHash、ackJson。 -->
+    <insert id="insertReceipt">
+        INSERT INTO fin_ex_wb_calendar_reg_t
+            (tenant_id, app_id, request_id, calendar_id, payload_hash, ack_json, creation_date, last_update_date)
+        VALUES (#{tenant}, #{app}, #{requestId}, #{calendarId}, #{payloadHash}, #{ackJson}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON DUPLICATE KEY UPDATE NOTHING
+    </insert>
+
+    <!-- 授权后读取原始有序回执，与日程实时状态无关。入参：tenant、app、requestId。 -->
+    <select id="receipt" resultType="map" flushCache="true" useCache="false">
+        SELECT calendar_id, payload_hash, ack_json FROM fin_ex_wb_calendar_reg_t
+        WHERE tenant_id = #{tenant} AND app_id = #{app} AND request_id = #{requestId}
+    </select>
+
+    <!-- 同事务写入已校验的整批日程，触发号和真实任务留空。入参：tenant、app、calendarId、rows。 -->
+    <insert id="insertActivities">
+        INSERT INTO fin_ex_wb_activity_t
+            (activity_id, calendar_id, tenant_id, app_id, name, start_time, end_time, participant_json,
+             activity_owner, created_by, content, extensions_json, agent_id, task_detail, trigger_at,
+             arranger_id, delegation_ref, task_owner_id, creation_chat_skill_id, creation_date, last_update_date)
+        VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{r.activityId}, #{calendarId}, #{tenant}, #{app}, #{r.name}, #{r.startTime}, #{r.endTime},
+             #{r.participantJson}, #{r.activityowner}, #{r.createdBy}, #{r.content}, #{r.extensionsJson},
+             #{r.agentId}, #{r.taskDetail}, #{r.triggerAt}, #{r.arrangerId}, #{r.delegationRef},
+             #{r.taskOwnerId}, #{r.creationChatSkillId}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+</mapper>

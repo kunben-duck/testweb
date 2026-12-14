@@ -49,6 +49,9 @@ public class DomainAgentChatRequestMapper {
         validateAttachmentCount(request.documents());
         validateDocListStructure(body);
         Map<String, Object> next = new LinkedHashMap<>(body);
+        next.remove("scheduleTrigger");
+        var calendar = request.forwardHeaders().calendarInvocation();
+        if (calendar != null) next.put("scheduleTrigger", calendar.trigger(request));
         // Only the authenticated workbench action path may send a command to a skill.
         com.huawei.it.ex.one.domain.chat.WorkbenchAction.removeReserved(next);
         // runId/messageId只能来自ChatService事实，不能信任前端metadata中的同名字段。

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.CalendarTaskLinkMapper">
+    <!-- 根据已提交的原始建单审计绑定日程；不读取当前可变指派。入参：createdTaskId，批量补写时为空。 -->
+    <update id="reconcile">
+        WITH candidates AS (
+            SELECT a.activity_id, t.task_id,
+                   (CAST(c.detail_json AS JSON) ->> 'initialOwnerId' = a.dispatch_owner_id
+                    AND CAST(c.detail_json AS JSON) ->> 'initialAgentId' = a.dispatch_agent_id) AS authorized
+            FROM fin_ex_wb_activity_t a
+            JOIN fin_ex_wb_task_t t ON t.tenant_id = a.tenant_id AND t.app_id = a.app_id
+                AND t.create_request_id = a.trigger_id
+            JOIN fin_ex_wb_task_audit_t c ON c.task_id = t.task_id AND c.action = 'CREATE'
+                AND c.outcome = 'APPLIED' AND c.source_id = CONCAT('create:', a.trigger_id)
+            WHERE a.task_id IS NULL AND a.run_id IS NOT NULL
+                AND (a.error_code IS NULL OR a.error_code &lt;> 'TASK_OWNERSHIP_CONFLICT')
+            <if test="_parameter != null">AND t.task_id = #{createdTaskId}</if>
+            ORDER BY a.trigger_at, a.activity_id LIMIT 64
+        )
+        UPDATE fin_ex_wb_activity_t a
+        SET task_id = CASE WHEN c.authorized THEN c.task_id ELSE NULL END,
+            dispatch_status = CASE WHEN c.authorized THEN 'TASK_CREATED' ELSE 'FAILED' END,
+            error_code = CASE WHEN c.authorized THEN NULL ELSE 'TASK_OWNERSHIP_CONFLICT' END,
+            lease_owner = NULL, lease_until = NULL, next_retry_at = NULL,
+            lease_version = a.lease_version + 1, version = a.version + 1, last_update_date = CURRENT_TIMESTAMP
+        FROM candidates c
+        WHERE a.activity_id = c.activity_id AND a.task_id IS NULL
+            AND (a.error_code IS NULL OR a.error_code &lt;> 'TASK_OWNERSHIP_CONFLICT')
+    </update>
+</mapper>

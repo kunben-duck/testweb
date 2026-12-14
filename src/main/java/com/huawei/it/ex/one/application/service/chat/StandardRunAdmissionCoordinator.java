@@ -67,7 +67,7 @@ final class StandardRunAdmissionCoordinator {
         return completeAdmission(prepared, result);
     }
 
-    private Admission completeAdmission(
+    Admission completeAdmission(
             StandardRunInputPreparer.PreparedRun prepared,
             ChatRunAdmissionCommitService.AdmissionResult result) {
         ChatRunMessagePlan messagePlan = result.messagePlan();

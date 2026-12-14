@@ -45,6 +45,8 @@ class WorkbenchTaskSchemaContractTest {
     private static final Path INSTALL = WORKBENCH_DB.resolve("init-workbench.sql");
     private static final Path DESIGN = Path.of("docs/architecture/workbench/workbench-task-redesign.md");
     private static final String WB = "fin_ex_wb_task";
+    private static final Set<String> CALENDAR_TABLES =
+            Set.of("fin_ex_wb_calendar_t", "fin_ex_wb_activity_t", "fin_ex_wb_calendar_reg_t");
     private static final Pattern TABLE = Pattern.compile("(?ims)^CREATE TABLE IF NOT EXISTS (\\w+)\\s*\\((.*?)\\n\\);");
     private static final Pattern COLUMN = Pattern.compile("(?m)^    ([a-z][a-z0-9_]*) ([^\\n,]+),?$");
     private static final Pattern DESIGN_ROW = Pattern.compile(
@@ -86,8 +88,9 @@ class WorkbenchTaskSchemaContractTest {
         assertThat(standalone.getFirst()).isEqualTo("BEGIN");
         assertThat(standalone.getLast()).isEqualTo("COMMIT");
         var objects = standalone.subList(1, standalone.size() - 1);
-        assertThat(objects).allMatch(s -> s.matches("(?s)(CREATE TABLE IF NOT EXISTS fin_ex_wb_task\\w*|"
-                + "CREATE (UNIQUE )?INDEX IF NOT EXISTS \\w+ ON fin_ex_wb_task\\w*|COMMENT ON (TABLE|COLUMN) fin_ex_wb_task\\w*).*"));
+        String wbObject = "(?:fin_ex_wb_task\\w*|" + String.join("|", CALENDAR_TABLES) + ")\\b";
+        assertThat(objects).allMatch(s -> s.matches("(?s)(?:CREATE TABLE IF NOT EXISTS |"
+                + "CREATE (?:UNIQUE )?INDEX IF NOT EXISTS \\w+ ON |COMMENT ON (?:TABLE|COLUMN) )" + wbObject + ".*"));
         var identifiers = Pattern.compile("\\b(?:CONSTRAINT|INDEX IF NOT EXISTS) (\\w+)").matcher(install)
                 .results().map(m -> m.group(1)).toList();
         assertThat(identifiers).doesNotHaveDuplicates().allSatisfy(id ->
@@ -155,6 +158,9 @@ class WorkbenchTaskSchemaContractTest {
     void everyColumnMatchesThePhysicalDictionaryIncludingAuditNullabilityAndDefaults() throws IOException {
         var expected = dictionary();
         var tables = definitions(Files.readString(INSTALL));
+        // The calendar contract covers its own physical dictionary and migration.
+        assertThat(tables.keySet()).containsAll(CALENDAR_TABLES);
+        tables.keySet().removeAll(CALENDAR_TABLES);
         assertThat(tables.keySet()).hasSize(13).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
         assertThat(expected.get(WB + "_step_t")).hasSize(22)
@@ -339,6 +345,7 @@ class WorkbenchTaskSchemaContractTest {
         var config = new Configuration();
         try (var files = Files.walk(Path.of("src/main/resources/mapper"))) {
             for (var file : files.filter(p -> p.getFileName().toString().matches("Workbench.*\\.opengauss\\.xml")).toList()) {
+                if (file.getFileName().toString().equals("WorkbenchCalendarMapper.opengauss.xml")) continue;
                 try (var stream = Files.newInputStream(file)) {
                     new XMLMapperBuilder(stream, config, file.toString(), config.getSqlFragments()).parse();
                 }

@@ -7,6 +7,8 @@
 
 智能工作台的[前端手册](architecture/workbench/workbench-frontend-integration.md)与[前端 Swagger](openapi/workbench-frontend-v1.json)描述任务目标契约。工作台用户请求（含订阅）复用对话的 `AuthContextProvider` Bean；无需工作台专用身份接口。浏览器身份由登录上下文提供。机器建单和同步的租户由服务端配置，调用方无需传租户头。控制走已关联会话的 Runs，受理不等于状态迁移。任务 topic 用 feedSeq、展开的步骤用本步 outputSeq，WS/SSE 同范围恢复；Run 保留自己的游标。卡片只从授权步骤帧和 Parts 读取。
 
+日历 POC 的建卡、查卡和提醒见[前端日历指南](architecture/workbench/前端日历对接指南.md)及[独立 OpenAPI](openapi/workbench-calendar-v1.json)。共享提醒不返回私聊引用；定时问答在安排人名下、带日历应用 ID，在对应应用或全应用会话列表查找，不在 `MAIN_SITE` 列表中。
+
 聊天公开接口的 OpenAPI 3.0.3 定义见
 [FinanceEX ChatService OpenAPI](openapi/financeex-chatservice-v1.yaml)。Swagger 文档中的命名 examples
 覆盖普通请求、全部 Interaction WAIT、前端触发超时动作、页面恢复和等待态 stop；本联调文档继续说明

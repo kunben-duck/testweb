@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.ScheduledActivityMapper">
+    <sql id="pendingDue">dispatch_status = 'PENDING' AND trigger_at &lt;= CURRENT_TIMESTAMP</sql>
+    <sql id="expiredLease">dispatch_status = 'DISPATCHING' AND lease_until &lt;= CURRENT_TIMESTAMP</sql>
+    <sql id="resultDue">
+        dispatch_status = 'DISPATCHING' AND lease_until IS NULL AND next_retry_at &lt;= CURRENT_TIMESTAMP
+    </sql>
+    <sql id="possibleSend">(session_id IS NOT NULL OR run_id IS NOT NULL OR first_sent_at IS NOT NULL)</sql>
+
+    <!-- 分别限量读取待触发、租约过期及待核对队列，仅返回键和版本。入参：单批上限 limit。 -->
+    <select id="scan" resultType="com.huawei.it.ex.one.application.service.calendar.ScheduledActivityStore$Candidate">
+        SELECT activity_id, tenant_id, app_id, version FROM (
+            (SELECT activity_id, tenant_id, app_id, version, trigger_at AS ready_at FROM fin_ex_wb_activity_t
+             WHERE task_id IS NULL AND <include refid="pendingDue"/>
+             ORDER BY trigger_at, activity_id LIMIT #{limit})
+            UNION ALL
+            (SELECT activity_id, tenant_id, app_id, version, lease_until AS ready_at FROM fin_ex_wb_activity_t
+             WHERE task_id IS NULL AND <include refid="expiredLease"/>
+             ORDER BY lease_until, activity_id LIMIT #{limit})
+            UNION ALL
+            (SELECT activity_id, tenant_id, app_id, version, next_retry_at AS ready_at FROM fin_ex_wb_activity_t
+             WHERE task_id IS NULL AND <include refid="resultDue"/>
+             ORDER BY next_retry_at, activity_id LIMIT #{limit})
+        ) candidates ORDER BY ready_at, activity_id LIMIT #{limit}
+    </select>
+
+    <!-- 按数据库时间复核可认领状态并锁定本行。入参：租户、应用、日程、预期版本。 -->
+    <select id="lockDue" resultType="com.huawei.it.ex.one.application.service.calendar.ScheduledActivityStore$Due">
+        SELECT dispatch_status, trigger_at, trigger_id,
+               CASE WHEN dispatch_status = 'PENDING' THEN agent_id ELSE dispatch_agent_id END AS agent_id,
+               CASE WHEN dispatch_status = 'PENDING' THEN arranger_id ELSE dispatch_owner_id END AS arranger_id,
+               delegation_ref,
+               CASE WHEN dispatch_status = 'PENDING' THEN task_detail ELSE dispatch_task_detail END AS task_detail,
+               creation_chat_skill_id, dispatch_skill_id, <include refid="possibleSend"/> AS possibly_sent,
+               lease_version, attempt_count, CURRENT_TIMESTAMP AS db_now
+        FROM fin_ex_wb_activity_t
+        WHERE tenant_id = #{tenantId} AND app_id = #{appId} AND activity_id = #{activityId}
+          AND task_id IS NULL AND version = #{version}
+          AND ((<include refid="pendingDue"/>) OR (<include refid="expiredLease"/>) OR (<include refid="resultDue"/>))
+        FOR UPDATE
+    </select>
+
+    <sql id="candidateGuard">
+        tenant_id = #{key.tenantId} AND app_id = #{key.appId} AND activity_id = #{key.activityId}
+        AND task_id IS NULL AND version = #{key.version}
+        AND ((<include refid="pendingDue"/>) OR (<include refid="expiredLease"/>) OR (<include refid="resultDue"/>))
+    </sql>
+
+    <!-- 首次认领冻结目标、任务和归属；接管保持原快照。入参：版本键、首次标志、触发号、技能与租约。 -->
+    <update id="acquire">
+        UPDATE fin_ex_wb_activity_t SET
+        <if test="first">
+            trigger_id = #{triggerId}, dispatch_skill_id = #{skill}, dispatch_skill_source = #{source},
+            dispatch_owner_id = arranger_id, dispatch_agent_id = agent_id, dispatch_task_detail = task_detail,
+        </if>
+            dispatch_status = 'DISPATCHING', lease_owner = #{leaseOwner}, lease_until = #{leaseUntil},
+            lease_version = lease_version + 1, version = version + 1, attempt_count = attempt_count + 1,
+            next_retry_at = NULL, error_code = NULL, last_update_date = CURRENT_TIMESTAMP
+        WHERE <include refid="candidateGuard"/> AND NOT <include refid="possibleSend"/>
+        <choose>
+            <when test="first">AND dispatch_status = 'PENDING' AND trigger_id IS NULL</when>
+            <otherwise>AND dispatch_status = 'DISPATCHING' AND trigger_id = #{triggerId}</otherwise>
+        </choose>
+    </update>
+
+    <!-- 按锁定版本结束未发送日程或转入核实。入参：版本键、状态及错误分类。 -->
+    <update id="stop">
+        UPDATE fin_ex_wb_activity_t SET
+            dispatch_status = #{status}, error_code = #{error}, lease_owner = NULL, lease_until = NULL,
+            next_retry_at = NULL, version = version + 1, last_update_date = CURRENT_TIMESTAMP
+        WHERE <include refid="candidateGuard"/>
+    </update>
+
+    <!-- 仅当前租约可回写；已关联真实任务时不改状态。入参：触发键、租约、返回状态和核对等待毫秒数。 -->
+    <update id="finish">
+        UPDATE fin_ex_wb_activity_t SET
+            dispatch_status = CASE
+                WHEN #{status} IN ('AUTH_REQUIRED','MISSED') AND <include refid="possibleSend"/> THEN 'VERIFYING'
+                WHEN #{status} = 'DISPATCHING' AND (session_id IS NULL OR run_id IS NULL) THEN 'VERIFYING'
+                ELSE #{status} END,
+            error_code = CASE
+                WHEN #{status} IN ('AUTH_REQUIRED','MISSED') AND <include refid="possibleSend"/> THEN 'DISPATCH_UNCONFIRMED'
+                WHEN #{status} = 'DISPATCHING' AND (session_id IS NULL OR run_id IS NULL) THEN 'ADMISSION_REFS_MISSING'
+                ELSE #{error,jdbcType=VARCHAR} END,
+            next_retry_at = CASE WHEN #{status} = 'DISPATCHING' AND session_id IS NOT NULL AND run_id IS NOT NULL
+                                 THEN CURRENT_TIMESTAMP + #{waitMillis} * INTERVAL '1 millisecond' ELSE NULL END,
+            lease_owner = NULL, lease_until = NULL, version = version + 1, last_update_date = CURRENT_TIMESTAMP
+        WHERE tenant_id = #{claim.tenantId} AND app_id = #{claim.appId} AND activity_id = #{claim.activityId}
+          AND trigger_id = #{claim.triggerId} AND lease_owner = #{claim.leaseOwner}
+          AND lease_version = #{claim.leaseVersion} AND lease_until > clock_timestamp()
+          AND task_id IS NULL AND dispatch_status = 'DISPATCHING'
+    </update>
+</mapper>

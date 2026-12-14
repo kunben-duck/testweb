@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.CalendarChatMapper">
+  <sql id="identity">
+    tenant_id = #{c.tenantId} AND app_id = #{c.appId} AND activity_id = #{c.activityId} AND trigger_id = #{c.triggerId}
+  </sql>
+  <sql id="liveClaim">
+    dispatch_status = 'DISPATCHING' AND task_id IS NULL AND lease_owner = #{c.leaseOwner}
+    AND lease_version = #{c.leaseVersion} AND lease_until &gt; clock_timestamp()
+    AND arranger_id = #{c.arrangerUserId} AND dispatch_owner_id = #{c.arrangerUserId}
+    AND dispatch_skill_id = #{c.dispatchSkillId} AND dispatch_task_detail = #{c.taskDetail}
+    AND delegation_ref IS NOT DISTINCT FROM #{c.delegationRef,jdbcType=VARCHAR}
+  </sql>
+  <!-- 查询是否已准入。入参：认领的租户、应用、日程、冻结快照与租约。 -->
+  <select id="eligibility" resultType="string" useCache="false" flushCache="true">
+    SELECT CASE WHEN session_id IS NOT NULL AND run_id IS NOT NULL THEN 'ALREADY_ADMITTED'
+                WHEN session_id IS NOT NULL OR run_id IS NOT NULL OR first_sent_at IS NOT NULL THEN 'VERIFYING'
+                WHEN (<include refid="liveClaim"/>) THEN
+                  CASE WHEN clock_timestamp() &lt;= #{c.firstSendDeadline} THEN 'READY' ELSE 'MISSED' END
+                ELSE 'STALE_CLAIM' END
+      FROM fin_ex_wb_activity_t WHERE <include refid="identity"/>
+  </select>
+  <!-- 同一事务内关联唯一的一轮聊天。入参：认领快照、平台会话 ID 和 Run ID。 -->
+  <update id="attach">
+    UPDATE fin_ex_wb_activity_t SET session_id = #{sessionId}, run_id = #{runId},
+        last_update_date = clock_timestamp(), version = version + 1
+     WHERE <include refid="identity"/> AND <include refid="liveClaim"/>
+       AND session_id IS NULL AND run_id IS NULL AND first_sent_at IS NULL
+       AND clock_timestamp() &lt;= #{c.firstSendDeadline}
+  </update>
+</mapper>

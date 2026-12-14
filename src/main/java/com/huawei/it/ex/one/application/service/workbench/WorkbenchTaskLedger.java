@@ -6,11 +6,13 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
+import com.huawei.it.ex.one.application.port.workbench.WorkbenchCreationAuditContributor;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -21,6 +23,12 @@ public class WorkbenchTaskLedger {
     private final WorkbenchTaskRepository store;
     private final WorkbenchTaskSignals signals;
     private final WorkbenchTaskJson json;
+    private WorkbenchCreationAuditContributor creationAudit;
+
+    @Autowired(required = false)
+    void setCreationAudit(WorkbenchCreationAuditContributor creationAudit) {
+        this.creationAudit = creationAudit;
+    }
 
     public WorkbenchTaskLedger(WorkbenchTaskRepository store, WorkbenchTaskSignals signals, WorkbenchTaskJson json) {
         this.store = store;
@@ -43,6 +51,9 @@ public class WorkbenchTaskLedger {
             detail.put("count", event.changes().size());
         } else {
             detail.put("channel", (String) task.get("channel"));
+            if (creationAudit != null && "CREATE".equals(action)) {
+                creationAudit.contribute(task, detail);
+            }
         }
         store.audit(args("audit_id", WorkbenchTaskJson.newId("audit"), "task_id", taskId, "actor_type", actorType,
                 "actor_id", actor, "object_type", "TASK", "object_id", taskId, "action", action, "source_id",

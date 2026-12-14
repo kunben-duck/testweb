@@ -29,6 +29,7 @@ class WorkbenchMigrationDatabaseTest {
             sql.execute("CREATE SCHEMA upgraded");
             sql.execute("SET search_path TO upgraded");
             sql.execute("CREATE TABLE fin_ex_chat_session_t (LIKE public.fin_ex_chat_session_t INCLUDING ALL)");
+            sql.execute("CREATE TABLE fin_ex_chat_run_t (LIKE public.fin_ex_chat_run_t INCLUDING ALL)");
             var upgrades = scripts.filter(path -> path.getFileName().toString().matches("incremental-.*\\.sql")).sorted().toList();
             for (Path upgrade : upgrades) {
                 String ddl = WorkbenchMonthlyClosePostgresFixture.postgresMapper(Files.readString(upgrade));

@@ -70,7 +70,7 @@ final class ChatRunExecutionCoordinator {
         });
     }
 
-    private Flux<ChatEvent> executePrepared(
+    Flux<ChatEvent> executePrepared(
             Request request,
             StandardRunInputPreparer.PreparedRun prepared,
             StandardRunAdmissionCoordinator.Admission admission) {

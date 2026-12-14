@@ -216,6 +216,9 @@ public record ChatCommand(
     }
 
     public ChatCommand {
+        if (metadata != null && metadata.containsKey("scheduleTrigger")) {
+            throw new IllegalArgumentException("scheduleTrigger is reserved for internal calendar dispatch");
+        }
         attachments = attachments == null ? List.of() : List.copyOf(attachments);
         metadata = MessageChannel.removeReserved(metadata == null ? Map.of() : Map.copyOf(metadata));
         targetType = normalizeTag(targetType);

@@ -101,6 +101,12 @@ public class AgentDataPersistenceGate {
         // 留存与两项附件检查共享本次不可变配置快照，不分别读取缓存或调用 Provider。
         return configurationService.resolve(user, skillId, forwardHeaders)
                 .map(configuration -> evaluateConfiguration(targetState, skillId, documents, configuration))
+                .doOnNext(decision -> {
+                    if (forwardHeaders != null && forwardHeaders.calendarInvocation() != null
+                            && decision.state().placeholderMode()) {
+                        throw new IllegalStateException("Calendar chat requires retained answer history");
+                    }
+                })
                 .onErrorResume(DomainAgentSkillConfigurationException.class, error -> {
                     // 留存策略不能在配置未知时放宽；仅做附件检查时沿用失败开放，不等同于空配置放行。
                     if (policyService.enabled()) {

@@ -170,6 +170,14 @@ final class DomainAgentRefusalCoordinator {
             return Flux.error(new IllegalStateException("DomainAgent 路由缺少目标 ID"));
         }
         AtomicReference<DomainAgentRefusal> refusalRef = new AtomicReference<>();
+        if (context.forwardHeaders() != null && context.forwardHeaders().calendarInvocation() != null) {
+            return source.doOnNext(event -> {
+                if (DomainAgentRefusal.from(event) != null) {
+                    throw new IllegalStateException("Scheduled skill refused the query");
+                }
+                DomainAgentQuestionnaireContext.capture(event, context);
+            });
+        }
         AtomicReference<Sinks.One<Void>> refusalPersistedRef = new AtomicReference<>();
         Flux<ChatEvent> current = source
                 .doOnNext(event -> DomainAgentQuestionnaireContext.capture(event, context))

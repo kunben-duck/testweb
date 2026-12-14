@@ -4,6 +4,10 @@
 
 package com.huawei.it.ex.one.application.integration.agent;
 
+import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarInvocation;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.time.Instant;
 
 /**
@@ -16,7 +20,17 @@ import java.time.Instant;
  * @param cookieHeader 原始 HTTP {@code Cookie} 请求头；为空表示不透传。
  * @param createdAt 请求头快照创建时间，用于诊断内存对象生命周期，不作为业务时间事实。
  */
-public record RuntimeForwardHeaders(String cookieHeader, Instant createdAt) {
+public record RuntimeForwardHeaders(@JsonIgnore String cookieHeader, Instant createdAt,
+                                    @JsonIgnore WorkbenchCalendarInvocation calendarInvocation) {
+    public RuntimeForwardHeaders(String cookieHeader, Instant createdAt) {
+        this(cookieHeader, createdAt, null);
+    }
+
+    public RuntimeForwardHeaders {
+        if (calendarInvocation != null && cookieHeader != null) {
+            throw new IllegalArgumentException("Offline delegation cannot carry a browser Cookie");
+        }
+    }
     private static final RuntimeForwardHeaders EMPTY = new RuntimeForwardHeaders(null, Instant.EPOCH);
 
     /**

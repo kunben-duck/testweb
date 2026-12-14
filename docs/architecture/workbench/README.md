@@ -8,7 +8,7 @@
 
 | 要做的事 | 入口 |
 |---|---|
-| 评审日历 POC（拟议，未上线） | [一条日程绑定一个任务](calendar-activity-task-design.md) · [日程与任务字段](calendar-activity-fields.md) · [前端创建与选择日历](前端日历对接指南.md) · [领域 Agent 登记日程与到点建单](领域Agent日历日程与任务对接指南.md) |
+| 联调日历 POC | [部署前置](#日历部署前置) · [独立 OpenAPI：1 个机机操作、3 个前端操作](../../openapi/workbench-calendar-v1.json) · [共享日历、提醒与关联任务](calendar-activity-task-design.md) · [日程与任务字段](calendar-activity-fields.md) · [前端查询提醒及打开任务](前端日历对接指南.md) · [领域 Agent 登记日程与到点建单](领域Agent日历日程与任务对接指南.md) |
 | 看职责、状态机、物理表与 67 项映射 | [详细设计与逐笔账本](workbench-task-redesign.md) · [原始字段说明（原文）](workbench-task-fields.md) · [生命周期](task-lifecycle.md) |
 | 产品建单、Agent 汇报变化与原始帧 | [两个机机接口：字段字典、枚举和逐场景请求/回执](domain-agent-machine-api.md) · [产品与 Agent 手册](workbench-agent-integration.md) · [Agent Swagger](../../openapi/workbench-agent-v1.json) |
 | 前端查任务、展开步骤、开私聊或请求控制 | [前端手册](workbench-frontend-integration.md) · [前端 Swagger](../../openapi/workbench-frontend-v1.json) · [总 Swagger](../../openapi/workbench-tasks-v1.json) |
@@ -20,9 +20,29 @@
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 
+<a id="日历部署前置"></a>
+
+## 日历部署前置
+
+1. **数据库先行。** 新装先准备 ChatService 与工作台；存量环境由 DBA 核对迁移记录。必须具备日历、日程和批次回执结构，再开放入口、调度和建单对账。不可仅凭原有工作台表已存在就开启日历。
+2. **双开关。** `financeex.workbench.enabled=true` **且** `financeex.workbench.calendar.enabled=true` 才启用日历。任一为 false 或未配置，日历的 HTTP 操作、定时扫描、聊天准入和任务对账均不应生效。只打开日历开关不是只读或试运行模式。
+3. **在线身份与写权限。** 用户入口必须有能区分租户和真实用户的登录 Provider；默认固定身份不是授权。配置租户的建卡应用和一致的游标签名密钥。机机端须接入 [CalendarRegistrationAuthority](../../../src/main/java/com/huawei/it/ex/one/application/service/calendar/CalendarRegistrationAuthority.java)，首次登记与回执重放都要验证调用方、日历写权限及安排人的委托。请求正文、ID 或浏览器租户头都不是授权证据。
+4. **离线派发另行验收。** 安排人关闭浏览器后，仍须能复核对应租户、应用、用户和目标技能的有效委托，下游也必须接受该授权方式；领域 Agent 要能按触发号去重。不能将在线 Cookie 落库供定时任务重用。没有企业委托适配、只有默认身份或下游仅支持在线登录时，不具备真实自动派发条件；两个开关均为 true 也不能替代这些前置。
+
+| 配置 | 部署时核对 |
+|---|---|
+| `financeex.workbench.calendar.app-by-tenant` | 租户到建卡应用 ID 的映射；缺失时建卡返回 503，前端不补传应用。 |
+| `financeex.workbench.signing-key`、`financeex.workbench.agent-skill-mappings` | 各实例使用一致、至少 32 字符的密钥。按租户解析目标业务 Agent；只有无映射时才可使用登记授权里可信的原聊天技能。 |
+| `financeex.workbench.calendar.delegation-exchange-url` | 配置可信 HTTPS 委托交换服务和该服务的机器鉴权。缺少有效服务身份不能交换；下游聊天端也必须支持 HTTPS 及按用户、应用、技能和用途签发的短期 Bearer。 |
+| `financeex.memory.short-term.storage.database-required=true` | 准入需要可持久化的私聊历史；交换结果还须允许历史留存、定时建单、触发去重。不能退化为 no-store 或固定回答。 |
+| `financeex.workbench.calendar.*` 调度参数 | `batch-size=32`、`scan-interval=5s`、`lease-duration=1m`、`first-send-grace=15m`、`max-claim-attempts=3`、`result-timeout=5m` 为代码缺省值。次数限制是认领上限，不是已经准入的 HTTP 请求重发次数。 |
+| `financeex.workbench.calendar.reconcile-interval` | 建单后的周期补写间隔默认 30000 毫秒；同时监听已提交的建单事件。对账不重新调用 Agent。 |
+
+日历联调用[独立 OpenAPI](../../openapi/workbench-calendar-v1.json)，不改下方原工作台任务契约的导出流程。只验证日历文档可运行 `python3 docs/openapi/validate-calendar.py`（与工作台校验使用相同的 OpenAPI 验证依赖）。
+
 ## 数据库安装与升级
 
-**首次安装。** 空库先执行 [ChatService 初始化脚本](../../../src/main/resources/db/init-20260718.sql)，再在同一 schema 执行[工作台全量初始化脚本](../../../src/main/resources/db/workbench/init-workbench.sql)。已有 ChatService、首次接入工作台的环境只需执行工作台全量脚本。完成后即具备当前 13 张工作台表及现行字段、索引和约束。
+**首次安装。** 空库先执行 [ChatService 初始化脚本](../../../src/main/resources/db/init-20260718.sql)，再在同一 schema 执行[工作台全量初始化脚本](../../../src/main/resources/db/workbench/init-workbench.sql)。已有 ChatService、首次接入工作台的环境只需执行工作台全量脚本。当前全量脚本已包含日历、日程和登记回执，无需再叠加日历增量。
 
 **已有工作台。** 先核对已部署的结构与迁移记录。采用 11 月 30 日重构后模型的环境，在发布服务前按日期执行尚未应用的增量。
 
@@ -34,6 +54,7 @@
 | 2026-12-07 | [可选扩展字典](../../../src/main/resources/db/workbench/incremental-20261207-workbench-optional-schema.sql) | 升级服务前，允许任务主表 `schema_version` 为空。历史已绑定的版本继续有效。全部实例升级后，普通建单方可直接提交租户，无需为每个应用执行登记 SQL。 |
 | 2026-12-08 | [人工确认卡渲染地址](../../../src/main/resources/db/workbench/incremental-20261208-workbench-human-card-url.sql) | 发布服务前执行，增加可空列 `fin_ex_wb_task_human_card_t.card_url`。已有卡片沿用默认渲染。全部实例升级后可启用 `cardUrl`。 |
 | 2026-12-09 | [已办卡结构化结果](../../../src/main/resources/db/workbench/incremental-20261209-workbench-card-result-data.sql) | 先加可空列，再发布服务。旧记录不回填；全部实例升级后，Agent 可在办理回执中使用 `resultData`。 |
+| 2026-12-14 | [日历 POC](../../../src/main/resources/db/workbench/incremental-20261214-workbench-calendar.sql) | 已有工作台先迁移，再部署并按上述前置启用。新增 `fin_ex_wb_calendar_t`、`fin_ex_wb_activity_t`、`fin_ex_wb_calendar_reg_t` 及索引和约束；不据历史任务猜测日程关联。 |
 
 [11 月 28 日的 15 表脚本](../../../src/main/resources/db/workbench/legacy/incremental-20261128-workbench.sql)归档早期模型。[11 月 30 日的 12 表基线](../../../src/main/resources/db/workbench/incremental-20261130-workbench-domain.sql)用于追溯重构版本及验证后续增量。两份历史基线保留各自提交时的原始 SQL。仍使用 15 表模型的环境需要单独制定数据迁移方案。
 
