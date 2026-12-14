@@ -22,7 +22,7 @@ sequenceDiagram
         E->>E: 保存该日程的 triggerId
         E->>A: 发送任务内容、activityId 和 triggerId
         A-->>E: 确认受理
-        A->>W: 定时建单，requestId 取 triggerId
+        A->>W: 选择建单渠道，requestId 取 triggerId
         W-->>A: 返回 taskId
         E->>W: 按触发号与归属核对已提交记录
         W-->>E: 确认 taskId
@@ -163,20 +163,20 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 
 ```
 
-EX 核对返回的触发号。此时 Agent 已接单，工作台任务可能还没创建。Agent 异步调用现有 `POST /v1/internal/tasks`，使用以下约定。完整请求和回执见[领域 Agent 指南](领域Agent日历日程与任务对接指南.md)。
+EX 核对返回的触发号。此时 Agent 已接单，工作台任务可能还没创建。Agent 异步调用现有 `POST /v1/internal/tasks`。**POC 允许每条日程独立选择建单渠道，日程关联不按渠道过滤。** 完整请求和回执见[领域 Agent 指南](领域Agent日历日程与任务对接指南.md)。
 
 | 建单字段 | 取值 |
 | --- | --- |
-| `channel` | `SCHEDULED`，即使最初通过聊天安排日程也使用此渠道。 |
-| `requestId` | 直接取 `scheduleTrigger.triggerId`，本例为 `trg_check_01`。同一次建单重试使用相同请求号和完整业务内容。 |
-| `tenantId`、`appId`、`owner`、`creator` | 来自获授权的业务上下文。按现有定时建单协议显式提供，不套用 CHAT 从会话推导身份的规则。 |
+| `channel` | 首次建单时由调用方选择 `AGENT`、`EXTERNAL`、`SCHEDULED` 或 `CHAT`。日程登记时无需指定。 |
+| `requestId` | 所有渠道均取 `scheduleTrigger.triggerId`，本例为 `trg_check_01`。同一次建单重试保持原渠道、原请求号和业务内容。 |
+| `tenantId`、`appId`、`owner`、`creator` | 按所选渠道的工作台规则提供或解析。租户、应用及业务归属必须与触发记录一致。 |
 | `responsibleAgent.id` | 日程上的业务 `agentId`，本例为 `agent_tax`。 |
 
-建单请求不增加 `activityId` 或 `triggerId` 字段，不传 `sessionId` 或 `taskCreationContext`。普通定时作业沿用原有建单方式。
+建单请求不增加 `activityId` 或 `triggerId` 字段。选择 `CHAT` 时需要有效的平台来源会话或原有签名凭据，不能使用定时调用的下游 `sched_session_check_01`。其他渠道不传 `sessionId` 或 `taskCreationContext`。工作台原有字段校验不变。
 
 ### 4.3 将真实任务直接写回日程
 
-1. 工作台提交建单事务后，EX 读取已提交的建单记录。按 `tenantId + appId + requestId` 匹配日程上的 `tenantId + appId + triggerId`，同时核对 `SCHEDULED` 渠道及首次建单时的业务归属。触发号仅用于关联，不能代替授权。
+1. 工作台提交建单事务后，EX 按已提交任务的 `tenantId + appId + requestId` 匹配日程上的 `tenantId + appId + triggerId`，核对首次建单的业务归属。首次关联和对账补写均不以 `channel` 为条件。触发号不能代替授权。
 2. 对匹配的日程原子写入 `taskId` 和 `dispatchStatus=TASK_CREATED`。本例把 `task_22222222222222222222222222222222` 直接写到 `act_tax_202612_01`。重复写入同一个任务无变化。若日程已有其他任务、任务已关联其他日程或归属不符，拒绝覆盖并记录冲突。没有匹配日程的普通建单不受影响。
 3. 若建单成功但写回中断，EX 按原键对账并补写，无需 Agent 另发绑定请求。晚到的受理帧或超时回调不能把已建单的日程退回投递中。
 4. `TASK_CREATED` 仅表示已建单。任务进度、人工确认、输出与完成结果由 Agent 通过现有 `POST /v1/internal/tasks/{taskId}/sync` 更新，前端依工作台权限读取。现有全局建单通知保持不变，日历关联不依赖 WebSocket 送达。
@@ -216,6 +216,8 @@ EX 核对返回的触发号。此时 Agent 已接单，工作台任务可能还�
 | 缺少第二条的触发时间，或用户无权写入日历 | 整批不落库，Agent 不回复已安排。 |
 | 登记回执丢失后整批重发 | 返回同一组三个日程 ID。更改顺序或目标日历后用原号提交，返回冲突。 |
 | 关闭浏览器，三条日程依次到点或同一时间到点 | 各有独立触发号。全部成功后得到三个不同任务，每条日程只指向自己的那一个。 |
+| 四条日程使用不同触发号，分别通过 `AGENT`、`EXTERNAL`、`SCHEDULED`、`CHAT` 合法建单 | 四条日程均可关联各自任务。模拟写回中断，对账也能按原键补齐任一渠道的关联。 |
+| 已成功建单后保留原键，将 `AGENT` 改成 `EXTERNAL` 重发 | 工作台返回 `409 CREATE_KEY_CONFLICT`，原有关联不变。 |
 | 双实例认领、受理或建单回执丢失、建单后写回中断 | 原号重试或对账，最终同一日程只有一个任务。迟到的回执不改变已确认的关联。 |
 | 映射缺失、授权撤销、跨租户访问或重试前映射变化 | 按第 3 节选取技能并复核权限，禁止越权或改投。仅有日程查看权限不能读取任务详情。 |
 

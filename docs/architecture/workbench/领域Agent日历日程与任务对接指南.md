@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 登记日程 | 为每条日程提供目标 Agent、任务内容和触发时间。登记成功后逐条告知用户。 | 返回日程 ID，暂不创建工作台任务。 |
 | 到点受理 | 保存该日程的触发号和建单所需信息，确认已受理。 | 按日程的 `triggerAt` 发起调用，重试沿用原触发号。 |
-| 异步建单 | 用触发号作为工作台建单请求号。 | 核实任务已提交，直接将 `taskId` 写入对应日程。 |
+| 异步建单 | 任选工作台支持的渠道，用触发号作为建单请求号。 | 核实任务已提交，直接将 `taskId` 写入对应日程。 |
 
 日程登记、定时受理和自动关联均为拟议能力。POC 暂不提供改期、取消或手动补发接口。
 
@@ -197,12 +197,21 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 
 ## 3. Agent 异步创建工作台任务
 
-后台作业通过现有 `POST /v1/internal/tasks` 接口建单，使用 `Content-Type: application/json` 并沿用工作台服务间鉴权。本例租户为 `demo`、应用为 `finance`，由产品创建任务，陈某负责。租户、应用与用户归属来自获授权的业务上下文，不从 `query` 猜测。
+后台作业通过现有 `POST /v1/internal/tasks` 接口建单，使用 `Content-Type: application/json` 并沿用工作台服务间鉴权。**POC 允许每条日程自行选择建单渠道。所有渠道都用 `requestId = scheduleTrigger.triggerId`。** 建单时仍必填 `channel`，无需在日程登记请求中增加该字段。
+
+| 可选渠道 | 建单时如何传参 |
+| --- | --- |
+| `AGENT`、`EXTERNAL`、`SCHEDULED` | 显式传 `owner` 和 `creator`，建议直接传 `tenantId`。省略 `sessionId` 和 `taskCreationContext`。 |
+| `CHAT` | 使用有效的平台来源会话 `sessionId` 或原有签名凭据 `taskCreationContext`。可省略 `owner`、`creator`，显式传入时须匹配会话用户，且 `creator.type=USER`。 |
+
+定时调用示例中的 `sched_session_check_01` 是下游会话，不能作为 `CHAT` 的平台来源会话。同一平台会话已绑定任务时，不能再用它为另一条日程创建新任务。没有合适来源会话或凭据时，可选其他三个渠道。各渠道完整示例见[工作台机机接口第 2 节](domain-agent-machine-api.md)。
+
+下面以 `AGENT` 建单。租户为 `demo`、应用为 `finance`，由产品创建任务，陈某负责。租户、应用与用户归属来自获授权的业务上下文，不从 `query` 猜测。
 
 ```json
 {
   "requestId": "trg_check_01",
-  "channel": "SCHEDULED",
+  "channel": "AGENT",
   "tenantId": "demo",
   "appId": "finance",
   "appName": "财务工作台",
@@ -217,9 +226,9 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 }
 ```
 
-**日程触发的建单必须使用 `requestId = scheduleTrigger.triggerId`，并填 `channel=SCHEDULED`。** 不使用批量登记日程时的请求号，也不另生成随机号。建单无需额外传 `triggerId` 或 `activityId`，也不传聊天 `sessionId` 或 `taskCreationContext`。`responsibleAgent.id` 填工作台业务 Agent ID，不填聊天技能 ID。
+示例中的 `trg_check_01` 来自本条日程的触发上下文。不要使用整批登记请求号或另生成随机号。建单无需额外传 `triggerId` 或 `activityId`。`responsibleAgent.id` 填工作台业务 Agent ID。
 
-首次创建返回 `HTTP 201`。同租户、同应用下以原请求号和相同内容重试，返回 `HTTP 200` 和同一份原始回执。同键不同内容返回 `409 CREATE_KEY_CONFLICT`，不能靠换号再建。
+首次创建返回 `HTTP 201`。**同一次建单重试必须保留原渠道。** 工作台将 `channel` 计入请求内容。同租户、同应用下以原请求号和相同内容重试，返回 `HTTP 200` 和原建单结果。成功后将上例改为 `EXTERNAL` 并用原号重发，会返回 `409 CREATE_KEY_CONFLICT`。
 
 ```json
 {
@@ -233,7 +242,7 @@ data: {"type":"schedule.accepted","triggerId":"trg_check_01","status":"ACCEPTED"
 
 ## 4. EX 直接关联日程与任务
 
-EX 从已提交的工作台建单记录核对 `channel=SCHEDULED` 和业务归属。在相同租户、应用下，用建单 `requestId` 匹配日程的 `triggerId`。本例用 `(demo, finance, trg_check_01)` 唯一定位到日程 `act_tax_202612_01`。EX 将真实 `taskId` 写到该日程，Agent 无需再发绑定回调。
+EX 读取已提交的建单记录，在相同租户、应用下，用建单 `requestId` 匹配日程的 `triggerId` 并核对业务归属。**首次关联和对账补写均不按 `channel` 过滤。** 本例用 `(demo, finance, trg_check_01)` 唯一定位到日程 `act_tax_202612_01`。EX 将真实 `taskId` 写到该日程，Agent 无需再发绑定回调。
 
 | 12 月 21 日 09:30 建单确认后 | 日程的投递状态 | 关联的工作台任务 |
 | --- | --- | --- |
