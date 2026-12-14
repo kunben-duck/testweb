@@ -44,7 +44,7 @@ def main():
         (CARDS, "post"), (CARDS, "get"), (REMINDERS, "get"), (REGISTER, "post")}
     for path, methods in paths.items():
         for op in methods.values():
-            authority = "CalendarRegistrationAuthority" if path == REGISTER else "AuthContextProvider"
+            authority = "internal-gateway" if path == REGISTER else "AuthContextProvider"
             assert op["x-enterprise-authentication"] == authority
             for message in [*op["responses"].values(), *([op["requestBody"]] if "requestBody" in op else [])]:
                 media = message["content"]["application/json"]
@@ -74,8 +74,17 @@ def main():
         assert [(r["taskDetail"], r["triggerAt"]) for r in batch["activities"]] == [
             (r["taskDetail"], r["triggerAt"]) for r in receipt["activities"]]
 
+    assert "403" not in paths[REGISTER]["post"]["responses"]
+    minimum = {k: batch[k] for k in ("requestId", "tenantId", "userId", "activities")}
+    registration.validate(minimum)
+    for field in minimum:
+        assert not registration.is_valid({k: v for k, v in minimum.items() if k != field}), field
+    for field in ("tenantId", "userId", "sessionId", "runId", "appId", "delegationRef"):
+        assert not registration.is_valid({**minimum, field: " "}), field
+    for field in ("scheduleTrigger", "taskId", "arrangerId", "creationChatSkillId", "allowedAgentIds"):
+        assert not registration.is_valid({**minimum, field: "x"}), field
     item = batch["activities"][0]
-    for field in ("tenantId", "scheduleTrigger", "creationChatSkillId", "delegationRef", "taskId"):
+    for field in ("tenantId", "userId", "appId", "scheduleTrigger", "creationChatSkillId", "delegationRef", "taskId"):
         assert not registration.is_valid({**batch, "activities": [{**item, field: "x"}]}), field
     assert not registration.is_valid({**batch, "activities": []})
     assert not registration.is_valid({**batch, "activities": [{**item, "triggerAt": "2026-12-21"}]})

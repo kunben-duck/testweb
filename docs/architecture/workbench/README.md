@@ -26,13 +26,13 @@
 
 1. **数据库先行。** 新装先准备 ChatService 与工作台；存量环境由 DBA 核对迁移记录。必须具备日历、日程和批次回执结构，再开放入口、调度和建单对账。不可仅凭原有工作台表已存在就开启日历。
 2. **双开关。** `financeex.workbench.enabled=true` **且** `financeex.workbench.calendar.enabled=true` 才启用日历。任一为 false 或未配置，日历的 HTTP 操作、定时扫描、聊天准入和任务对账均不应生效。只打开日历开关不是只读或试运行模式。
-3. **在线身份与写权限。** 用户入口必须有能区分租户和真实用户的登录 Provider；默认固定身份不是授权。配置租户的建卡应用和一致的游标签名密钥。机机端须接入 [CalendarRegistrationAuthority](../../../src/main/java/com/huawei/it/ex/one/application/service/calendar/CalendarRegistrationAuthority.java)，首次登记与回执重放都要验证调用方、日历写权限及安排人的委托。请求正文、ID 或浏览器租户头都不是授权证据。
-4. **离线派发另行验收。** 安排人关闭浏览器后，仍须能复核对应租户、应用、用户和目标技能的有效委托，下游也必须接受该授权方式；领域 Agent 要能按触发号去重。不能将在线 Cookie 落库供定时任务重用。没有企业委托适配、只有默认身份或下游仅支持在线登录时，不具备真实自动派发条件；两个开关均为 true 也不能替代这些前置。
+3. **前端登录与内部登记。** 前端沿用能区分租户和真实用户的登录 Provider，配置租户的建卡应用和一致的游标签名密钥。日程登记接口仅向受控网关内的服务开放。登记与重放直接读取批次正文的 `tenantId`、`userId`，无需另配登记授权 Bean。EX 从日历记录取得 `appId`，传入时须一致。见[领域 Agent 登记参数](领域Agent日历日程与任务对接指南.md)。
+4. **离线派发另行验收。** 登记可以省略 `delegationRef`。需要自动建单时，首次登记就要提供安排人的有效委托业务引用。已解析到技能但缺少引用时，到点进入 `AUTH_REQUIRED`，不会自动发送。重放原批次不会补填或替换引用。委托服务及下游须支持用户离线授权，领域 Agent 要能按触发号去重。不要将 Cookie 或令牌作为委托引用。
 
 | 配置 | 部署时核对 |
 |---|---|
 | `financeex.workbench.calendar.app-by-tenant` | 租户到建卡应用 ID 的映射；缺失时建卡返回 503，前端不补传应用。 |
-| `financeex.workbench.signing-key`、`financeex.workbench.agent-skill-mappings` | 各实例使用一致、至少 32 字符的密钥。按租户解析目标业务 Agent；只有无映射时才可使用登记授权里可信的原聊天技能。 |
+| `financeex.workbench.signing-key`、`financeex.workbench.agent-skill-mappings` | 各实例使用一致、至少 32 字符的密钥。按租户解析目标业务 Agent。只有无映射时才使用 EX 从来源 Run 查到的实际聊天技能。 |
 | `financeex.workbench.calendar.delegation-exchange-url` | 配置可信 HTTPS 委托交换服务和该服务的机器鉴权。缺少有效服务身份不能交换；下游聊天端也必须支持 HTTPS 及按用户、应用、技能和用途签发的短期 Bearer。 |
 | `financeex.memory.short-term.storage.database-required=true` | 准入需要可持久化的私聊历史；交换结果还须允许历史留存、定时建单、触发去重。不能退化为 no-store 或固定回答。 |
 | `financeex.workbench.calendar.*` 调度参数 | `batch-size=32`、`scan-interval=5s`、`lease-duration=1m`、`first-send-grace=15m`、`max-claim-attempts=3`、`result-timeout=5m` 为代码缺省值。次数限制是认领上限，不是已经准入的 HTTP 请求重发次数。 |

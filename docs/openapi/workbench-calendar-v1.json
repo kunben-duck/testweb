@@ -3,7 +3,7 @@
   "info": {
     "title": "FinanceEX 工作台日历 POC",
     "version": "1.0.0",
-    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。入口身份由企业接入层提供，本规范不虚构统一的登录头或令牌。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
+    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。用户操作使用登录身份。机机登记由内部网关控制接入，业务归属通过请求体提供。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
   },
   "tags": [{"name": "前端"}, {"name": "机机登记"}],
   "paths": {
@@ -59,18 +59,17 @@
       "post": {
         "tags": ["机机登记"],
         "operationId": "registerCalendarActivities",
-        "summary": "授权后原子登记一个有序批次",
-        "description": "首次和重放都要核验机器身份、日历写权限、安排人委托、登记主体与允许的目标业务 Agent。缺少可信授权拒绝；不得自报租户、安排人、路由技能、触发号或委托。业务去重键为租户、应用、requestId；同键只可重放相同日历及相同有序内容。",
-        "x-enterprise-authentication": "CalendarRegistrationAuthority",
+        "summary": "批量登记日程及待创建任务",
+        "description": "调用方在批次中提供 tenantId 和 userId，服务端从指定租户的日历获取 appId。首次登记和重放均不调用额外授权服务。由租户、应用和 requestId 去重。离线派发另行验证委托。",
+        "x-enterprise-authentication": "internal-gateway",
         "parameters": [{"$ref": "#/components/parameters/CalendarId"}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "tenantId": "demo", "userId": "u_chen", "delegationRef": "deleg_tax_01", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},
         "responses": {
           "201": {"$ref": "#/components/responses/Receipt"},
           "200": {"$ref": "#/components/responses/Receipt"},
           "400": {"$ref": "#/components/responses/BadInput"},
-          "403": {"description": "无可信授权或授权与登记内容不符，不披露旧回执。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_REGISTRATION_DENIED"}}}},
           "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"description": "授权通过后，同一登记键的目标日历、有序正文、可信安排人或登记主体与原批次不同。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_REQUEST_CONFLICT"}}}},
+          "409": {"description": "同一登记键更换日历、安排人、来源会话、Run 或有序日程内容。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_REQUEST_CONFLICT"}}}},
           "413": {"description": "超过工作台机机请求体字节上限。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "BATCH_TOO_LARGE"}}}}
         }
       }
@@ -83,8 +82,8 @@
     "responses": {
       "BadInput": {"description": "字段、JSON 或查询参数非法；登记整批不写。格式错误等框架层拒绝可使用框架错误体。", "content": {"application/json": {"schema": {"type": "object"}, "example": {"code": "INVALID_FIELD"}}}},
       "NoUser": {"description": "没有可信登录身份（含固定开发 Provider）。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "VERIFIED_USER_IDENTITY_REQUIRED"}}}},
-      "NotFound": {"description": "可信租户内找不到该日历。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_NOT_FOUND"}}}},
-      "Receipt": {"description": "201 首次登记；200 是经重新授权的原批回执，不是实时状态。各条目与请求同序。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BatchReceipt"}, "example": {"calendarId": "cal_tax_01", "activities": [{"activityId": "act_check", "version": 1, "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00", "dispatchStatus": "PENDING", "taskId": null}]}}}}
+      "NotFound": {"description": "该租户内找不到日历，或登记时提供的 appId 与日历不匹配。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_NOT_FOUND"}}}},
+      "Receipt": {"description": "201 返回首次登记结果，200 重放原始回执。各条目与请求同序。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BatchReceipt"}, "example": {"calendarId": "cal_tax_01", "activities": [{"activityId": "act_check", "version": 1, "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00", "dispatchStatus": "PENDING", "taskId": null}]}}}}
     },
     "schemas": {
       "ResourceId": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S"},
@@ -116,8 +115,17 @@
         "then": {"properties": {"taskId": {"type": "null"}}}
       },
       "Registration": {
-        "type": "object", "additionalProperties": false, "required": ["requestId", "activities"],
-        "properties": {"requestId": {"$ref": "#/components/schemas/BusinessId"}, "activities": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NewActivity"}}}
+        "type": "object", "additionalProperties": false, "required": ["requestId", "tenantId", "userId", "activities"],
+        "properties": {
+          "requestId": {"$ref": "#/components/schemas/BusinessId"},
+          "tenantId": {"$ref": "#/components/schemas/ResourceId", "description": "本批日程所属租户。"},
+          "userId": {"$ref": "#/components/schemas/ResourceId", "description": "安排人的平台用户 ID，也是建单时预期的任务 owner。"},
+          "appId": {"$ref": "#/components/schemas/BusinessId", "description": "默认使用日历所属应用。传入时必须与该应用一致。"},
+          "sessionId": {"$ref": "#/components/schemas/ResourceId", "description": "平台 chatSessionId。仅传会话时只查询该会话正在运行的来源对话。"},
+          "runId": {"$ref": "#/components/schemas/ResourceId", "description": "来源日历对话的 Run ID。与 sessionId 同传时须匹配同一轮对话才能取得技能。"},
+          "delegationRef": {"type": "string", "minLength": 1, "pattern": "\\S", "writeOnly": true, "description": "离线委托的业务引用。禁止传入 Cookie 或令牌。登记可省略，自动派发需要有效引用。重放不会更新原引用。"},
+          "activities": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NewActivity"}}
+        }
       },
       "NewActivity": {
         "type": "object", "additionalProperties": false,
@@ -127,9 +135,9 @@
           "endTime": {"$ref": "#/components/schemas/Time", "description": "必须晚于 startTime。"},
           "participant": {"type": "array", "items": {"$ref": "#/components/schemas/BusinessId"}, "description": "必传，可为空；不授予任务权限。"},
           "activityowner": {"$ref": "#/components/schemas/BusinessId"},
-          "createdBy": {"$ref": "#/components/schemas/BusinessId", "description": "必须等于可信登记主体。"},
+          "createdBy": {"$ref": "#/components/schemas/BusinessId", "description": "每条日程的实际登记方标识。"},
           "content": {"type": "string"}, "extensions": {"type": "object", "additionalProperties": true},
-          "agentId": {"$ref": "#/components/schemas/BusinessId", "description": "委托允许的目标业务 Agent，不是 skillId。"},
+          "agentId": {"$ref": "#/components/schemas/BusinessId", "description": "到点接收建单请求的业务 Agent ID。"},
           "triggerAt": {"$ref": "#/components/schemas/Time"}, "taskDetail": {"$ref": "#/components/schemas/TaskDetail"}
         }
       },

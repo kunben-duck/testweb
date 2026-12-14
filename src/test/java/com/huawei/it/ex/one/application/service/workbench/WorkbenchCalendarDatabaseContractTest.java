@@ -63,6 +63,37 @@ class WorkbenchCalendarDatabaseContractTest {
 
     @Test
     @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
+    void registrationUsesOnlyTheMatchingCalendarRunForTheFallbackSkill() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var session = factory(pg).openSession(true);
+                var sql = session.getConnection().createStatement()) {
+            sql.execute("""
+                    ALTER TABLE fin_ex_chat_run_t ADD COLUMN route_type VARCHAR(64),
+                        ADD COLUMN agent_code VARCHAR(128), ADD COLUMN metadata_json TEXT;
+                    INSERT INTO fin_ex_chat_run_t
+                        (id,tenant_id,user_id,session_id,status,created_at,route_type,agent_code,metadata_json)
+                    VALUES
+                        ('old','t','u','s','COMPLETED',now(),'DOMAIN_AGENT','prior','{"calendarId":"cal"}'),
+                        ('current','t','u','s','RUNNING',now(),'DOMAIN_AGENT','active','{"calendarId":"cal"}'),
+                        ('other','t','u','s2','RUNNING',now(),'SYSTEM_RESPONSE','ignored','{"calendarId":"cal"}')
+                    """);
+            var mapper = session.getMapper(WorkbenchCalendarMapper.class);
+            var source = new HashMap<String, Object>(Map.of("tenant", "t", "user", "u", "calendarId", "cal"));
+            source.put("sessionId", "s");
+            assertThat(mapper.creationChatSkill(source)).isEqualTo("active");
+            source.put("runId", "old");
+            assertThat(mapper.creationChatSkill(source)).isEqualTo("prior");
+            source.remove("sessionId");
+            assertThat(mapper.creationChatSkill(source)).isEqualTo("prior");
+            for (String key : List.of("tenant", "user", "calendarId", "sessionId", "runId")) {
+                var mismatch = new HashMap<>(source);
+                mismatch.put(key, "other");
+                assertThat(mapper.creationChatSkill(mismatch)).as(key).isNull();
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
     void sharedKeysetPageKeepsLinkFactsAndMatchesCurrentTaskDetailAuthorization() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var session = factory(pg).openSession(true);
                 var sql = session.getConnection().createStatement()) {

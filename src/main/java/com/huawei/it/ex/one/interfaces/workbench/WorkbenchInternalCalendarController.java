@@ -4,7 +4,6 @@
 
 package com.huawei.it.ex.one.interfaces.workbench;
 
-import com.huawei.it.ex.one.application.service.calendar.CalendarRegistrationAuthority;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarRegistration;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,15 +19,14 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
-import java.util.Optional;
 
 @RestController
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "financeex.workbench", name = {"enabled", "calendar.enabled"}, havingValue = "true")
 public class WorkbenchInternalCalendarController extends WorkbenchCalendarRegistrationHttp {
     public WorkbenchInternalCalendarController(WorkbenchInternalTaskController.Input input,
-            Optional<CalendarRegistrationAuthority> authority, WorkbenchCalendarRegistration registration) {
-        super(input, authority, registration);
+            WorkbenchCalendarRegistration registration) {
+        super(input, registration);
     }
 
     @PostMapping(path = "/v1/internal/calendars/{calendarId}/activities", consumes = "application/json")

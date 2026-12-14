@@ -13,7 +13,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
-import com.huawei.it.ex.one.application.service.calendar.CalendarRegistrationAuthority;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarProperties;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarRegistration;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarService;
@@ -25,11 +24,10 @@ import com.huawei.it.ex.one.infrastructure.security.ApplicationAuthContextProvid
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import reactor.core.publisher.Mono;
-
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -38,21 +36,25 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.util.Optional;
-import java.util.Set;
+import java.util.Map;
 
 class WorkbenchCalendarHttpTest {
     private static final String USER_PATH = "/v1/chat/calendars";
     private static final String REGISTER = "/v1/internal/calendars/cal/activities";
-    private static final String BODY = "{\"requestId\":\"r\",\"activities\":[]}";
+    private static final String BODY = """
+            {"requestId":"r","tenantId":"tenant","userId":"user","activities":[
+              {"name":"check","startTime":"2026-12-21T09:00:00+08:00","endTime":"2026-12-21T11:00:00+08:00",
+               "triggerAt":"2026-12-21T09:30:00+08:00","participant":["user"],"createdBy":"registrar",
+               "agentId":"agent","taskDetail":"Check the ledger."}]}
+            """;
     private final ObjectMapper json = new ObjectMapper();
     private final WorkbenchInternalTaskController.Input input = new WorkbenchInternalTaskController.Input(json, new WorkbenchProperties());
-    private final WorkbenchCalendarRegistration registration = mock(WorkbenchCalendarRegistration.class);
+    private final WorkbenchCalendarStore store = mock(WorkbenchCalendarStore.class);
+    private final WorkbenchCalendarRegistration registration =
+            new WorkbenchCalendarRegistration(store, new WorkbenchTaskJson(json));
     private final WorkbenchCalendarService calendars = mock(WorkbenchCalendarService.class);
     private final AuthContextProvider provider = mock(AuthContextProvider.class);
     private final UserContext user = new UserContext("tenant", "user", "User");
-    private final CalendarRegistrationAuthority.Grant grant = new CalendarRegistrationAuthority.Grant(
-            "cal", "tenant", "finance", "user", "ref", "agent", null, Set.of("agent"));
 
     @Test
     void userApiUsesCurrentLoginAndDisallowsAnonymousIncludingLocalPlaceholder() {
@@ -80,33 +82,35 @@ class WorkbenchCalendarHttpTest {
     }
 
     @Test
-    void machineRouteFailsClosedAndUsesStrictBoundedJson() {
-        var web = machine(Optional.empty());
-        postBody(web, BODY).expectStatus().isForbidden();
+    void machineRouteUsesStrictBoundedJson() {
+        var web = machine();
         postBody(web, "{\"requestId\":\"r\",\"requestId\":\"r\",\"activities\":[]}").expectStatus().isBadRequest();
         postBody(web, BODY + "{}").expectStatus().isBadRequest();
-        postBody(web, BODY.replace("[]", "[],\"arrangerId\":\"u\"")).expectStatus().isBadRequest();
+        postBody(web, BODY.replace("\"activities\"", "\"arrangerId\":\"u\",\"activities\"")).expectStatus().isBadRequest();
         var limits = new WorkbenchProperties();
         limits.setMaxBatchBytes(16);
         var small = WebTestClient.bindToController(new WorkbenchReactiveInternalCalendarController(
-                new WorkbenchInternalTaskController.Input(json, limits), Optional.empty(), registration)).build();
+                new WorkbenchInternalTaskController.Input(json, limits), registration)).build();
         postBody(small, BODY).expectStatus().isEqualTo(413);
-        verifyNoInteractions(registration);
+        verifyNoInteractions(store);
     }
 
     @Test
-    void servletAndReactiveControllersPreserveAuthorizationAndReplayStatus() throws Exception {
-        CalendarRegistrationAuthority auth = (calendarId, requestId) ->
-                "cal".equals(calendarId) && "r".equals(requestId) ? Mono.just(grant) : Mono.empty();
-        var mvc = MockMvcBuilders.standaloneSetup(new WorkbenchInternalCalendarController(input, Optional.of(auth), registration))
-                .build();
-        var ack = json.createObjectNode().put("calendarId", "cal");
-        when(registration.register(eq("cal"), any(), eq(grant))).thenReturn(new WorkbenchCalendarRegistration.Result(true, ack))
-                .thenReturn(new WorkbenchCalendarRegistration.Result(false, ack));
+    void servletRegistersWithoutAuthorityAndReactiveReplayReturnsSameReceipt() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new WorkbenchInternalCalendarController(input, registration)).build();
+        when(store.calendar(anyMap())).thenReturn(Map.of("app_id", "finance"));
+        when(store.insertReceipt(anyMap())).thenReturn(1, 0);
+        when(store.insertActivities(anyMap())).thenReturn(1);
         var async = mvc.perform(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(BODY)).andReturn();
-        assertThat(mvc.perform(asyncDispatch(async)).andReturn().getResponse().getStatus()).isEqualTo(201);
-        postBody(machine(Optional.of(auth)), BODY).expectStatus().isOk().expectBody().jsonPath("$.calendarId").isEqualTo("cal");
-        postBody(machine(Optional.of(auth)), BODY.replace("\"r\"", "\"other\"")).expectStatus().isForbidden();
+        var response = mvc.perform(asyncDispatch(async)).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(201);
+        ArgumentCaptor<Map<String, Object>> receipt = ArgumentCaptor.captor();
+        verify(store).insertReceipt(receipt.capture());
+        var saved = receipt.getValue();
+        when(store.receipt(anyMap())).thenReturn(Map.of("calendar_id", saved.get("calendarId"),
+                "payload_hash", saved.get("payloadHash"), "ack_json", saved.get("ackJson")));
+        postBody(machine(), BODY).expectStatus().isOk().expectBody().json(response.getContentAsString());
+        verify(store, times(1)).insertActivities(anyMap());
     }
 
     @Test
@@ -151,8 +155,8 @@ class WorkbenchCalendarHttpTest {
         return WebTestClient.bindToController(controller).build();
     }
 
-    private WebTestClient machine(Optional<CalendarRegistrationAuthority> authority) {
-        return WebTestClient.bindToController(new WorkbenchReactiveInternalCalendarController(input, authority, registration)).build();
+    private WebTestClient machine() {
+        return WebTestClient.bindToController(new WorkbenchReactiveInternalCalendarController(input, registration)).build();
     }
 
     private static WebTestClient.ResponseSpec postBody(WebTestClient web, String body) {

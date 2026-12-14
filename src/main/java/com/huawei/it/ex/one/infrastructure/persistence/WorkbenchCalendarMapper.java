@@ -26,10 +26,16 @@ public interface WorkbenchCalendarMapper extends WorkbenchCalendarStore {
     List<Map<String, Object>> listCalendars(Map<String, Object> scope);
 
     /**
-     * Resolve the card's app within the trusted tenant for an authorization check.
+     * Resolve the card's application within the specified tenant.
      * @param scope tenant, calendarId
      */
     Map<String, Object> calendar(Map<String, Object> scope);
+
+    /**
+     * Read the actual chat route for the specified run, or the sole active run of a session.
+     * @param source tenant, user, calendarId, sessionId, runId
+     */
+    String creationChatSkill(Map<String, Object> source);
 
     /**
      * Read one keyset page, retaining the linkage fact even when the task is not visible.

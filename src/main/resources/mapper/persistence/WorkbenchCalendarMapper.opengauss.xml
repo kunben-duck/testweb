@@ -17,10 +17,24 @@
         WHERE tenant_id = #{tenant} ORDER BY calendar_id
     </select>
 
-    <!-- 在租户内定位卡片，提供写授权所需的应用归属。入参：tenant、calendarId。 -->
+    <!-- 在租户内定位卡片，读取日程所属应用。入参：tenant、calendarId。 -->
     <select id="calendar" resultType="map">
         SELECT calendar_id, app_id FROM fin_ex_wb_calendar_t
         WHERE tenant_id = #{tenant} AND calendar_id = #{calendarId}
+    </select>
+
+    <!-- 只读取同一租户、安排人和日历对应的对话路由。入参：tenant、user、calendarId、sessionId、runId。 -->
+    <select id="creationChatSkill" resultType="string">
+        SELECT agent_code FROM fin_ex_chat_run_t
+        WHERE tenant_id = #{tenant} AND user_id = #{user} AND route_type = 'DOMAIN_AGENT'
+          AND CAST(metadata_json AS JSON) ->> 'calendarId' = #{calendarId}
+        <choose>
+            <when test="runId != null">
+                AND id = #{runId}
+                <if test="sessionId != null">AND session_id = #{sessionId}</if>
+            </when>
+            <otherwise>AND session_id = #{sessionId} AND status = 'RUNNING'</otherwise>
+        </choose>
     </select>
 
     <!-- 单次读取建单事实和可见 ID；任务详情的权限谓词仅限制外连接，不移除提醒。入参：tenant、calendarId、user、afterTime、afterId、take。 -->
@@ -45,7 +59,7 @@
         ON DUPLICATE KEY UPDATE NOTHING
     </insert>
 
-    <!-- 授权后读取原始有序回执，与日程实时状态无关。入参：tenant、app、requestId。 -->
+    <!-- 按批次键读取原始有序回执，与日程实时状态无关。入参：tenant、app、requestId。 -->
     <select id="receipt" resultType="map" flushCache="true" useCache="false">
         SELECT calendar_id, payload_hash, ack_json FROM fin_ex_wb_calendar_reg_t
         WHERE tenant_id = #{tenant} AND app_id = #{app} AND request_id = #{requestId}

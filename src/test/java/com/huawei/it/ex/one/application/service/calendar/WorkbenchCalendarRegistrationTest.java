@@ -9,7 +9,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
 
-import com.huawei.it.ex.one.application.service.calendar.CalendarRegistrationAuthority.Grant;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson;
 
@@ -24,15 +23,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 class WorkbenchCalendarRegistrationTest {
     private final WorkbenchCalendarStore store = mock(WorkbenchCalendarStore.class);
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final WorkbenchCalendarRegistration registration = new WorkbenchCalendarRegistration(store, json);
-    private final Grant grant = grant("cal", "arranger", "ref-A");
     private final ObjectNode body = json.read("""
-            {"requestId":"reg-1","activities":[
+            {"requestId":"reg-1","tenantId":"tenant","userId":"arranger","activities":[
               {"name":"check","startTime":"2026-12-01T10:00:00+08:00","endTime":"2026-12-01T11:00:00+08:00",
                "triggerAt":"2026-11-30T23:00:00Z","agentId":"target","createdBy":"registrar","participant":["viewer"],
                "activityowner":"manager","content":"display only","taskDetail":"  task A  "},
@@ -63,7 +60,10 @@ class WorkbenchCalendarRegistrationTest {
 
     @Test
     void originalOrderedReceiptIsIndependentOfCurrentStateAndRotatingDelegationReference() {
-        var first = registration.register("cal", body, grant);
+        body.put("delegationRef", "ref-A").put("appId", "finance").put("sessionId", "session").put("runId", "run");
+        when(store.creationChatSkill(Map.of("tenant", "tenant", "user", "arranger", "calendarId", "cal",
+                "sessionId", "session", "runId", "run"))).thenReturn("origin");
+        var first = registration.register("cal", body);
         assertThat(first.created()).isTrue();
         var rows = first.response().withArray("activities");
         assertThat(rows.get(0).path("activityId").asText()).isNotEqualTo(rows.get(1).path("activityId").asText());
@@ -76,58 +76,102 @@ class WorkbenchCalendarRegistrationTest {
                 .containsEntry("creationChatSkillId", "origin").containsEntry("activityowner", "manager")
                 .containsEntry("delegationRef", "ref-A").containsEntry("agentId", "target");
         persistedRows.getFirst().put("taskId", "real-task");
-        var replay = registration.register("cal", body.deepCopy(), grant("cal", "arranger", "ref-B"));
+        var replay = registration.register("cal", body.deepCopy().put("delegationRef", "ref-B"));
         assertThat(replay.created()).isFalse();
         assertThat(replay.response()).isEqualTo(first.response());
         verify(store, times(1)).insertActivities(anyMap());
     }
 
     @Test
-    void changedPrincipalCalendarOrderOrBusinessContentCannotReplay() {
-        registration.register("cal", body, grant);
-        reject(409, () -> registration.register("cal", body, grant("cal", "other-user", "ref-A")));
-        reject(409, () -> registration.register("other", body, grant("other", "arranger", "ref-A")));
+    void changedUserCalendarSourceOrderOrBusinessContentCannotReplay() {
+        registration.register("cal", body);
+        reject(409, () -> registration.register("cal", body.deepCopy().put("userId", "other-user")));
+        reject(409, () -> registration.register("other", body));
+        reject(409, () -> registration.register("cal", body.deepCopy().put("sessionId", "new-session")));
+        reject(409, () -> registration.register("cal", body.deepCopy().put("runId", "new-run")));
         var reordered = body.deepCopy();
         ArrayNode rows = reordered.withArray("activities");
         rows.add(rows.remove(0));
-        reject(409, () -> registration.register("cal", reordered, grant));
+        reject(409, () -> registration.register("cal", reordered));
         ObjectNode changed = body.deepCopy();
         ((ObjectNode) changed.withArray("activities").get(0)).put("content", "changed");
-        reject(409, () -> registration.register("cal", changed, grant));
+        reject(409, () -> registration.register("cal", changed));
         verify(store, times(1)).insertActivities(anyMap());
     }
 
     @Test
-    void deniedAgentCreatorDelegationOrAppCannotReadPriorReceipt() {
-        registration.register("cal", body, grant);
-        reject(403, () -> registration.register("cal", body, grant("other", "arranger", "ref")));
-        reject(403, () -> registration.register("cal", body, grant("cal", "arranger", " ")));
-        reject(403, () -> registration.register("cal", body, new Grant("cal", "tenant", "finance", "u", "ref",
-                "registrar", null, Set.of("other-target"))));
-        reject(403, () -> registration.register("cal", body, new Grant("cal", "tenant", "finance", "u", "ref",
-                "other-registrar", null, Set.of("target"))));
-        when(store.calendar(anyMap())).thenReturn(Map.of("app_id", "other")).thenReturn(null);
-        reject(403, () -> registration.register("cal", body, grant));
-        reject(404, () -> registration.register("cal", body, grant));
+    void registrationNeedsNoGrantOrDelegationAndPreservesEachCreatorAndAgent() {
+        ((ObjectNode) body.withArray("activities").get(1)).put("createdBy", "other").put("agentId", "other-target");
+        assertThat(registration.register("cal", body).created()).isTrue();
+        assertThat(persistedRows.get(1)).containsEntry("createdBy", "other").containsEntry("agentId", "other-target")
+                .containsEntry("arrangerId", "arranger").containsEntry("taskOwnerId", "arranger")
+                .containsEntry("delegationRef", null).containsEntry("creationChatSkillId", null);
+        verify(store).calendar(Map.of("tenant", "tenant", "calendarId", "cal"));
+        verify(store, never()).creationChatSkill(anyMap());
+        assertThat(registration.register("cal", body.deepCopy().put("appId", "finance")).created()).isFalse();
+        verify(store).receipt(Map.of("tenant", "tenant", "app", "finance", "requestId", "reg-1"));
+    }
+
+    @Test
+    void acceptsAReplayOfThePreviousRegistrationFormatWithoutDuplicateActivities() {
+        var original = body.deepCopy();
+        original.remove(List.of("tenantId", "userId"));
+        var oldEnvelope = json.object().put("calendarId", "cal").put("arrangerId", "arranger")
+                .put("registeringSubject", "registrar");
+        oldEnvelope.set("request", original);
+        persistedReceipt = Map.of("calendar_id", "cal", "payload_hash", json.hash(oldEnvelope),
+                "ack_json", "{\"calendarId\":\"cal\",\"activities\":[]}");
+        assertThat(registration.register("cal", body).created()).isFalse();
+        verify(store, never()).insertActivities(anyMap());
+    }
+
+    @Test
+    void wrongAppOrUnknownCardCannotReadPriorReceipt() {
+        registration.register("cal", body);
+        reject(404, () -> registration.register("cal", body.deepCopy().put("appId", "other-app")));
+        when(store.calendar(Map.of("tenant", "other", "calendarId", "cal"))).thenReturn(null);
+        reject(404, () -> registration.register("cal", body.deepCopy().put("tenantId", "other")));
         verify(store, never()).receipt(anyMap());
         verify(store, times(1)).insertReceipt(anyMap());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"tenantId", "userId", "requestId"})
+    void requiresBatchIdentity(String field) {
+        body.remove(field);
+        reject(400, () -> registration.register("cal", body));
+        verify(store, never()).insertReceipt(anyMap());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"tenantId", "userId", "sessionId", "runId", "appId", "delegationRef"})
+    void blankContextFieldsAreInvalid(String field) {
+        reject(400, () -> registration.register("cal", body.put(field, "  ")));
+        verify(store, never()).insertReceipt(anyMap());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"creationChatSkillId", "dispatchSkillId", "arrangerId", "triggerId", "taskId", "allowedAgentIds"})
+    void rejectsServerFieldsOnBatch(String field) {
+        reject(400, () -> registration.register("cal", body.put(field, "spoofed")));
+        verify(store, never()).insertReceipt(anyMap());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"triggerAt", "agentId", "taskDetail", "name", "endTime", "createdBy", "participant"})
     void invalidLaterItemRejectsWholeBatchBeforeWriting(String missing) {
         ((ObjectNode) body.withArray("activities").get(1)).remove(missing);
-        reject(400, () -> registration.register("cal", body, grant));
+        reject(400, () -> registration.register("cal", body));
         verify(store, never()).insertReceipt(anyMap());
         verify(store, never()).insertActivities(anyMap());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"tenantId", "appId", "delegationRef", "arrangerId", "taskOwnerId", "creationChatSkillId",
+    @ValueSource(strings = {"tenantId", "appId", "userId", "delegationRef", "arrangerId", "taskOwnerId", "creationChatSkillId",
             "dispatchSkillId", "activityId", "taskId", "dispatchStatus", "triggerId", "activityCategoryCode"})
     void rejectsUnacceptedAndServerOwnedFields(String name) {
         ((ObjectNode) body.withArray("activities").get(0)).put(name, "spoofed");
-        reject(400, () -> registration.register("cal", body, grant));
+        reject(400, () -> registration.register("cal", body));
         verify(store, never()).insertReceipt(anyMap());
     }
 
@@ -136,13 +180,9 @@ class WorkbenchCalendarRegistrationTest {
         var item = (ObjectNode) body.withArray("activities").get(0);
         for (String value : List.of("2026-12-01T09:00:00", "2026-11-01T00:00:00Z", "2026-12-02T00:00:00.0000001Z")) {
             item.put("endTime", value);
-            reject(400, () -> registration.register("cal", body, grant));
+            reject(400, () -> registration.register("cal", body));
         }
         verify(store, never()).insertReceipt(anyMap());
-    }
-
-    private static Grant grant(String calendar, String arranger, String reference) {
-        return new Grant(calendar, "tenant", "finance", arranger, reference, "registrar", "origin", Set.of("target"));
     }
 
     private static void reject(int status, Runnable work) {

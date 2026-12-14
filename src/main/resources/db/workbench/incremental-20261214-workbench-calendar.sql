@@ -86,7 +86,7 @@ CREATE INDEX IF NOT EXISTS ix_wb_activity_link_pending ON fin_ex_wb_activity_t (
 COMMENT ON TABLE fin_ex_wb_calendar_t IS '租户共享日历，创建人仅作审计';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.calendar_id IS '服务端生成的稳定日历 ID';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.tenant_id IS '可信租户，卡片共享边界';
-COMMENT ON COLUMN fin_ex_wb_calendar_t.app_id IS '可信应用归属，参与登记授权';
+COMMENT ON COLUMN fin_ex_wb_calendar_t.app_id IS '日历所属应用，登记时据此确定批次应用';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.calendar_name IS '卡片名称，允许同名';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.created_by IS '登录建卡用户，不作为可见性条件';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.creation_date IS '首次写入时刻';
@@ -108,9 +108,9 @@ COMMENT ON COLUMN fin_ex_wb_activity_t.extensions_json IS '登记方扩展业务
 COMMENT ON COLUMN fin_ex_wb_activity_t.agent_id IS '负责建单的业务 Agent 标识';
 COMMENT ON COLUMN fin_ex_wb_activity_t.task_detail IS '登记的待创建任务原文';
 COMMENT ON COLUMN fin_ex_wb_activity_t.trigger_at IS '约定首次触发时刻';
-COMMENT ON COLUMN fin_ex_wb_activity_t.arranger_id IS '委托授权的安排人，没有可信来源时为空';
+COMMENT ON COLUMN fin_ex_wb_activity_t.arranger_id IS '内部登记请求中的 userId，离线派发时另行核验委托';
 COMMENT ON COLUMN fin_ex_wb_activity_t.delegation_ref IS '受保护的委托引用，不保存凭据';
-COMMENT ON COLUMN fin_ex_wb_activity_t.task_owner_id IS '可信任务 owner，当前协议取安排人';
+COMMENT ON COLUMN fin_ex_wb_activity_t.task_owner_id IS '预期任务 owner，取日程安排人';
 COMMENT ON COLUMN fin_ex_wb_activity_t.creation_chat_skill_id IS '登记所在轮次的可信实际出站技能，无证据时为空';
 COMMENT ON COLUMN fin_ex_wb_activity_t.version IS '日程版本，用于条件写入';
 COMMENT ON COLUMN fin_ex_wb_activity_t.dispatch_status IS '建单投递状态，独立于任务执行进度';
@@ -134,8 +134,8 @@ COMMENT ON COLUMN fin_ex_wb_activity_t.creation_date IS '首次写入时刻';
 COMMENT ON COLUMN fin_ex_wb_activity_t.last_update_date IS '最后有效写入时刻';
 
 COMMENT ON TABLE fin_ex_wb_calendar_reg_t IS '登记请求的不可变批次回执，与整批日程同事务提交';
-COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.tenant_id IS '调用方可信租户';
-COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.app_id IS '调用方可信应用';
+COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.tenant_id IS '登记请求的租户，与目标日历一致';
+COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.app_id IS '目标日历所属应用';
 COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.request_id IS '整批登记幂等键，不是建单触发号';
 COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.calendar_id IS '首次登记目标日历';
 COMMENT ON COLUMN fin_ex_wb_calendar_reg_t.payload_hash IS '有序业务内容指纹';
