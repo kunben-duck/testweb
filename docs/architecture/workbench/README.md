@@ -26,12 +26,11 @@
 
 1. **数据库先行。** 新装先准备 ChatService 与工作台；存量环境由 DBA 核对迁移记录。必须具备日历、日程和批次回执结构，再开放入口、调度和建单对账。不可仅凭原有工作台表已存在就开启日历。
 2. **双开关。** `financeex.workbench.enabled=true` **且** `financeex.workbench.calendar.enabled=true` 才启用日历。任一为 false 或未配置，日历的 HTTP 操作、定时扫描、聊天准入和任务对账均不应生效。只打开日历开关不是只读或试运行模式。
-3. **前端登录与内部登记。** 前端沿用能区分租户和真实用户的登录 Provider，配置租户的建卡应用和一致的游标签名密钥。日程登记接口仅向受控网关内的服务开放。EX 按路径中的 `calendarId` 读取日历所属租户和应用，默认由建卡人担任安排人，无需另配登记授权 Bean。见[领域 Agent 登记参数](领域Agent日历日程与任务对接指南.md)。
+3. **前端登录与内部登记。** 租户和建卡人由登录身份确定。前端需同步升级，在[创建日历](前端日历对接指南.md)时提交 `calendarname` 和 `appId`，无需配置租户与应用的映射。日程登记接口仅向受控网关内的服务开放。EX 按路径中的 `calendarId` 读取日历所属租户和应用，默认由建卡人担任安排人。见[领域 Agent 登记参数](领域Agent日历日程与任务对接指南.md)。
 4. **离线派发另行验收。** 登记成功只表示日程已保存。自动建单需要安排人的有效离线委托。技能已确定但缺少委托时，到点进入 `AUTH_REQUIRED`，不会调用 Agent。委托服务及下游须支持用户离线授权，领域 Agent 要能按触发号去重。不要保存 Cookie 或令牌。
 
 | 配置 | 部署时核对 |
 |---|---|
-| `financeex.workbench.calendar.app-by-tenant` | 租户到建卡应用 ID 的映射；缺失时建卡返回 503，前端不补传应用。 |
 | `financeex.workbench.signing-key`、`financeex.workbench.agent-skill-mappings` | 各实例使用一致、至少 32 字符的密钥。按租户解析目标业务 Agent。只有无映射时才使用 EX 从来源 Run 查到的实际聊天技能。 |
 | `financeex.workbench.calendar.delegation-exchange-url` | 配置可信 HTTPS 委托交换服务和该服务的机器鉴权。缺少有效服务身份不能交换；下游聊天端也必须支持 HTTPS 及按用户、应用、技能和用途签发的短期 Bearer。 |
 | `financeex.memory.short-term.storage.database-required=true` | 准入需要可持久化的私聊历史；交换结果还须允许历史留存、定时建单、触发去重。不能退化为 no-store 或固定回答。 |

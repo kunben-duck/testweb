@@ -8,13 +8,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.Map;
 
 @Component
 @ConfigurationProperties("financeex.workbench.calendar")
 public class WorkbenchCalendarProperties {
     private boolean enabled;
-    private Map<String, String> appByTenant = Map.of();
     private int batchSize = 32;
     private int maxClaimAttempts = 3;
     private Duration scanInterval = Duration.ofSeconds(5);
@@ -24,8 +22,6 @@ public class WorkbenchCalendarProperties {
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean value) { enabled = value; }
-    public Map<String, String> getAppByTenant() { return appByTenant; }
-    public void setAppByTenant(Map<String, String> value) { appByTenant = Map.copyOf(value); }
     public int getBatchSize() { return batchSize; }
     public void setBatchSize(int value) {
         if (value < 1 || value > 200) throw new IllegalArgumentException("calendar.batch-size must be 1..200");

@@ -30,23 +30,19 @@ import java.sql.Timestamp;
 @ConditionalOnProperty(prefix = "financeex.workbench", name = {"enabled", "calendar.enabled"}, havingValue = "true")
 public class WorkbenchCalendarService {
     private final WorkbenchCalendarStore store;
-    private final WorkbenchCalendarProperties properties;
     private final WorkbenchQueryCursor cursors;
     private final WorkbenchTaskJson json;
 
-    public WorkbenchCalendarService(WorkbenchCalendarStore store, WorkbenchCalendarProperties properties,
-            WorkbenchQueryCursor cursors, WorkbenchTaskJson json) {
+    public WorkbenchCalendarService(WorkbenchCalendarStore store, WorkbenchQueryCursor cursors, WorkbenchTaskJson json) {
         this.store = store;
-        this.properties = properties;
         this.cursors = cursors;
         this.json = json;
     }
 
     public ObjectNode create(UserContext user, ObjectNode body) {
-        WorkbenchCalendarInput.only(body, Set.of("calendarname"));
+        WorkbenchCalendarInput.only(body, Set.of("calendarname", "appId"));
         String name = WorkbenchCalendarInput.required(body, "calendarname", 300);
-        String app = properties.getAppByTenant().get(user.tenantId());
-        if (!WorkbenchCalendarInput.valid(app, 128)) throw new WorkbenchTaskFault(503, "CALENDAR_APP_NOT_CONFIGURED");
+        String app = WorkbenchTaskJson.id(body, "appId");
         String id = newId("cal");
         store.insertCalendar(args("tenant", user.tenantId(), "app", app, "user", user.ownerUserId(),
                 "calendarId", id, "calendarname", name));

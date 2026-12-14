@@ -12,14 +12,13 @@
         "tags": ["前端"],
         "operationId": "createCalendar",
         "summary": "创建本租户的共享日历",
-        "description": "使用真实登录身份，应用取自租户部署映射。允许同名；回执丢失不要按名称判重或自动再次创建。",
+        "description": "前端在创建日历时提交 appId，后续日程自动继承该应用。租户和建卡人取自登录身份。允许同名，回执丢失时不要按名称判重或自动再次创建。",
         "x-enterprise-authentication": "AuthContextProvider",
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewCalendar"}, "example": {"calendarname": "税务日历"}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewCalendar"}, "example": {"calendarname": "税务日历", "appId": "finance"}}}},
         "responses": {
           "201": {"description": "新卡片；没有创建日程或任务。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Calendar"}, "example": {"calendarId": "cal_tax_01", "calendarname": "税务日历"}}}},
-          "400": {"$ref": "#/components/responses/BadInput"},
-          "401": {"$ref": "#/components/responses/NoUser"},
-          "503": {"description": "未配置本租户的有效建卡应用。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_APP_NOT_CONFIGURED"}}}}
+          "400": {"description": "请求字段或 JSON 无效。缺少 appId 或其格式不合法时返回 INVALID_appId。", "content": {"application/json": {"schema": {"type": "object"}, "example": {"code": "INVALID_appId"}}}},
+          "401": {"$ref": "#/components/responses/NoUser"}
         }
       },
       "get": {
@@ -92,7 +91,13 @@
       "TaskDetail": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "原样进入新会话的用户消息及出站 query，不是助手回答。"},
       "Time": {"type": "string", "format": "date-time", "description": "含 UTC 或显式偏移的时间，精度不得细于微秒。"},
       "Error": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string"}}},
-      "NewCalendar": {"type": "object", "additionalProperties": false, "required": ["calendarname"], "properties": {"calendarname": {"$ref": "#/components/schemas/Name"}}},
+      "NewCalendar": {
+        "type": "object", "additionalProperties": false, "required": ["calendarname", "appId"],
+        "properties": {
+          "calendarname": {"$ref": "#/components/schemas/Name"},
+          "appId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]{1,128}$", "description": "日历所属的应用 ID。"}
+        }
+      },
       "Calendar": {"type": "object", "additionalProperties": false, "required": ["calendarId", "calendarname"], "properties": {"calendarId": {"$ref": "#/components/schemas/ResourceId"}, "calendarname": {"$ref": "#/components/schemas/Name"}}},
       "CalendarList": {"type": "object", "additionalProperties": false, "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Calendar"}}}},
       "ReminderPage": {

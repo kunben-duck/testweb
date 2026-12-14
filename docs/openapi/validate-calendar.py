@@ -55,9 +55,24 @@ def main():
         msg = op["responses"][status] if status else op["requestBody"]
         return Draft202012Validator(msg["content"]["application/json"]["schema"], format_checker=FormatChecker())
 
+    create = schema(CARDS, "post")
+    card_fields = {"calendarname", "appId"}
+    assert set(create.schema["properties"]) == set(create.schema["required"]) == card_fields
+    assert create.schema["additionalProperties"] is False
+    assert "503" not in paths[CARDS]["post"]["responses"]
+    card = paths[CARDS]["post"]["requestBody"]["content"]["application/json"]["example"]
+    for field in card_fields:
+        assert not create.is_valid({k: v for k, v in card.items() if k != field}), field
+    for value in ("a", "A_1.b-2", "a" * 128):
+        create.validate({**card, "appId": value})
+    for value in (None, 1, "", " ", "bad id", "bad/id", "应用", "a" * 129):
+        assert not create.is_valid({**card, "appId": value}), value
+    for field in ("tenantId", "userId", "calendarId"):
+        assert not create.is_valid({**card, field: "x"}), field
+
     frontend = examples("前端日历对接指南.md")
     for path, method, status, keys in [
-        (CARDS, "post", None, {"calendarname"}), (CARDS, "post", "201", {"calendarId", "calendarname"}),
+        (CARDS, "post", None, card_fields), (CARDS, "post", "201", {"calendarId", "calendarname"}),
         (CARDS, "get", "200", {"items"}), (REMINDERS, "get", "200", {"calendarId", "items", "nextCursor"}),
     ]:
         body, = (block for block in frontend if set(block) == keys)

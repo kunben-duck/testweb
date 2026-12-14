@@ -31,7 +31,6 @@ import java.sql.Timestamp;
 
 class WorkbenchCalendarServiceTest {
     private final WorkbenchCalendarStore store = mock(WorkbenchCalendarStore.class);
-    private final WorkbenchCalendarProperties properties = new WorkbenchCalendarProperties();
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final UserContext user = new UserContext("tenant", "user", "User");
     private final Instant at = Instant.parse("2026-12-01T00:00:00.123456Z");
@@ -41,22 +40,52 @@ class WorkbenchCalendarServiceTest {
     void prepare() {
         var shared = new WorkbenchProperties();
         shared.setSigningKey("test-only-secret-for-calendar-cursors");
-        service = new WorkbenchCalendarService(store, properties, new WorkbenchQueryCursor(json, shared), json);
+        service = new WorkbenchCalendarService(store, new WorkbenchQueryCursor(json, shared), json);
     }
 
     @Test
-    void createUsesServerAppOnlyAndTenantListHasNoCreatorOrAppFilter() {
-        var body = json.object().put("calendarname", "tax");
-        reject(503, () -> service.create(user, body));
-        properties.setAppByTenant(Map.of("tenant", "finance"));
-        reject(400, () -> service.create(user, body.deepCopy().put("appId", "spoof")));
-        reject(400, () -> service.create(user, json.object().put("calendarname", "  ")));
-        var first = service.create(user, body);
-        var second = service.create(user, body);
+    void createUsesTheRequestedAppForEachCalendarAndTheLoggedInIdentity() {
+        var first = service.create(user, json.object().put("calendarname", "tax").put("appId", "finance"));
+        var second = service.create(user, json.object().put("calendarname", "tax").put("appId", "tax_2.v1-cn"));
         assertThat(first.size()).isEqualTo(2);
         assertThat(first.get("calendarId")).isNotEqualTo(second.get("calendarId"));
         verify(store).insertCalendar(args("tenant", "tenant", "user", "user", "app", "finance",
                 "calendarId", first.path("calendarId").textValue(), "calendarname", "tax"));
+        verify(store).insertCalendar(args("tenant", "tenant", "user", "user", "app", "tax_2.v1-cn",
+                "calendarId", second.path("calendarId").textValue(), "calendarname", "tax"));
+    }
+
+    @Test
+    void requiredAppIdFollowsTaskIdRulesBeforeWriting() {
+        var body = json.object().put("calendarname", "tax");
+        for (var request : List.of(body, body.deepCopy().putNull("appId"), body.deepCopy().put("appId", 123),
+                body.deepCopy().put("appId", "  "), body.deepCopy().put("appId", "bad/id"),
+                body.deepCopy().put("appId", "a".repeat(129)))) {
+            assertThatThrownBy(() -> service.create(user, request)).isInstanceOfSatisfying(WorkbenchTaskFault.class,
+                    fault -> {
+                        assertThat(fault.status()).isEqualTo(400);
+                        assertThat(fault.getMessage()).isEqualTo("INVALID_appId");
+                    });
+        }
+        verify(store, never()).insertCalendar(anyMap());
+        service.create(user, body.put("appId", "a".repeat(128)));
+        verify(store).insertCalendar(anyMap());
+    }
+
+    @Test
+    void createStillRequiresANameAndRejectsClientSuppliedIdentity() {
+        var body = json.object().put("appId", "finance");
+        reject(400, () -> service.create(user, body));
+        reject(400, () -> service.create(user, body.put("calendarname", "  ")));
+        body.put("calendarname", "tax");
+        for (var field : List.of("tenantId", "userId", "createdBy")) {
+            reject(400, () -> service.create(user, body.deepCopy().put(field, "other")));
+        }
+        verify(store, never()).insertCalendar(anyMap());
+    }
+
+    @Test
+    void tenantListHasNoCreatorOrAppFilter() {
         when(store.listCalendars(Map.of("tenant", "tenant"))).thenReturn(List.of(
                 Map.of("calendar_name", "tax", "calendar_id", "cal2", "created_by", "not-user", "app_id", "other-app")));
         assertThat(service.list(user)).isEqualTo(json.read("""

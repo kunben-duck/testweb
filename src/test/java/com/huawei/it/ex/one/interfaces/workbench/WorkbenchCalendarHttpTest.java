@@ -63,13 +63,28 @@ class WorkbenchCalendarHttpTest {
         users(new ApplicationAuthContextProvider()).get().uri(USER_PATH).exchange().expectStatus().isUnauthorized();
         verifyNoInteractions(calendars);
         when(provider.resolve()).thenReturn(user);
-        var card = json.createObjectNode().put("calendarId", "cal").put("calendarname", "tax");
-        when(calendars.create(eq(user), any())).thenReturn(card);
-        web.post().uri(USER_PATH).contentType(MediaType.APPLICATION_JSON).bodyValue("{\"calendarname\":\"tax\"}")
-                .exchange().expectStatus().isCreated().expectBody().jsonPath("$.calendarname").isEqualTo("tax");
         when(calendars.reminders(user, "cal", 50, null)).thenReturn(json.createObjectNode().putNull("nextCursor"));
         web.get().uri(USER_PATH + "/cal/activities").exchange().expectStatus().isOk();
         verify(calendars).reminders(user, "cal", 50, null);
+    }
+
+    @Test
+    void createCalendarRequiresAppIdFromTheFrontend() {
+        when(provider.resolve()).thenReturn(user);
+        var codec = new WorkbenchTaskJson(json);
+        var service = new WorkbenchCalendarService(store, new WorkbenchQueryCursor(codec, new WorkbenchProperties()), codec);
+        var web = WebTestClient.bindToController(new WorkbenchCalendarController(
+                service, new WorkbenchIdentityTrust(provider), provider)).build();
+        web.post().uri(USER_PATH).contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("calendarname", "tax"))
+                .exchange().expectStatus().isBadRequest().expectBody().jsonPath("$.code").isEqualTo("INVALID_appId");
+        verifyNoInteractions(store);
+        web.post().uri(USER_PATH).contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("calendarname", "tax", "appId", "finance"))
+                .exchange().expectStatus().isCreated().expectBody()
+                .jsonPath("$.calendarname").isEqualTo("tax").jsonPath("$.calendarId").isNotEmpty()
+                .jsonPath("$.appId").doesNotExist();
+        verify(store).insertCalendar(argThat(row -> "finance".equals(row.get("app"))
+                && "tenant".equals(row.get("tenant")) && "user".equals(row.get("user"))));
     }
 
     @ParameterizedTest
