@@ -3,7 +3,7 @@
   "info": {
     "title": "FinanceEX 工作台日历 POC",
     "version": "1.0.0",
-    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。用户操作使用登录身份。机机登记由内部网关控制接入，业务归属通过请求体提供。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
+    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。用户操作使用登录身份。机机登记由内部网关控制接入，日程归属由路径中的日历确定。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
   },
   "tags": [{"name": "前端"}, {"name": "机机登记"}],
   "paths": {
@@ -60,16 +60,16 @@
         "tags": ["机机登记"],
         "operationId": "registerCalendarActivities",
         "summary": "批量登记日程及待创建任务",
-        "description": "每批日程属于同一位安排人和同一张日历。服务端从日历读取所属应用，按租户、应用和 requestId 去重。到点派发时另行验证离线委托。",
+        "description": "服务端根据路径中的 calendarId 读取日历所属租户和应用。日历在租户内共享，默认由建卡人担任本批日程的安排人和预期任务负责人。按租户、应用和 requestId 去重。到点派发时另行验证离线委托。",
         "x-enterprise-authentication": "internal-gateway",
         "parameters": [{"$ref": "#/components/parameters/CalendarId"}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "tenantId": "demo", "userId": "u_chen", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},
         "responses": {
           "201": {"$ref": "#/components/responses/Receipt"},
           "200": {"$ref": "#/components/responses/Receipt"},
           "400": {"$ref": "#/components/responses/BadInput"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"description": "重复使用同一登记键，但日历、安排人、日程内容或顺序发生变化。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_REQUEST_CONFLICT"}}}},
+          "404": {"description": "找不到路径中指定的日历。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_NOT_FOUND"}}}},
+          "409": {"description": "同一租户和应用内重复使用 requestId，且日历、实际安排人、日程内容或顺序与首次登记不一致。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "CALENDAR_REQUEST_CONFLICT"}}}},
           "413": {"description": "超过工作台机机请求体字节上限。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"code": "BATCH_TOO_LARGE"}}}}
         }
       }
@@ -115,11 +115,9 @@
         "then": {"properties": {"taskId": {"type": "null"}}}
       },
       "Registration": {
-        "type": "object", "additionalProperties": false, "required": ["requestId", "tenantId", "userId", "activities"],
+        "type": "object", "additionalProperties": false, "required": ["requestId", "activities"],
         "properties": {
           "requestId": {"$ref": "#/components/schemas/BusinessId"},
-          "tenantId": {"$ref": "#/components/schemas/ResourceId", "description": "本批日程所属租户。"},
-          "userId": {"$ref": "#/components/schemas/ResourceId", "description": "安排人的平台用户 ID，也是建单时预期的任务 owner。"},
           "activities": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NewActivity"}}
         }
       },

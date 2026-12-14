@@ -11,7 +11,7 @@
 | `calendarId` | 日历 ID | 是 | 字符串 | EX 建卡时生成；同租户任一登录用户都可从列表取得，不限定创建人。 | `cal_tax_01` |
 | `calendarname` | 日历名称 | 是 | 字符串 | 用户建卡时填写的展示标题。同名卡片以各自 ID 区分。 | 税务日历 |
 
-日历创建人来自建卡时的登录身份，与 Agent 登记日程时的 `createdBy` 分开。EX 按登记请求中的 `tenantId` 和路径 `calendarId` 查找日历及所属应用。
+EX 按路径中的 `calendarId` 读取日历的租户、应用和建卡人。日历在租户内共享，没有单独的所有者字段。建卡时的登录用户是默认安排人，也是预期的任务负责人。
 
 ## 2. 日程基本字段
 
@@ -29,7 +29,7 @@
 
 本期移除日程类型编码 `activityCategoryCode`，不传、不存，也不要求在扩展字段中补填。
 
-例如，陈某通过对话请税务 Agent 登记日程。`createdBy=agent_tax` 表示 Agent 执行登记，`activityowner=u_chen` 表示陈某管理日程，`participant=["u_chen","u_lin"]` 表示陈某和林某参与，不表示只有两人能看提醒。到点调用 Agent 使用安排人的离线委托；查看任务详情由工作台独立授权。
+例如，陈某创建税务日历，林某通过对话请税务 Agent 在该日历登记日程。默认安排人仍为陈某。`createdBy=agent_tax` 表示 Agent 执行登记，`activityowner=u_chen` 表示陈某管理日程，`participant=["u_chen","u_lin"]` 表示陈某和林某参与，不表示只有两人能看提醒。到点调用 Agent 使用安排人的离线委托；查看任务详情由工作台独立授权。
 
 ## 3. 日程上的任务与触发字段
 
@@ -40,8 +40,6 @@
 | 字段 | 必填 | 含义 | 示例 |
 | --- | --- | --- | --- |
 | `requestId` | 是 | 整批共用的登记请求号。 | `reg_tax_dec_batch_01` |
-| `tenantId` | 是 | 日历所属租户，1–64 字符。 | `demo` |
-| `userId` | 是 | 安排人和预期任务 owner 的用户 ID，1–64 字符。 | `u_chen` |
 | `activities` | 是 | 至少一条日程，按请求顺序返回回执。 | 见下文 |
 
 在 `activities[]` 中，每条日程除基本字段外还需要填写以下三个非空字段。
@@ -129,6 +127,6 @@ POC 不提供日程改期或取消。后续扩展时，仅允许在认领前变�
 ## 5. POC 校验口径
 
 - `participant` 必传数组，可为空，不要求包含负责人。显式传 `activityowner` 时必须是非空白 ID。两者均不授予写权限、任务读权或下游离线权限。
-- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。预期任务 owner 取批次的 `userId`。到点仍需核验离线委托，技能已确定但缺少有效委托时进入 `AUTH_REQUIRED`。
+- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。EX 将安排人保存为预期任务 owner，日程的 `createdBy`、`activityowner` 均不改变这一归属。到点仍需核验离线委托，技能已确定但缺少有效委托时进入 `AUTH_REQUIRED`。
 - 标题最多 300 字符，业务 ID 最多 128 字符。`extensions` 是可选 JSON 对象，不在共享提醒中展示。未知顶层字段和未知日程字段返回 400。
 - 三种时间输入须带偏移，精度不细于微秒。`endTime > startTime`，不限制 `triggerAt` 是否在展示区间内。提醒返回 UTC，登记回执保留该批请求的触发时间文本。

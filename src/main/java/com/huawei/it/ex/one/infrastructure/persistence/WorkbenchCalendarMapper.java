@@ -32,6 +32,12 @@ public interface WorkbenchCalendarMapper extends WorkbenchCalendarStore {
     Map<String, Object> calendar(Map<String, Object> scope);
 
     /**
+     * Resolve tenant, application and default arranger for internal registration only.
+     * @param key calendarId
+     */
+    Map<String, Object> registrationCalendar(Map<String, Object> key);
+
+    /**
      * Read the actual chat route for the specified run, or the sole active run of a session.
      * @param source tenant, user, calendarId, sessionId, runId
      */

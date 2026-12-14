@@ -29,7 +29,7 @@ class WorkbenchCalendarRegistrationTest {
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final WorkbenchCalendarRegistration registration = new WorkbenchCalendarRegistration(store, json);
     private final ObjectNode body = json.read("""
-            {"requestId":"reg-1","tenantId":"tenant","userId":"arranger","activities":[
+            {"requestId":"reg-1","activities":[
               {"name":"check","startTime":"2026-12-01T10:00:00+08:00","endTime":"2026-12-01T11:00:00+08:00",
                "triggerAt":"2026-11-30T23:00:00Z","agentId":"target","createdBy":"registrar","participant":["viewer"],
                "activityowner":"manager","content":"display only","taskDetail":"  task A  "},
@@ -42,7 +42,8 @@ class WorkbenchCalendarRegistrationTest {
 
     @BeforeEach
     void persistence() {
-        when(store.calendar(anyMap())).thenReturn(Map.of("app_id", "finance"));
+        when(store.registrationCalendar(anyMap())).thenReturn(
+                Map.of("tenant_id", "tenant", "app_id", "finance", "created_by", "arranger"));
         when(store.insertReceipt(anyMap())).thenAnswer(call -> {
             if (persistedReceipt != null) return 0;
             Map<String, Object> batch = call.getArgument(0);
@@ -104,18 +105,34 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @Test
-    void registrationNeedsNoGrantOrDelegationAndPreservesEachCreatorAndAgent() {
+    void minimalRequestInheritsCalendarCreatorAndPreservesEachActivityCreatorAndAgent() {
         ((ObjectNode) body.withArray("activities").get(1)).put("createdBy", "other").put("agentId", "other-target");
         assertThat(registration.register("cal", body).created()).isTrue();
         assertThat(persistedRows.get(1)).containsEntry("createdBy", "other").containsEntry("agentId", "other-target")
                 .containsEntry("arrangerId", "arranger").containsEntry("taskOwnerId", "arranger")
                 .containsEntry("delegationRef", null).containsEntry("creationChatSkillId", null);
-        verify(store).calendar(Map.of("tenant", "tenant", "calendarId", "cal"));
-        verify(store, never()).creationChatSkill(anyMap());
+        verify(store).registrationCalendar(Map.of("calendarId", "cal"));
+        verify(store, never()).calendar(anyMap());
         var retry = body.deepCopy().put("appId", "other-app").put("sessionId", "stale").put("runId", "later");
+        retry.put("tenantId", "tenant").put("userId", "arranger");
         assertThat(registration.register("cal", retry).created()).isFalse();
         verify(store, never()).creationChatSkill(anyMap());
         verify(store).receipt(Map.of("tenant", "tenant", "app", "finance", "requestId", "reg-1"));
+    }
+
+    @Test
+    void anotherArrangerOnSharedCalendarMayStillBeSpecifiedWithoutTenant() {
+        body.put("userId", "colleague").put("sessionId", "s").put("runId", "r");
+        when(store.creationChatSkill(Map.of("tenant", "tenant", "user", "colleague", "calendarId", "cal",
+                "sessionId", "s", "runId", "r"))).thenReturn("skill");
+        assertThat(registration.register("cal", body).created()).isTrue();
+        assertThat(persistedRows).allSatisfy(row -> assertThat(row)
+                .containsEntry("taskOwnerId", "colleague").containsEntry("arrangerId", "colleague")
+                .containsEntry("creationChatSkillId", "skill"));
+        assertThat(registration.register("cal", body.put("tenantId", "tenant")).created()).isFalse();
+        body.remove("userId");
+        reject(409, () -> registration.register("cal", body));
+        verify(store, times(1)).insertActivities(anyMap());
     }
 
     @ParameterizedTest
@@ -123,11 +140,9 @@ class WorkbenchCalendarRegistrationTest {
             "{\"sessionId\":\"s\",\"runId\":\"r\"}"})
     void acceptsOriginalRequestsForOlderReceiptsWithoutDuplicateActivities(String source) {
         body.setAll(json.read(source));
-        var original = body.deepCopy();
-        original.remove(List.of("tenantId", "userId"));
         var oldEnvelope = json.object().put("calendarId", "cal").put("arrangerId", "arranger")
                 .put("registeringSubject", "registrar");
-        oldEnvelope.set("request", original);
+        oldEnvelope.set("request", body);
         persistedReceipt = Map.of("calendar_id", "cal", "payload_hash", json.hash(oldEnvelope),
                 "ack_json", "{\"calendarId\":\"cal\",\"activities\":[]}");
         assertThat(registration.register("cal", body).created()).isFalse();
@@ -137,40 +152,49 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @Test
-    void onlyTheTenantCalendarDeterminesTheApplication() {
-        assertThat(registration.register("cal", body.put("appId", "other-app")).created()).isTrue();
-        verify(store).insertReceipt(argThat(batch -> "finance".equals(batch.get("app"))));
-        verify(store).insertActivities(argThat(batch -> "finance".equals(batch.get("app"))));
-        when(store.calendar(Map.of("tenant", "other", "calendarId", "cal"))).thenReturn(null);
-        reject(404, () -> registration.register("cal", body.deepCopy().put("tenantId", "other")));
+    void onlyTheCalendarDeterminesTheTenantAndApplication() {
+        body.put("tenantId", "other-tenant").put("appId", "other-app");
+        assertThat(registration.register("cal", body).created()).isTrue();
+        verify(store).insertReceipt(argThat(batch -> "finance".equals(batch.get("app"))
+                && "tenant".equals(batch.get("tenant"))));
+        verify(store).insertActivities(argThat(batch -> "finance".equals(batch.get("app"))
+                && "tenant".equals(batch.get("tenant"))));
+        assertThat(persistedRows.getFirst()).containsEntry("arrangerId", "arranger");
+    }
+
+    @Test
+    void unknownCalendarCannotReadOrWriteReceipts() {
+        when(store.registrationCalendar(Map.of("calendarId", "missing"))).thenReturn(null);
+        reject(404, () -> registration.register("missing", body.put("tenantId", "tenant").put("userId", "user")));
+        verify(store, never()).insertReceipt(anyMap());
         verify(store, never()).receipt(anyMap());
-        verify(store, times(1)).insertReceipt(anyMap());
+        verify(store, never()).insertActivities(anyMap());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"tenantId", "userId", "requestId"})
-    void requiresBatchIdentity(String field) {
+    @ValueSource(strings = {"requestId", "activities"})
+    void requiresRequestIdAndActivities(String field) {
         body.remove(field);
         reject(400, () -> registration.register("cal", body));
         verify(store, never()).insertReceipt(anyMap());
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"tenantId", "userId", "requestId"})
-    void blankRequiredFieldsAreInvalid(String field) {
-        reject(400, () -> registration.register("cal", body.put(field, "  ")));
+    @Test
+    void blankRequestIdIsInvalid() {
+        reject(400, () -> registration.register("cal", body.put("requestId", "  ")));
         verify(store, never()).insertReceipt(anyMap());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"null", "\"  \"", "\"\"", "42", "false", "{}", "[]"})
     void unusableOptionalContextIsTreatedAsAbsent(String raw) {
-        for (String field : List.of("appId", "sessionId", "runId", "delegationRef")) {
+        for (String field : List.of("tenantId", "userId", "appId", "sessionId", "runId", "delegationRef")) {
             body.set(field, json.parse(raw));
         }
         assertThat(registration.register("cal", body).created()).isTrue();
         assertThat(persistedRows.getFirst()).containsEntry("delegationRef", null)
-                .containsEntry("creationChatSkillId", null);
+                .containsEntry("creationChatSkillId", null).containsEntry("arrangerId", "arranger")
+                .containsEntry("taskOwnerId", "arranger");
         verify(store, never()).creationChatSkill(anyMap());
     }
 

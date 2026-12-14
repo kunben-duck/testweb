@@ -107,6 +107,9 @@ class WorkbenchCalendarDatabaseContractTest {
                             Map.of("calendar_id", "other", "calendar_name", "Shared"));
             assertThat(calendar.calendar(Map.of("tenant", "t", "calendarId", "private"))).isNull();
             assertThat(calendar.calendar(Map.of("tenant", "t", "calendarId", "other"))).containsEntry("app_id", "app2");
+            assertThat(calendar.registrationCalendar(Map.of("calendarId", "private")))
+                    .containsExactlyInAnyOrderEntriesOf(Map.of("tenant_id", "t2", "app_id", "app", "created_by", "creator"));
+            assertThat(calendar.registrationCalendar(Map.of("calendarId", "missing"))).isNull();
             assertThat(calendar.reminders(page("other", "reader", 10))).isEmpty();
             assertThat(calendar.insertActivities(batch("t", "app", "card", "c", "a", "b", "d"))).isEqualTo(4);
             calendar.insertActivities(batch("t", "app2", "other", "other-act"));

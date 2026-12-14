@@ -64,7 +64,7 @@ def main():
         schema(path, method, status).validate(body)
 
     registration = schema(REGISTER, "post")
-    fields = {"requestId", "tenantId", "userId", "activities"}
+    fields = {"requestId", "activities"}
     assert set(registration.schema["properties"]) == fields
     assert set(registration.schema["required"]) == fields
     assert registration.schema["additionalProperties"] is False
@@ -84,8 +84,7 @@ def main():
     assert "403" not in paths[REGISTER]["post"]["responses"]
     for field in fields:
         assert not registration.is_valid({k: v for k, v in example.items() if k != field}), field
-    for field in ("requestId", "tenantId", "userId"):
-        assert not registration.is_valid({**example, field: " "}), field
+    assert not registration.is_valid({**example, "requestId": " "})
     for field in ("scheduleTrigger", "taskId", "arrangerId", "creationChatSkillId", "allowedAgentIds"):
         assert not registration.is_valid({**example, field: "x"}), field
     item = batch["activities"][0]

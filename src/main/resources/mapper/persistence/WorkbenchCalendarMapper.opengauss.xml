@@ -4,7 +4,7 @@
     <!-- Nested includes resolve in the consuming namespace. Delegate both fragments to the detail mapper. -->
     <sql id="member"><include refid="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper.member"/></sql>
 
-    <!-- 新建共享卡片，登录用户仅作创建审计。入参：calendarId、tenant、app、calendarname、user。 -->
+    <!-- 新建共享卡片，记录建卡用户作为日程的默认安排人。入参：calendarId、tenant、app、calendarname、user。 -->
     <insert id="insertCalendar">
         INSERT INTO fin_ex_wb_calendar_t
             (calendar_id, tenant_id, app_id, calendar_name, created_by, creation_date, last_update_date)
@@ -21,6 +21,12 @@
     <select id="calendar" resultType="map">
         SELECT calendar_id, app_id FROM fin_ex_wb_calendar_t
         WHERE tenant_id = #{tenant} AND calendar_id = #{calendarId}
+    </select>
+
+    <!-- 仅供内部登记按日历主键读取租户、应用和默认安排人。入参：calendarId。 -->
+    <select id="registrationCalendar" resultType="map">
+        SELECT tenant_id, app_id, created_by FROM fin_ex_wb_calendar_t
+        WHERE calendar_id = #{calendarId}
     </select>
 
     <!-- 只读取同一租户、安排人和日历对应的对话路由。入参：tenant、user、calendarId、sessionId、runId。 -->

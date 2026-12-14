@@ -42,7 +42,7 @@ class WorkbenchCalendarHttpTest {
     private static final String USER_PATH = "/v1/chat/calendars";
     private static final String REGISTER = "/v1/internal/calendars/cal/activities";
     private static final String BODY = """
-            {"requestId":"r","tenantId":"tenant","userId":"user","activities":[
+            {"requestId":"r","activities":[
               {"name":"check","startTime":"2026-12-21T09:00:00+08:00","endTime":"2026-12-21T11:00:00+08:00",
                "triggerAt":"2026-12-21T09:30:00+08:00","participant":["user"],"createdBy":"registrar",
                "agentId":"agent","taskDetail":"Check the ledger."}]}
@@ -96,9 +96,10 @@ class WorkbenchCalendarHttpTest {
     }
 
     @Test
-    void servletRegistersWithoutAuthorityAndReactiveReplayReturnsSameReceipt() throws Exception {
+    void servletRegistersWithOnlyRequestIdAndActivitiesAndReactiveReplayReturnsSameReceipt() throws Exception {
         var mvc = MockMvcBuilders.standaloneSetup(new WorkbenchInternalCalendarController(input, registration)).build();
-        when(store.calendar(anyMap())).thenReturn(Map.of("app_id", "finance"));
+        when(store.registrationCalendar(Map.of("calendarId", "cal"))).thenReturn(
+                Map.of("tenant_id", "tenant", "app_id", "finance", "created_by", "user"));
         when(store.insertReceipt(anyMap())).thenReturn(1, 0);
         when(store.insertActivities(anyMap())).thenReturn(1);
         var async = mvc.perform(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(BODY)).andReturn();
@@ -107,6 +108,7 @@ class WorkbenchCalendarHttpTest {
         ArgumentCaptor<Map<String, Object>> receipt = ArgumentCaptor.captor();
         verify(store).insertReceipt(receipt.capture());
         var saved = receipt.getValue();
+        assertThat(saved).containsEntry("tenant", "tenant").containsEntry("app", "finance");
         when(store.receipt(anyMap())).thenReturn(Map.of("calendar_id", saved.get("calendarId"),
                 "payload_hash", saved.get("payloadHash"), "ack_json", saved.get("ackJson")));
         postBody(machine(), BODY).expectStatus().isOk().expectBody().json(response.getContentAsString());

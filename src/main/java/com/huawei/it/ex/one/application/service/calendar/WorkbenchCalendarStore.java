@@ -12,6 +12,7 @@ public interface WorkbenchCalendarStore {
     int insertCalendar(Map<String, Object> args);
     List<Map<String, Object>> listCalendars(Map<String, Object> args);
     Map<String, Object> calendar(Map<String, Object> args);
+    Map<String, Object> registrationCalendar(Map<String, Object> key);
     String creationChatSkill(Map<String, Object> source);
     List<Map<String, Object>> reminders(Map<String, Object> args);
     int insertReceipt(Map<String, Object> args);

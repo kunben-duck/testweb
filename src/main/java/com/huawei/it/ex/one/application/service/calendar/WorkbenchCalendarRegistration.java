@@ -31,8 +31,8 @@ import java.util.Set;
 @ConditionalOnProperty(prefix = "financeex.workbench", name = {"enabled", "calendar.enabled"}, havingValue = "true")
 public class WorkbenchCalendarRegistration {
     // Keep accepting context sent by older callers without requiring it for registration.
-    private static final Set<String> BATCH_FIELDS = Set.of("requestId", "tenantId", "userId", "activities",
-            "appId", "sessionId", "runId", "delegationRef");
+    private static final Set<String> BATCH_FIELDS = Set.of("requestId", "activities",
+            "tenantId", "userId", "appId", "sessionId", "runId", "delegationRef");
     private static final Set<String> FIELDS = Set.of("name", "startTime", "endTime", "participant", "activityowner",
             "createdBy", "content", "extensions", "agentId", "taskDetail", "triggerAt");
     private static final int INSERT_GROUP = 256;
@@ -65,11 +65,12 @@ public class WorkbenchCalendarRegistration {
     }
 
     private Registration resolve(String calendarId, ObjectNode body) {
-        String tenant = required(body, "tenantId", 64);
-        String user = required(body, "userId", 64);
-        var card = valid(calendarId, 64) ? store.calendar(args("tenant", tenant, "calendarId", calendarId)) : null;
+        var card = valid(calendarId, 64) ? store.registrationCalendar(args("calendarId", calendarId)) : null;
         if (card == null) throw new WorkbenchTaskFault(404, "CALENDAR_NOT_FOUND");
-        return new Registration(calendarId, tenant, (String) card.get("app_id"), user);
+        // The calendar fixes tenant and app. Older callers may identify a different arranger on a shared card.
+        String user = body.path("userId").textValue();
+        if (!valid(user, 128)) user = (String) card.get("created_by");
+        return new Registration(calendarId, (String) card.get("tenant_id"), (String) card.get("app_id"), user);
     }
 
     private void attachContext(Registration registration, ObjectNode body, List<Map<String, Object>> rows) {
