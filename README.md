@@ -1,5 +1,6 @@
 # FinanceEXChatService
 
+
 FinanceEXChatService 是 FinanceEX 前台聊天入口和 SuperAgent 主控服务。当前正式版本采用 DomainAgent 会话绑定：用例库、意图服务或前端显式选择命中的 `DomainAgentId` 会绑定为会话级 DomainAgent；复杂任务、未命中任务以及配置的敏感信息意图进入 Relay Delegate。Intent 的规范化 `accessName` 命中专家前缀时进入动态 Relay Domain Expert；前端也可用`targetType=DOMAIN_EXPERT`固定选择专家，或用`targetType=INTENT_EXPERT`选择带专属Intent入口的聚合专家。Relay Delegate正常完成后释放active RuntimeBinding；Relay Domain Expert（包括Intent命中、前端固定及聚合专家子专家）默认正常完成后保持ACTIVE，下一轮优先续接；配置为非持续绑定的角色则完成后转为RESUMABLE，下一轮重新路由。
 
 ## 核心链路
