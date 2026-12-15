@@ -100,6 +100,9 @@ def main():
         assert set(trigger) == {"activityId", "triggerId"} and trigger["triggerId"], manual
         assert trigger["activityId"] == receipt["activities"][0]["activityId"], manual
         assert dispatch["query"] == batch["activities"][0]["taskDetail"], manual
+        assert isinstance(dispatch["globalUserId"], str) and dispatch["globalUserId"].strip(), manual
+        for task in (b for b in blocks if b.get("channel") == "AGENT"):
+            assert task["owner"]["id"] == dispatch["globalUserId"], manual
         assert dispatch["skillId"] and dispatch["skillId"] != batch["activities"][0]["agentId"], manual
 
     assert {"401", "403"}.isdisjoint(paths[REGISTER]["post"]["responses"])

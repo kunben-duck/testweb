@@ -39,6 +39,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,7 +48,15 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
     @Test
     void delayedSseContinuesAfterAdmissionAndOnlyTheArrangerOwnsTheActualQuestionAndAnswer() throws Exception {
         var sessions = new InMemorySessionRepository();
-        var messages = new InMemoryMessageRepository();
+        var answerSaved = new CountDownLatch(1);
+        var messages = new InMemoryMessageRepository() {
+            @Override
+            public ChatMessage save(ChatMessage message) {
+                var saved = super.save(message);
+                if ("assistant".equals(saved.role())) answerSaved.countDown();
+                return saved;
+            }
+        };
         var runs = new InMemoryRunRepository();
         var events = new InMemoryEventStore();
         var json = new ObjectMapper();
@@ -82,10 +92,13 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         assertThat(adapter.dispatch(claim)).isEqualTo(Result.ALREADY_ADMITTED);
         releaseAnswer.tryEmitEmpty();
         awaitEvent(events, "run.completed");
+        // The in-memory event store can expose the terminal event before the assistant save finishes.
+        assertThat(answerSaved.await(2, TimeUnit.SECONDS)).as("assistant message saved").isTrue();
 
         assertThat(calls).hasValue(1);
         assertThat(capturedHeaders.get()).doesNotContainKeys(HttpHeaders.AUTHORIZATION, HttpHeaders.COOKIE);
         var wire = json.readTree(body.get());
+        assertThat(wire.path("globalUserId").textValue()).isEqualTo(claim.arrangerUserId());
         assertThat(wire.path("query").asText()).isEqualTo(claim.taskDetail());
         assertThat(wire.path("skillId").asText()).isEqualTo(claim.dispatchSkillId());
         assertThat(wire.path("scheduleTrigger")).isEqualTo(json.valueToTree(Map.of("activityId","a","triggerId",claim.triggerId())));

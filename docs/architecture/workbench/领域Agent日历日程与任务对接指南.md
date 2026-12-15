@@ -186,6 +186,7 @@ EX 检查本地对话权限和历史持久化条件。成功准入时，EX 为�
   "sessionId": "domain_session_check_01",
   "chatSessionId": "session_check_01",
   "skillId": "skill_tax_017",
+  "globalUserId": "u_chen",
   "query": "核对本期申报底表与总账金额。",
   "scheduleTrigger": {
     "triggerId": "trg_40e84e7f9f8646ce84dedaa2d757d5a8",
@@ -195,6 +196,7 @@ EX 检查本地对话权限和历史持久化条件。成功准入时，EX 为�
 ```
 
 - `skillId` 是本次实际调用的技能，本例由业务 Agent `agent_tax` 映射取得。`query` 原样取自日程的 `taskDetail`。
+- `globalUserId` 是定时请求体顶层必传的字符串，值为本次触发时确定的任务负责人 ID（安排人），不是日程负责人 `activityowner`。异步建单时，若需传 `owner.id`，请原样使用该值，保留前导零。本例为 `u_chen`。该字段不代替鉴权。
 - `runId` 是本次真实聊天 Run，`messageId` 是保存了 `taskDetail` 的用户消息 ID。本例工作台已启用，`chatSessionId` 指向新建的平台会话，`sessionId` 按普通聊天规则取下游会话。任务关联不使用这些聊天 ID。
 - `scheduleTrigger` 只含日程标识 `activityId` 和触发号 `triggerId`。Agent 必须将二者连同任务详情和可信业务归属保存到后台作业，确保 SSE 结束后仍能建单。按租户、应用及触发号去重，重复投递相同内容不另起作业。同号异内容应返回冲突。
 

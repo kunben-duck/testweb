@@ -41,7 +41,8 @@ class DomainAgentChatRequestMapperTest {
 
         mapper.setWorkbenchTaskBinding(mock(WorkbenchTaskChatBinding.class));
         assertThat(mapper.toWireRequest(query)).containsEntry("sessionId", "domain-session")
-                .containsEntry("chatSessionId", "platform-session").doesNotContainKey("taskCreationContext");
+                .containsEntry("chatSessionId", "platform-session")
+                .doesNotContainKeys("taskCreationContext", "globalUserId", "scheduleTrigger");
         var answer = interaction(Map.of("approved", false, "questionnaireAnswers", Map.of("ignore", true)));
         assertThat(mapper.toInteractionWireRequest(answer)).containsEntry("sessionId", "runtime-session")
                 .containsEntry("chatSessionId", "session");

@@ -167,6 +167,7 @@ EX 按日历 ID 读取建卡时保存的应用，校验整批数据后一次提�
   "sessionId": "domain_session_check_01",
   "chatSessionId": "session_check_01",
   "skillId": "skill_tax_017",
+  "globalUserId": "u_chen",
   "query": "核对本期申报底表与总账金额。",
   "scheduleTrigger": {
     "triggerId": "trg_40e84e7f9f8646ce84dedaa2d757d5a8",
@@ -192,7 +193,8 @@ data: {"content":"与总账金额。","endFlag":true}
 | --- | --- |
 | `channel` | 首次建单时由调用方选择 `AGENT`、`EXTERNAL`、`SCHEDULED` 或 `CHAT`。日程登记时无需指定。 |
 | `requestId` | 所有渠道均取 `scheduleTrigger.triggerId`，本例为 `trg_40e84e7f9f8646ce84dedaa2d757d5a8`。同一次建单重试保持原渠道、原请求号和业务内容。 |
-| `tenantId`、`appId`、`owner`、`creator` | 按所选渠道的工作台规则提供或解析。租户、应用及业务归属必须与触发记录一致。 |
+| `owner.id` | 与定时问答请求体顶层的 `globalUserId` 一致。EX 以字符串发送首次认领时冻结的预期任务负责人 ID（安排人），不取 `activityowner`。CHAT 渠道可从来源会话解析。 |
+| `tenantId`、`appId`、`creator` | 按所选渠道的工作台规则提供或解析。租户、应用及业务归属必须与触发记录一致。 |
 | `responsibleAgent.id` | 日程上的业务 `agentId`，本例为 `agent_tax`。 |
 
 建单请求不增加 `activityId` 或 `triggerId` 字段。选择 `CHAT` 时需要有效的平台来源会话或原有签名凭据，可按现有规则使用本轮平台 `chatSessionId`，不能使用仅标识下游会话的 `sessionId`。其他渠道不传 `sessionId` 或 `taskCreationContext`。工作台原有字段校验不变。

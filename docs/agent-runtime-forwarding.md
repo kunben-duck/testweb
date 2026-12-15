@@ -97,6 +97,7 @@ X-Observation-Id: obs_0123456789abcdef0123456789abcdef
 | messageId | string，可信非 null 时 | 先移除 metadata 同名值，再写本 Run user 消息；正常公开入口有值 |
 | skillId | string，固定写入 | 最终路由领域技能，覆盖 metadata |
 | scheduleTrigger | object，仅内部日程触发 | EX 写入本次日程 ID 和触发号。普通消息无法通过 metadata 注入该字段。 |
+| globalUserId | string，内部日程触发时必传 | EX 在请求体顶层写入本次触发冻结的任务 `owner.id`，覆盖同名 metadata。普通问答不自动添加此字段。 |
 | query | string，固定写入 | 本轮可信问题；重试原技能使用保存的原问题，覆盖 metadata |
 | sessionId | string，固定写入 | 非空 runtimeSessionId，否则本地 sessionId；覆盖 metadata |
 | messages | array，启用短期记忆时固定写入，可为空数组 | 服务端历史 `role/content/skillId`；覆盖 metadata.messages。未启用时 Mapper 不主动生成，也不专门删除同名业务扩展，前端不要自行伪造历史 |
