@@ -22,8 +22,8 @@ import java.util.Map;
 /**
  * DomainAgent chat wire DTO 映射器。
  *
- * <p>DomainAgent 的请求体以前端 {@code metadata} 作为业务扩展，但 {@code messageId/skillId/query/sessionId}
- * 是会话绑定正确性的保留字段，必须由服务端按当前绑定强制覆盖。工作台开启时，
+ * <p>DomainAgent 的请求体以前端 {@code metadata} 作为业务扩展，但 {@code globalUserId/messageId/skillId/query/sessionId}
+ * 必须由服务端按当前身份和会话绑定强制覆盖。工作台开启时，
  * {@code chatSessionId} 另行传递建单所用的平台会话标识。标准附件由应用层独立完成权限校验；
  * {@code docList} 作为业务 metadata 只在此检查基本结构。</p>
  */
@@ -53,8 +53,8 @@ public class DomainAgentChatRequestMapper {
         var calendar = request.forwardHeaders().calendarInvocation();
         if (calendar != null) {
             next.put("scheduleTrigger", calendar.trigger(request));
-            next.put("globalUserId", calendar.user().ownerUserId());
         }
+        next.put("globalUserId", request.user().ownerUserId());
         // Only the authenticated workbench action path may send a command to a skill.
         com.huawei.it.ex.one.domain.chat.WorkbenchAction.removeReserved(next);
         // runId/messageId只能来自ChatService事实，不能信任前端metadata中的同名字段。

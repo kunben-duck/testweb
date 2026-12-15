@@ -37,15 +37,29 @@ class DomainAgentChatRequestMapperTest {
         var query = new DomainAgentRequest(new UserContext("tenant", "user", "user"), "platform-session",
                 "run", "skill", "domain-session", "hello", List.of(), Map.of("chatSessionId", "forged"),
                 RuntimeForwardHeaders.empty());
-        assertThat(mapper.toWireRequest(query)).doesNotContainKey("chatSessionId");
+        assertThat(mapper.toWireRequest(query)).containsEntry("globalUserId", "user")
+                .doesNotContainKey("chatSessionId");
 
         mapper.setWorkbenchTaskBinding(mock(WorkbenchTaskChatBinding.class));
         assertThat(mapper.toWireRequest(query)).containsEntry("sessionId", "domain-session")
                 .containsEntry("chatSessionId", "platform-session")
-                .doesNotContainKeys("taskCreationContext", "globalUserId", "scheduleTrigger");
+                .containsEntry("globalUserId", "user")
+                .doesNotContainKeys("taskCreationContext", "scheduleTrigger");
         var answer = interaction(Map.of("approved", false, "questionnaireAnswers", Map.of("ignore", true)));
         assertThat(mapper.toInteractionWireRequest(answer)).containsEntry("sessionId", "runtime-session")
                 .containsEntry("chatSessionId", "session");
+    }
+
+    @Test
+    void ordinaryQueryOverridesClientIdentityWithGlobalIdAsText() {
+        var user = new UserContext("tenant", "00859938", "user", "account", null, null,
+                "EMPLOYEE", null, null, null, null, 123456789L);
+        var query = new DomainAgentRequest(user, "session", "run", "skill", "domain-session", "hello",
+                List.of(), Map.of("globalUserId", "forged"), RuntimeForwardHeaders.empty());
+
+        assertThat(mapper.toWireRequest(query)).containsEntry("globalUserId", "123456789")
+                .doesNotContainKey("scheduleTrigger");
+        assertThat(query.metadata()).containsEntry("globalUserId", "forged");
     }
 
     @Test

@@ -132,7 +132,8 @@ class ConfiguredDomainAgentClientTest {
             client.setObservationSupport(f.recorder);
             var user = new UserContext("t", "u", "u");
             var query = new DomainAgentRequest(user, "session", "run-a", "skill-a", "real-downstream-session",
-                    "hello", List.of(), Map.of("_turnObservation", Map.of("traceId", "client-forged")),
+                    "hello", List.of(), Map.of("_turnObservation", Map.of("traceId", "client-forged"),
+                            "globalUserId", "client-forged"),
                     RuntimeForwardHeaders.empty()).withTurnTraceContext(trace);
             client.query(query).collectList().block(Duration.ofSeconds(2));
             var answer = new AgentRuntimeInteractionResponseRequest("t", "u", "u", null, "session", "run-a",
@@ -153,6 +154,8 @@ class ConfiguredDomainAgentClientTest {
             assertThat(requests.stream().map(r -> r.headers().getFirst("X-Observation-Id")).distinct()).hasSize(3);
             assertThat(bodies).allSatisfy(body -> assertThat(body)
                     .doesNotContain("_turnObservation", "turnTraceContext", trace.traceId(), "client-forged"));
+            assertThat(objectMapper.readTree(bodies.getFirst()).path("globalUserId").textValue()).isEqualTo("u");
+            assertThat(bodies.subList(1, 3)).allSatisfy(body -> assertThat(body).doesNotContain("globalUserId"));
             assertThat(f.calls.stream().filter(c -> "FINISHED".equals(c.status())).map(c -> c.operation()))
                     .containsExactly("QUERY", "INTERACTION_RESPONSE", "STOP");
             assertThat(f.calls.getLast().outcome()).isEqualTo("STOP_ACCEPTED");
