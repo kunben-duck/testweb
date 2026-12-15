@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -234,9 +235,28 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @Test
-    void rejectsMissingZoneReversedIntervalAndUnrepresentablePrecision() {
+    void defaultsOnlyTimesWithoutAnOffsetToBeijingTime() {
         var item = (ObjectNode) body.withArray("activities").get(0);
-        for (String value : List.of("2026-12-01T09:00:00", "2026-11-01T00:00:00Z", "2026-12-02T00:00:00.0000001Z")) {
+        item.put("startTime", "2024-09-01T00:00:00").put("endTime", "2024-09-30T23:59:59")
+                .put("triggerAt", "2026-12-15T14:06:00");
+        ((ObjectNode) body.withArray("activities").get(1)).put("startTime", "2026-12-01T07:30:00+05:30")
+                .put("triggerAt", "2026-12-15T06:06:00Z");
+
+        registration.register("cal", body);
+
+        assertThat(persistedRows.getFirst())
+                .containsEntry("startTime", OffsetDateTime.parse("2024-09-01T00:00:00+08:00"))
+                .containsEntry("endTime", OffsetDateTime.parse("2024-09-30T23:59:59+08:00"))
+                .containsEntry("triggerAt", OffsetDateTime.parse("2026-12-15T14:06:00+08:00"));
+        assertThat(persistedRows.get(1))
+                .containsEntry("startTime", OffsetDateTime.parse("2026-12-01T07:30:00+05:30"))
+                .containsEntry("triggerAt", OffsetDateTime.parse("2026-12-15T06:06:00Z"));
+    }
+
+    @Test
+    void rejectsInvalidDateReversedIntervalAndUnrepresentablePrecision() {
+        var item = (ObjectNode) body.withArray("activities").get(0);
+        for (String value : List.of("2026-12-32T09:00:00", "2026-11-01T00:00:00Z", "2026-12-02T00:00:00.0000001Z")) {
             item.put("endTime", value);
             reject(400, () -> registration.register("cal", body));
         }

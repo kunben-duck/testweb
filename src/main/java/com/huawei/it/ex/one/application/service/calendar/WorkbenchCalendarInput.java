@@ -8,7 +8,9 @@ import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJs
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Set;
 
@@ -39,12 +41,20 @@ final class WorkbenchCalendarInput {
 
     static OffsetDateTime time(JsonNode node, String name) {
         try {
-            OffsetDateTime time = OffsetDateTime.parse(required(node, name, 64));
+            OffsetDateTime time = parseTime(required(node, name, 64));
             // The ledger stores instants to microsecond precision.
             if (time.getNano() % 1_000 != 0 || time.getYear() < 1 || time.getYear() > 9999) throw bad(name);
             return time;
         } catch (DateTimeParseException ex) {
             throw bad(name);
+        }
+    }
+
+    private static OffsetDateTime parseTime(String value) {
+        try {
+            return OffsetDateTime.parse(value);
+        } catch (DateTimeParseException missingOffset) {
+            return LocalDateTime.parse(value).atOffset(ZoneOffset.ofHours(8));
         }
     }
 }
