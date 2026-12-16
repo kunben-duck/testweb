@@ -29,18 +29,20 @@
         WHERE calendar_id = #{calendarId}
     </select>
 
-    <!-- 只读取同一租户、安排人和日历对应的对话路由。入参：tenant、user、calendarId、sessionId、runId。 -->
-    <select id="creationChatSkill" resultType="string">
-        SELECT agent_code FROM fin_ex_chat_run_t
-        WHERE tenant_id = #{tenant} AND user_id = #{user} AND route_type = 'DOMAIN_AGENT'
-          AND CAST(metadata_json AS JSON) ->> 'calendarId' = #{calendarId}
-        <choose>
-            <when test="runId != null">
-                AND id = #{runId}
-                <if test="sessionId != null">AND session_id = #{sessionId}</if>
-            </when>
-            <otherwise>AND session_id = #{sessionId} AND status = 'RUNNING'</otherwise>
-        </choose>
+    <!-- 只读取同一租户、安排人和日历对应的来源技能和平台会话。入参：tenant、user、calendarId、sessionId、runId。 -->
+    <select id="creationChat" resultType="com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarStore$CreationChat">
+        SELECT skill_id, session_id FROM (
+            SELECT agent_code AS skill_id, session_id, CAST(metadata_json AS JSON) ->> 'calendarId' AS calendar_id
+            FROM fin_ex_chat_run_t
+            WHERE tenant_id = #{tenant} AND user_id = #{user} AND route_type = 'DOMAIN_AGENT'
+            <choose>
+                <when test="runId != null">
+                    AND id = #{runId}
+                    <if test="sessionId != null">AND session_id = #{sessionId}</if>
+                </when>
+                <otherwise>AND session_id = #{sessionId} AND status = 'RUNNING'</otherwise>
+            </choose>
+        ) source_run WHERE calendar_id = #{calendarId}
     </select>
 
     <!-- 单次读取建单事实和可见 ID；任务详情的权限谓词仅限制外连接，不移除提醒。入参：tenant、calendarId、user、afterTime、afterId、take。 -->

@@ -14,6 +14,7 @@ import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
 import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarProperties;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarRegistration;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarService;
@@ -21,6 +22,8 @@ import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarStore;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchQueryCursor;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson;
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.domain.notification.UserNotification;
+import com.huawei.it.ex.one.domain.notification.UserNotificationRecipient;
 import com.huawei.it.ex.one.infrastructure.security.ApplicationAuthContextProvider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,8 +57,9 @@ class WorkbenchCalendarHttpTest {
     private final ObjectMapper json = new ObjectMapper();
     private final WorkbenchInternalTaskController.Input input = new WorkbenchInternalTaskController.Input(json, new WorkbenchProperties());
     private final WorkbenchCalendarStore store = mock(WorkbenchCalendarStore.class);
+    private final UserNotificationPublisher notifications = mock(UserNotificationPublisher.class);
     private final WorkbenchCalendarRegistration registration =
-            new WorkbenchCalendarRegistration(store, new WorkbenchTaskJson(json));
+            new WorkbenchCalendarRegistration(store, new WorkbenchTaskJson(json), notifications);
     private final WorkbenchCalendarService calendars = mock(WorkbenchCalendarService.class);
     private final AuthContextProvider provider = mock(ApplicationAuthContextProvider.class);
     private final UserContext user = new UserContext("tenant", "user", "User");
@@ -155,6 +159,9 @@ class WorkbenchCalendarHttpTest {
         postBody(machine(), BODY).expectStatus().isOk().expectBody().json(response.getContentAsString());
         verify(store, times(2)).registrationCalendar(Map.of("calendarId", "cal"));
         verify(store, times(1)).insertActivities(anyMap());
+        var id = json.readTree(response.getContentAsString()).at("/activities/0/activityId").textValue();
+        verify(notifications, only()).publish(new UserNotificationRecipient("tenant", "user"),
+                new UserNotification("activity.created", Map.of("activityId", id)));
     }
 
     @Test
@@ -190,6 +197,8 @@ class WorkbenchCalendarHttpTest {
     static class CalendarApi {
         @org.springframework.context.annotation.Bean
         WorkbenchCalendarStore store() { return mock(WorkbenchCalendarStore.class); }
+        @org.springframework.context.annotation.Bean
+        UserNotificationPublisher notifications() { return mock(UserNotificationPublisher.class); }
         @org.springframework.context.annotation.Bean
         AuthContextProvider auth() { return () -> null; }
     }

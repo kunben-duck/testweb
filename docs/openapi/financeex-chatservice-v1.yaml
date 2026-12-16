@@ -86,7 +86,7 @@ x-websocket:
     presence 更新命令使用 state。下面的消息定义不是 HTTP response，完整分支及可选帧见场景手册。
     可另行发送 subscribe-user-notifications 接收用户级变更提示，不占Run topic名额。
     通知仅尽力实时投递，不含offset、sequence或业务流payload，不进入Event Resume。
-    标题更新通知后查询单会话详情，异步任务终态通知后合并刷新会话列表。工作台建单成功通知后刷新工作台任务列表。接入见 ../user-notifications.md。
+    标题更新通知后查询单会话详情，异步任务终态通知后合并刷新会话列表。建单成功后刷新任务列表，日程登记成功后刷新当前日历的日程列表。接入见 ../user-notifications.md。
   identityContext: 复用 WebSocket Upgrade 时企业框架建立的身份上下文和现有 Origin 校验。
   clientMessages:
     connect:
@@ -131,6 +131,10 @@ x-websocket:
       $ref: '#/components/examples/WebSocketTaskCreatedNotification'
     chatTaskCreatedOwnerNotification:
       $ref: '#/components/examples/WebSocketChatTaskCreatedOwnerNotification'
+    activityCreatedNotification:
+      $ref: '#/components/examples/WebSocketActivityCreatedNotification'
+    chatActivityCreatedArrangerNotification:
+      $ref: '#/components/examples/WebSocketChatActivityCreatedArrangerNotification'
   scenarioGuide:
     connection: ../websocket-response-examples.md#s01
     domainAgent: ../websocket-response-examples.md#s02
@@ -2494,6 +2498,23 @@ components:
           type: task.created
           data:
             taskId: task_example
+            sessionId: session_source_example
+    WebSocketActivityCreatedNotification:
+      summary: 日程的其他参与人或未匹配到来源对话的安排人只收到日程 ID
+      value:
+        type: notification
+        notification:
+          type: activity.created
+          data:
+            activityId: act_example
+    WebSocketChatActivityCreatedArrangerNotification:
+      summary: 日程安排人收到发起登记的平台会话 ID
+      value:
+        type: notification
+        notification:
+          type: activity.created
+          data:
+            activityId: act_example
             sessionId: session_source_example
     WebSocketSubscribeReply:
       summary: 订阅受理，不表示历史补发完成
@@ -5283,7 +5304,10 @@ components:
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，
         status为COMPLETED、FAILED或CANCELLED，超时为FAILED。task.created 的 data 包含 taskId。
         CHAT 建单时仅发给创建用户（任务负责人）的 data 包含来源平台会话的 sessionId。
-        其他参与人及非 CHAT 建单的所有接收人的 data 均省略 sessionId。前端忽略未来未知通知类型。
+        其他参与人及非 CHAT 建单的所有接收人的 data 均省略 sessionId。
+        activity.created 在日程登记首次提交后逐条发送给安排人和该条日程的参与人，每人每条日程只发一次。
+        data 包含 activityId，仅安排人在匹配到登记对话时还收到该平台会话的 sessionId。
+        事务回滚或幂等重放不触发通知。前端按 activityId 去重并合并刷新日程列表，忽略未知通知类型。
       properties:
         type:
           type: string

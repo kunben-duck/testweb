@@ -7,6 +7,7 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarStore.CreationChat;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchCalendarMapper;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper;
 
@@ -64,7 +65,7 @@ class WorkbenchCalendarDatabaseContractTest {
 
     @Test
     @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
-    void registrationUsesOnlyTheMatchingCalendarRunForTheFallbackSkill() throws Exception {
+    void registrationUsesOnlyTheMatchingCalendarRunForTheSkillAndSession() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var session = factory(pg).openSession(true);
                 var sql = session.getConnection().createStatement()) {
             sql.execute("""
@@ -80,15 +81,15 @@ class WorkbenchCalendarDatabaseContractTest {
             var mapper = session.getMapper(WorkbenchCalendarMapper.class);
             var source = new HashMap<String, Object>(Map.of("tenant", "t", "user", "u", "calendarId", "cal"));
             source.put("sessionId", "s");
-            assertThat(mapper.creationChatSkill(source)).isEqualTo("active");
+            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("active", "s"));
             source.put("runId", "old");
-            assertThat(mapper.creationChatSkill(source)).isEqualTo("prior");
+            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("prior", "s"));
             source.remove("sessionId");
-            assertThat(mapper.creationChatSkill(source)).isEqualTo("prior");
+            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("prior", "s"));
             for (String key : List.of("tenant", "user", "calendarId", "sessionId", "runId")) {
                 var mismatch = new HashMap<>(source);
                 mismatch.put(key, "other");
-                assertThat(mapper.creationChatSkill(mismatch)).as(key).isNull();
+                assertThat(mapper.creationChat(mismatch)).as(key).isNull();
             }
         }
     }

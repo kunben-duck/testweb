@@ -11,8 +11,12 @@ import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJs
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.bad;
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.newId;
 
+import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
+import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarStore.CreationChat;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson;
+import com.huawei.it.ex.one.domain.notification.UserNotification;
+import com.huawei.it.ex.one.domain.notification.UserNotificationRecipient;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -23,6 +27,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,6 +35,7 @@ import java.util.Set;
 @Service
 @ConditionalOnProperty(prefix = "financeex.workbench", name = {"enabled", "calendar.enabled"}, havingValue = "true")
 public class WorkbenchCalendarRegistration {
+    private static final String ACTIVITY_CREATED = "activity.created";
     // Keep accepting legacy batch fields. appId and delegationRef are ignored.
     private static final Set<String> BATCH_FIELDS = Set.of("requestId", "activities",
             "tenantId", "userId", "appId", "sessionId", "runId", "delegationRef");
@@ -38,10 +44,13 @@ public class WorkbenchCalendarRegistration {
     private static final int INSERT_GROUP = 256;
     private final WorkbenchCalendarStore store;
     private final WorkbenchTaskJson json;
+    private final UserNotificationPublisher notifications;
 
-    public WorkbenchCalendarRegistration(WorkbenchCalendarStore store, WorkbenchTaskJson json) {
+    public WorkbenchCalendarRegistration(WorkbenchCalendarStore store, WorkbenchTaskJson json,
+            UserNotificationPublisher notifications) {
         this.store = store;
         this.json = json;
+        this.notifications = notifications;
     }
 
     public record Result(boolean created, ObjectNode response) { }
@@ -54,13 +63,21 @@ public class WorkbenchCalendarRegistration {
         only(body, BATCH_FIELDS);
         String requestId = required(body, "requestId", 128);
         Registration registration = resolve(calendarId, body);
-        var batch = prepare(body.path("activities"), registration);
+        var activities = body.path("activities");
+        var batch = prepare(activities, registration);
         String hash = fingerprint(body, registration, false);
         var receipt = args("tenant", registration.tenantId(), "app", registration.appId(), "requestId", requestId,
                 "calendarId", calendarId, "payloadHash", hash, "ackJson", batch.ack().toString());
         if (store.insertReceipt(receipt) == 0) return replay(registration, body, hash);
-        attachCreationSkill(registration, body, batch.rows());
+        var source = creationChat(registration, body);
+        for (var row : batch.rows()) {
+            row.put("creationChatSkillId", source == null ? null : source.skillId());
+        }
         insert(registration, batch.rows());
+        for (int i = 0; i < activities.size(); i++) {
+            String activityId = (String) batch.rows().get(i).get("activityId");
+            notifyCreated(registration, activityId, activities.get(i).path("participant"), source);
+        }
         return new Result(true, batch.ack());
     }
 
@@ -73,14 +90,28 @@ public class WorkbenchCalendarRegistration {
         return new Registration(calendarId, (String) card.get("tenant_id"), (String) card.get("app_id"), user);
     }
 
-    private void attachCreationSkill(Registration registration, ObjectNode body, List<Map<String, Object>> rows) {
+    private CreationChat creationChat(Registration registration, ObjectNode body) {
         String session = hint(body, "sessionId");
         String run = hint(body, "runId");
-        String skill = session == null && run == null ? null : store.creationChatSkill(args(
+        return session == null && run == null ? null : store.creationChat(args(
                 "tenant", registration.tenantId(), "user", registration.userId(),
                 "calendarId", registration.calendarId(), "sessionId", session, "runId", run));
-        for (var row : rows) {
-            row.put("creationChatSkillId", skill);
+    }
+
+    private void notifyCreated(Registration registration, String activityId, JsonNode participants, CreationChat source) {
+        var recipients = new LinkedHashSet<String>();
+        recipients.add(registration.userId());
+        for (var participant : participants) {
+            recipients.add(participant.textValue());
+        }
+        // 登记会话仅对安排人可见，与日程到点后新建的执行会话无关。
+        String sessionId = source == null ? null : source.sessionId();
+        var activity = new UserNotification(ACTIVITY_CREATED, Map.of("activityId", activityId));
+        for (String userId : recipients) {
+            var notification = userId.equals(registration.userId()) && sessionId != null && !sessionId.isBlank()
+                    ? new UserNotification(ACTIVITY_CREATED, Map.of("activityId", activityId, "sessionId", sessionId))
+                    : activity;
+            notifications.publish(new UserNotificationRecipient(registration.tenantId(), userId), notification);
         }
     }
 

@@ -7,6 +7,7 @@
 | 页面操作 | 前端调用 | 收到后做什么 |
 |---|---|---|
 | 进入工作台 | WS 发送 `subscribe-user-notifications`，查询 `GET /v1/chat/tasks` | 展示当前用户负责或参与的任务，收到建单通知后按当前筛选条件刷新列表 |
+| 查看日程 | 复用用户级通知订阅，查询 `GET /v1/chat/calendars/{calendarId}/activities` | 收到 `activity.created` 后按 `activityId` 去重，合并刷新当前日历 |
 | 打开任务 | `GET /v1/chat/tasks/{taskId}` | 展示字段、分组、步骤，保存任务订阅基线 `feedSeq` |
 | 看未归属步骤的输出 | `GET /v1/chat/tasks/{taskId}/process` | 按操作展示任务级正文和 Parts，不混入某一步 |
 | 展开步骤 / 读待办及已办 | `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process` | 普通执行过程常驻；需要卡片列表时加 `include=humanConfirmations` |
@@ -615,6 +616,22 @@
 ```
 
 收到提示后按当前筛选条件重新查询 `GET /v1/chat/tasks`。此提示只实时投递，重连后重新订阅，在收到订阅确认时查询列表，补齐离线期间创建的任务。
+
+**日程登记成功。** 复用上面的 `subscribe-user-notifications` 订阅。整批登记首次提交后，服务对每条日程分别通知安排人和该条 `participant` 中的参与人。同一日程对同一用户只发一次，事务回滚和幂等重放均不推送。
+
+匹配到登记对话时，安排人收到的 `sessionId` 可用于定位发起登记的平台会话。日程到点后会另建会话。
+
+```json
+{"type":"notification","notification":{"type":"activity.created","data":{"activityId":"act_example","sessionId":"session_source_example"}}}
+```
+
+其他参与人以及未匹配到来源会话的安排人只收到日程 ID。
+
+```json
+{"type":"notification","notification":{"type":"activity.created","data":{"activityId":"act_example"}}}
+```
+
+按 `activityId` 去重，同一会话可以创建多条日程。收到提示或重连订阅成功后，使用当前选中的 `calendarId` 刷新日程列表。收到 `activity.created` 时仅更新日程，后续收到 `task.created` 再刷新任务列表。
 
 **任务订阅。** 以下从月结刚创建时的快照 `feedSeq="1"` 回放；若实际读到的是等待阶段的 `"5"`，应直接从 `"5"` 开始。`afterSeq` 不含该条；`reply` 只确认订阅，不是数据。
 

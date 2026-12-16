@@ -6,7 +6,7 @@
 业务依赖 `UserNotificationPublisher`；公共发布器完成校验、JSON快照及提交后调度，
 `RedisUserNotificationBus` 负责按环境、租户、用户隔离的跨实例投递。既有 Run 事件总线不变。
 
-当前发布自动标题更新、DomainAgent 异步任务终态和工作台首次建单成功三类通知。
+当前发布自动标题更新、DomainAgent 异步任务终态、工作台建单成功和日程登记成功四类通知。
 待办到期判断、定时调度、离线记录、已读及业务权限仍由业务模块负责，本轮不提供这些功能或对外发送API。
 
 ## 业务接入
@@ -103,6 +103,22 @@ DomainAgent 异步回调、Stop或Watchdog成功收口后：
 ```
 
 前端可在知道任务 ID 前订阅用户通知。收到 `task.created` 后，按当前筛选条件重新查询 `GET /v1/chat/tasks`。首次订阅和断线重连时，在收到订阅确认后查询列表，以发现离线期间创建的任务。
+
+**日程登记成功。** 整批日程首次提交后，服务通过同一 `subscribe-user-notifications` 订阅逐条推送 `activity.created`。每条日程的安排人和该条 `participant` 中的参与人各收一条，同一用户只发一次。事务回滚和幂等重放均不推送。
+
+仅安排人可收到发起登记的平台会话 ID。服务在同一租户、安排人和日历的领域 Agent 对话中匹配批次的 `runId`。若同时提供 `sessionId`，两者须指向同一会话。仅提供 `sessionId` 时，服务匹配该会话中正在运行的 Run。这里的 `sessionId` 对应问答请求中的平台 `chatSessionId`，日程到点后会另建会话。
+
+```json
+{"type":"notification","notification":{"type":"activity.created","data":{"activityId":"act_example","sessionId":"session_source_example"}}}
+```
+
+其他参与人只收到 `activityId`。批次仅提交 `requestId` 和 `activities`，或未匹配到来源对话时，安排人也只收到 `activityId`。
+
+```json
+{"type":"notification","notification":{"type":"activity.created","data":{"activityId":"act_example"}}}
+```
+
+前端按 `activityId` 去重，合并刷新当前日历的 `GET /v1/chat/calendars/{calendarId}/activities`。重连后在订阅确认时刷新列表。日程登记成功只表示日程已保存，后续实际建单成功才触发 `task.created`。
 
 | 字段 | 含义 |
 | --- | --- |

@@ -38,10 +38,10 @@ public interface WorkbenchCalendarMapper extends WorkbenchCalendarStore {
     Map<String, Object> registrationCalendar(Map<String, Object> key);
 
     /**
-     * Read the actual chat route for the specified run, or the sole active run of a session.
+     * Read the platform session and skill for the specified run, or the sole active run of a session.
      * @param source tenant, user, calendarId, sessionId, runId
      */
-    String creationChatSkill(Map<String, Object> source);
+    CreationChat creationChat(Map<String, Object> source);
 
     /**
      * Read one keyset page, retaining the linkage fact even when the task is not visible.
