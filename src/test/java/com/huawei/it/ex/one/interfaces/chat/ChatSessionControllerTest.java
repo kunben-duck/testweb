@@ -19,6 +19,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
 import com.huawei.it.ex.one.application.facade.ChatSessionFirstAssistantSummary;
+import com.huawei.it.ex.one.application.integration.conversation.ChatSessionLastRunSummary;
+import com.huawei.it.ex.one.application.integration.conversation.SessionAppScope;
 import com.huawei.it.ex.one.application.integration.conversation.SessionListFilter;
 import com.huawei.it.ex.one.application.integration.conversation.SessionSearchTimeoutException;
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
@@ -26,6 +28,7 @@ import com.huawei.it.ex.one.application.service.chat.ChatFeedbackApplicationServ
 import com.huawei.it.ex.one.application.service.chat.ChatRunApplicationService;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.domain.auth.UserContext;
+import com.huawei.it.ex.one.domain.chat.ChatRunStatus;
 import com.huawei.it.ex.one.domain.chat.ChatSession;
 import com.huawei.it.ex.one.domain.chat.ChatSessionMessageMatch;
 import com.huawei.it.ex.one.domain.chat.ChatSessionNumberPage;
@@ -67,6 +70,7 @@ class ChatSessionControllerTest {
             "服务端标题", "ACTIVE", "web", Instant.EPOCH, Instant.EPOCH);
 
     private final ChatSessionFacade facade = mock(ChatSessionFacade.class);
+    private final ChatRunApplicationService runs = mock(ChatRunApplicationService.class);
     private final AuthContextProvider auth = mock(AuthContextProvider.class);
     private final PermissionChecker permissions = mock(PermissionChecker.class);
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
@@ -76,7 +80,7 @@ class ChatSessionControllerTest {
     void setup() {
         when(auth.resolve()).thenReturn(USER);
         mvc = MockMvcBuilders.standaloneSetup(new ChatSessionController(facade,
-                        mock(ChatFeedbackApplicationService.class), mock(ChatRunApplicationService.class),
+                        mock(ChatFeedbackApplicationService.class), runs,
                         auth, permissions, new ChatMessageVersionViewAssembler()))
                 .setControllerAdvice(new ApiExceptionHandler()).build();
     }
@@ -177,6 +181,67 @@ class ChatSessionControllerTest {
                 .flatMap(path -> path.values().stream()).filter(Map.class::isInstance)
                 .map(value -> ((Map<?, ?>) value).get("operationId")).filter(java.util.Objects::nonNull)
                 .toList()).doesNotHaveDuplicates();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?includeFirstAssistant=true"})
+    void cursorListLoadsFirstAssistantByDefaultAndWhenEnabled(String query) throws Exception {
+        var items = List.of(SESSION);
+        when(facade.listSessions(USER, SessionListFilter.empty(), null, 20))
+                .thenReturn(new ChatSessionPage(items, null));
+        when(facade.findFirstAssistantSummaries(USER, items))
+                .thenReturn(Map.of(SESSION.id(), new ChatSessionFirstAssistantSummary("第一条回答", "{}")));
+
+        MvcResult started = mvc.perform(request(HttpMethod.GET, "/v1/chat/sessions" + query)).andReturn();
+
+        mvc.perform(asyncDispatch(started)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].firstAssistantAnswer").value("第一条回答"))
+                .andExpect(jsonPath("$.items[0].firstAssistantMetadataJson").value("{}"));
+        verify(facade).findFirstAssistantSummaries(USER, items);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "利润"})
+    void cursorListSkipsFirstAssistantButKeepsNullKeysAndOtherFields(String keyword) throws Exception {
+        var filter = new SessionListFilter(null, null, null, SessionAppScope.MAIN_SITE, keyword);
+        var items = List.of(SESSION.withMessageWatermarks(8, 3));
+        Map<String, ChatSessionMessageMatch> matches = keyword.isEmpty() ? Map.of()
+                : Map.of(SESSION.id(), new ChatSessionMessageMatch("m2", "assistant", "利润同比上升"));
+        when(facade.listSessions(USER, filter, "before", 100))
+                .thenReturn(new ChatSessionPage(items, "next", matches));
+        when(runs.findLastRunBriefs(USER, List.of(SESSION.id())))
+                .thenReturn(Map.of(SESSION.id(), new ChatSessionLastRunSummary(ChatRunStatus.RUNNING, null, "run1")));
+
+        MvcResult started = mvc.perform(request(HttpMethod.GET, "/v1/chat/sessions")
+                .param("appScope", "MAIN_SITE").param("limit", "100").param("cursor", "before")
+                .param("keyword", keyword).param("includeFirstAssistant", "false")).andReturn();
+
+        MvcResult completed = mvc.perform(asyncDispatch(started)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextCursor").value("next"))
+                .andExpect(jsonPath("$.items[0].hasUnread").value(true))
+                .andExpect(jsonPath("$.items[0].lastRunStatus").value("RUNNING"))
+                .andExpect(jsonPath("$.items[0].activeRunId").value("run1"))
+                .andExpect(jsonPath("$.items[0].activeStreamTopicId").value("chat-run-run1"))
+                .andExpect(keyword.isEmpty() ? jsonPath("$.items[0].matchedMessage").doesNotHaveJsonPath()
+                        : jsonPath("$.items[0].matchedMessage.messageId").value("m2")).andReturn();
+        var item = objectMapper.readTree(completed.getResponse().getContentAsByteArray()).at("/items/0");
+        assertThat(item.path("firstAssistantAnswer").isNull()).isTrue();
+        assertThat(item.path("firstAssistantMetadataJson").isNull()).isTrue();
+        verify(facade).listSessions(USER, filter, "before", 100);
+        verifyNoMoreInteractions(facade);
+    }
+
+    @Test
+    void cursorListWithFirstAssistantDisabledSkipsLookupsForEmptyPage() throws Exception {
+        when(facade.listSessions(USER, SessionListFilter.empty(), null, 20))
+                .thenReturn(new ChatSessionPage(List.of(), null));
+        MvcResult started = mvc.perform(request(HttpMethod.GET, "/v1/chat/sessions")
+                .param("includeFirstAssistant", "false")).andReturn();
+        mvc.perform(asyncDispatch(started)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        verify(facade).listSessions(USER, SessionListFilter.empty(), null, 20);
+        verifyNoMoreInteractions(facade);
+        verifyNoInteractions(runs);
     }
 
     @ParameterizedTest

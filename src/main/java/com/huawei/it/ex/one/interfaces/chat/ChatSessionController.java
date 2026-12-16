@@ -176,6 +176,7 @@ public class ChatSessionController {
      * @param channel 可选会话来源渠道精确过滤条件。
      * @param cursor 上一页返回的游标；为空时查询第一页。
      * @param limit 最大返回条数，应用层会做上限保护。
+     * @param includeFirstAssistant 是否查询首条 assistant 回答及其元数据；默认查询。
      * @return 会话分页结果，按最近更新时间倒序排列。
      */
     @GetMapping
@@ -189,13 +190,14 @@ public class ChatSessionController {
             @Size(max = 64, message = "channel 长度不能超过 64")
             @RequestParam(value = "channel", required = false) String channel,
             @RequestParam(value = "cursor", required = false) String cursor,
-            @RequestParam(value = "limit", defaultValue = "20") int limit) {
+            @RequestParam(value = "limit", defaultValue = "20") int limit,
+            @RequestParam(value = "includeFirstAssistant", defaultValue = "true") boolean includeFirstAssistant) {
         UserContext user = resolveChatUser();
         return Mono.fromCallable(() -> {
                     ChatSessionPage page = facade.listSessions(
                             user, new SessionListFilter(appId, title, channel, appScope, keyword), cursor, limit);
                     Map<String, ChatSessionFirstAssistantSummary> firstAssistantSummaries =
-                            facade.findFirstAssistantSummaries(user, page.items());
+                            includeFirstAssistant ? facade.findFirstAssistantSummaries(user, page.items()) : Map.of();
                     Map<String, ChatSessionLastRunSummary> lastRunBriefs = lastRunBriefs(user, page.items());
                     return new ChatSessionPageDto(
                             page.items().stream()

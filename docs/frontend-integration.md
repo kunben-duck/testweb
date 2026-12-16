@@ -232,7 +232,7 @@ Interaction续接，都应显式提交当前页面入口。ACTIVE Binding可能�
 | 接口 | 请求字段 | 响应字段 | 后续关联 |
 | --- | --- | --- | --- |
 | `POST /chat/sessions` | Body：`title` 会话标题，可空；`channel` 来源渠道，可空 | `ChatSessionDto` 全字段 | 使用 `sessionId` 作为会话路由和后续 run 入参 |
-| `GET /chat/sessions` | Query：`appId/appScope/title/channel` 可选；`appScope=MAIN_SITE`只查主站；`limit`页大小；`cursor`上一页游标 | `items[]`、`nextCursor`；item带首条assistant摘要、`lastRunStatus`及`activeRunId/activeStreamTopicId` | MAIN_SITE不能同时传appId；后续页沿用全部过滤条件 |
+| `GET /chat/sessions` | Query：`appId/appScope/title/keyword/channel` 可选；`appScope=MAIN_SITE`只查主站；`limit`页大小；`cursor`上一页游标；`includeFirstAssistant`默认true | `items[]`、`nextCursor`；默认带首条assistant摘要，另有`lastRunStatus`及`activeRunId/activeStreamTopicId` | MAIN_SITE不能同时传appId；后续页沿用全部过滤条件 |
 | `GET /chat/sessions/page` | Query：`appId/appScope/keyword/channel`可选；`curPage`默认1；`pageSize`默认20 | `items[]`、`curPage`、`pageSize`、`totalRows`、`totalPages`；item带首条assistant正文、metadata、`lastRunStatus/lastRunSkillId`及`activeRunId/activeStreamTopicId` | keyword搜索标题及已持久化问答；旧title非空返回400；搜索超时返回503 |
 | `GET /chat/sessions/{sessionId}` | Path：`sessionId` | `ChatSessionDto` | 只拿元数据，不返回历史和流状态 |
 | `POST /chat/sessions/{sessionId}/read` | Path：`sessionId`；Body：`readThroughSeq` 必填且不小于 0 | 更新后的 `ChatSessionDto` | 历史消息或实时终态实际展示后提交；服务端不允许回退或越过最新水位 |
@@ -275,7 +275,7 @@ Interaction续接，都应显式提交当前页面入口。ACTIVE Binding可能�
 | --- | --- | --- | --- | --- |
 | `POST /v1/chat/sessions` | 用户点击“新建会话”时显式创建。 | JSON body：`title/channel/appId/appName` 均可选。 | `ChatSessionDto`：包含 `appId/appName`。 | `appName` 不能脱离 `appId`；前端不传租户和用户。 |
 | `GET /v1/chat/sessions/apps` | 初始化会话分类栏。 | Query：`channel` 可选。 | `ChatSessionAppListDto`：`items[].appId/appName`。 | PC与移动端默认均省略channel，返回全部渠道分类；显式传入仅按创建来源筛选。 |
-| `GET /v1/chat/sessions` | 左侧会话列表游标分页加载。 | Query：`appId/appScope/title/channel`可选；主站使用`appScope=MAIN_SITE`；`limit`默认20；`cursor`可选。 | `ChatSessionPageDto`：`items[]`、`nextCursor`；每项含首条assistant摘要、`lastRunStatus`及`activeRunId/activeStreamTopicId`。 | 可直接恢复列表订阅；完整恢复和WAIT详情仍查stream-status。 |
+| `GET /v1/chat/sessions` | 左侧会话列表游标分页加载。 | Query：`appId/appScope/title/keyword/channel`可选；主站使用`appScope=MAIN_SITE`；`limit`默认20；`cursor`可选；`includeFirstAssistant=false`跳过首答查询。 | `ChatSessionPageDto`：`items[]`、`nextCursor`；每项默认含首条assistant摘要，另有`lastRunStatus`及`activeRunId/activeStreamTopicId`。 | 可直接恢复列表订阅；完整恢复和WAIT详情仍查stream-status。 |
 | `GET /v1/chat/sessions/page` | 左侧会话列表页码分页加载。 | Query：`appId/appScope/keyword/channel`可选；`curPage`默认1；`pageSize`默认20，最大200。 | `ChatSessionNumberPageDto`：`items[]`、`curPage`、`pageSize`、`totalRows`、`totalPages`；每项含`lastRunStatus/lastRunSkillId`及`activeRunId/activeStreamTopicId`。 | keyword按标题、user问题和assistant回答搜索；建议300ms防抖；不返回`DELETED`会话。 |
 | `GET /v1/chat/sessions/{sessionId}` | 只需要会话元数据时使用。 | Path：`sessionId`。 | `ChatSessionDto`。 | 会校验当前用户是否拥有该会话。 |
 | `POST /v1/chat/sessions/{sessionId}/read` | 最新历史消息或实时 assistant 终态已经展示。 | Path：`sessionId`；JSON body：`readThroughSeq` 必填、最小为 0。 | 更新后的 `ChatSessionDto`。 | 提交列表/详情中观察到的 `latestMessageSeq`，或实时 `run.completed/run.waiting_user` 的 sequence；不会更新会话 `updatedAt`。 |
@@ -423,8 +423,8 @@ Interaction续接，都应显式提交当前页面入口。ACTIVE Binding可能�
 | `hasUnread` | 是否存在尚未确认展示的 assistant 消息，等价于 `latestMessageSeq > lastReadSeq` |
 | `latestMessageSeq` | 当前会话最新可见 assistant 消息水位；来自已保存消息对应的终态事件 sequence |
 | `lastReadSeq` | 前端已确认展示的消息水位；服务端保证单调递增且不超过 `latestMessageSeq` |
-| `firstAssistantAnswer` | 会话第一条 assistant 完整回答，仅会话分页列表保证装配；创建、详情、state 等非列表场景可为空 |
-| `firstAssistantMetadataJson` | 与`firstAssistantAnswer`来自同一条assistant消息的原始metadata字符串；分页列表保证装配，前端按需`JSON.parse`，非列表场景可为空 |
+| `firstAssistantAnswer` | 会话第一条 assistant 完整回答。分页列表默认查询；游标列表传 `includeFirstAssistant=false` 时为 `null`，非列表场景可为空 |
+| `firstAssistantMetadataJson` | 同一条 assistant 消息的原始 metadata 字符串，非空时可按需 `JSON.parse`。游标列表传 `includeFirstAssistant=false` 时为 `null`，非列表场景可为空 |
 | `createdAt` / `updatedAt` | 创建和最后更新时间 |
 
 ### `BatchDeleteChatSessionsRequest`
@@ -1052,7 +1052,17 @@ curl "http://localhost:8080/v1/chat/sessions?appId=fund-app&title=%E5%88%A9%E6%B
 curl "http://localhost:8080/v1/chat/sessions?appScope=MAIN_SITE&limit=20"
 ```
 
-响应按更新时间倒序返回：
+列表不展示首条回答时，可跳过首答批量查询：
+
+```bash
+curl "http://localhost:8080/v1/chat/sessions?appScope=MAIN_SITE&limit=100&includeFirstAssistant=false"
+```
+
+此时每项仍返回 `firstAssistantAnswer` 和 `firstAssistantMetadataJson`，值均为 `null`。
+该参数不参与游标校验，后续页如需跳过查询也要传 `false`。非空 `keyword` 仍搜索历史正文并按原规则返回
+`matchedMessage`。页码接口 `GET /v1/chat/sessions/page` 不提供此开关。
+
+默认加载首答时的响应示例，按更新时间倒序返回：
 
 ```json
 {
