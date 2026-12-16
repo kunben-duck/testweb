@@ -52,7 +52,7 @@ class WorkbenchCalendarHttpTest {
             {"requestId":"r","activities":[
               {"name":"check","startTime":"2026-12-21T09:00:00+08:00","endTime":"2026-12-21T11:00:00+08:00",
                "triggerAt":"2026-12-21T09:30:00+08:00","participant":["user"],"createdBy":"registrar",
-               "agentId":"agent","taskDetail":"Check the ledger."}]}
+               "activityowner":"user","agentId":"agent","taskDetail":"Check the ledger."}]}
             """;
     private final ObjectMapper json = new ObjectMapper();
     private final WorkbenchInternalTaskController.Input input = new WorkbenchInternalTaskController.Input(json, new WorkbenchProperties());
@@ -141,10 +141,22 @@ class WorkbenchCalendarHttpTest {
     }
 
     @Test
+    void missingArrangerDoesNotDispatchAsTheCalendarCreator() {
+        when(store.registrationCalendar(Map.of("calendarId", "cal"))).thenReturn(
+                Map.of("tenant_id", "tenant", "app_id", "finance", "created_by", "creator"));
+        when(store.receipt(anyMap())).thenReturn(null);
+        postBody(machine(), BODY.replace("\"activityowner\":\"user\",", "")).expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.code").isEqualTo("INVALID_activityowner");
+        verify(store, never()).insertReceipt(anyMap());
+        verify(store, never()).insertActivities(anyMap());
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
     void servletAndReactiveRegistrationNeedNoUserContextAndShareTheReceipt() throws Exception {
         var mvc = MockMvcBuilders.standaloneSetup(new WorkbenchInternalCalendarController(input, registration)).build();
         when(store.registrationCalendar(Map.of("calendarId", "cal"))).thenReturn(
-                Map.of("tenant_id", "tenant", "app_id", "finance", "created_by", "user"));
+                Map.of("tenant_id", "tenant", "app_id", "finance", "created_by", "creator"));
         when(store.insertReceipt(anyMap())).thenReturn(1, 0);
         when(store.insertActivities(anyMap())).thenReturn(1);
         var async = mvc.perform(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(BODY)).andReturn();

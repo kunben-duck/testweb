@@ -56,7 +56,9 @@ public class WorkbenchCalendarRegistration {
     public record Result(boolean created, ObjectNode response) { }
     private record Batch(List<Map<String, Object>> rows, ObjectNode ack) { }
 
-    private record Registration(String calendarId, String tenantId, String appId, String userId) { }
+    private record Registration(String calendarId, String tenantId, String appId, String userId, String calendarCreator) {
+        String legacyArranger() { return userId != null ? userId : calendarCreator; }
+    }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result register(String calendarId, ObjectNode body) {
@@ -65,18 +67,28 @@ public class WorkbenchCalendarRegistration {
         Registration registration = resolve(calendarId, body);
         var activities = body.path("activities");
         var batch = prepare(activities, registration);
-        String hash = fingerprint(body, registration, false);
-        var receipt = args("tenant", registration.tenantId(), "app", registration.appId(), "requestId", requestId,
-                "calendarId", calendarId, "payloadHash", hash, "ackJson", batch.ack().toString());
-        if (store.insertReceipt(receipt) == 0) return replay(registration, body, hash);
-        var source = creationChat(registration, body);
+        var arrangers = batch.rows().stream().map(row -> (String) row.get("arrangerId")).toList();
+        String hash = fingerprint(body, calendarId, arrangers);
+        var key = args("tenant", registration.tenantId(), "app", registration.appId(), "requestId", requestId);
+        // Older clients could omit both IDs. Only a previously accepted request may replay without an arranger.
+        if (arrangers.contains(null)) {
+            var prior = store.receipt(key);
+            if (prior == null) throw bad("activityowner");
+            return replay(registration, body, hash, prior);
+        }
+        var receipt = args("calendarId", calendarId, "payloadHash", hash, "ackJson", batch.ack().toString());
+        receipt.putAll(key);
+        if (store.insertReceipt(receipt) == 0) return replay(registration, body, hash, store.receipt(key));
+        var source = creationChat(registration, body, arrangers);
         for (var row : batch.rows()) {
-            row.put("creationChatSkillId", source == null ? null : source.skillId());
+            boolean matched = source != null && row.get("arrangerId").equals(source.userId());
+            row.put("creationChatSkillId", matched ? source.skillId() : null);
         }
         insert(registration, batch.rows());
         for (int i = 0; i < activities.size(); i++) {
             String activityId = (String) batch.rows().get(i).get("activityId");
-            notifyCreated(registration, activityId, activities.get(i).path("participant"), source);
+            notifyCreated(registration.tenantId(), arrangers.get(i), activityId,
+                    activities.get(i).path("participant"), source);
         }
         return new Result(true, batch.ack());
     }
@@ -84,34 +96,34 @@ public class WorkbenchCalendarRegistration {
     private Registration resolve(String calendarId, ObjectNode body) {
         var card = valid(calendarId, 64) ? store.registrationCalendar(args("calendarId", calendarId)) : null;
         if (card == null) throw new WorkbenchTaskFault(404, "CALENDAR_NOT_FOUND");
-        // The calendar fixes tenant and app. Older callers may identify a different arranger on a shared card.
         String user = body.path("userId").textValue();
-        if (!valid(user, 128)) user = (String) card.get("created_by");
-        return new Registration(calendarId, (String) card.get("tenant_id"), (String) card.get("app_id"), user);
+        return new Registration(calendarId, (String) card.get("tenant_id"), (String) card.get("app_id"),
+                valid(user, 128) ? user : null, (String) card.get("created_by"));
     }
 
-    private CreationChat creationChat(Registration registration, ObjectNode body) {
+    private CreationChat creationChat(Registration registration, ObjectNode body, List<String> arrangers) {
         String session = hint(body, "sessionId");
         String run = hint(body, "runId");
         return session == null && run == null ? null : store.creationChat(args(
-                "tenant", registration.tenantId(), "user", registration.userId(),
+                "tenant", registration.tenantId(), "users", new LinkedHashSet<>(arrangers),
                 "calendarId", registration.calendarId(), "sessionId", session, "runId", run));
     }
 
-    private void notifyCreated(Registration registration, String activityId, JsonNode participants, CreationChat source) {
+    private void notifyCreated(String tenantId, String arranger, String activityId, JsonNode participants,
+                               CreationChat source) {
         var recipients = new LinkedHashSet<String>();
-        recipients.add(registration.userId());
+        recipients.add(arranger);
         for (var participant : participants) {
             recipients.add(participant.textValue());
         }
         // 登记会话仅对安排人可见，与日程到点后新建的执行会话无关。
-        String sessionId = source == null ? null : source.sessionId();
+        String sessionId = source != null && arranger.equals(source.userId()) ? source.sessionId() : null;
         var activity = new UserNotification(ACTIVITY_CREATED, Map.of("activityId", activityId));
         for (String userId : recipients) {
-            var notification = userId.equals(registration.userId()) && sessionId != null && !sessionId.isBlank()
+            var notification = userId.equals(arranger) && sessionId != null && !sessionId.isBlank()
                     ? new UserNotification(ACTIVITY_CREATED, Map.of("activityId", activityId, "sessionId", sessionId))
                     : activity;
-            notifications.publish(new UserNotificationRecipient(registration.tenantId(), userId), notification);
+            notifications.publish(new UserNotificationRecipient(tenantId, userId), notification);
         }
     }
 
@@ -136,22 +148,26 @@ public class WorkbenchCalendarRegistration {
         return new Batch(rows, ack);
     }
 
-    private String fingerprint(ObjectNode body, Registration registration, boolean legacy) {
+    private String fingerprint(ObjectNode body, String calendarId, List<String> arrangers) {
+        var envelope = json.object().put("calendarId", calendarId).put("requestId", body.get("requestId").textValue());
+        envelope.set("activities", body.get("activities"));
+        envelope.set("arrangerIds", json.tree(arrangers));
+        return json.hash(envelope);
+    }
+
+    private String legacyFingerprint(ObjectNode body, Registration registration, boolean includeChat) {
         var request = json.object().put("requestId", body.get("requestId").textValue());
         request.set("activities", body.get("activities"));
         // Only old receipts included the conversation identifiers. Never write that format again.
-        if (legacy && body.has("sessionId")) request.set("sessionId", body.get("sessionId"));
-        if (legacy && body.has("runId")) request.set("runId", body.get("runId"));
-        var envelope = json.object().put("calendarId", registration.calendarId()).put("arrangerId", registration.userId())
+        if (includeChat && body.has("sessionId")) request.set("sessionId", body.get("sessionId"));
+        if (includeChat && body.has("runId")) request.set("runId", body.get("runId"));
+        var envelope = json.object().put("calendarId", registration.calendarId()).put("arrangerId", registration.legacyArranger())
                 .put("registeringSubject", body.path("activities").get(0).path("createdBy").textValue());
         envelope.set("request", request);
         return json.hash(envelope);
     }
 
-    private Result replay(Registration registration, ObjectNode body, String hash) {
-        var key = args("tenant", registration.tenantId(), "app", registration.appId(),
-                "requestId", body.get("requestId").textValue());
-        var prior = store.receipt(key);
+    private Result replay(Registration registration, ObjectNode body, String hash, Map<String, Object> prior) {
         if (prior == null || !registration.calendarId().equals(prior.get("calendar_id"))
                 || !matchesReceipt(prior.get("payload_hash"), hash, body, registration)) {
             throw new WorkbenchTaskFault(409, "CALENDAR_REQUEST_CONFLICT");
@@ -160,8 +176,9 @@ public class WorkbenchCalendarRegistration {
     }
 
     private boolean matchesReceipt(Object saved, String hash, ObjectNode body, Registration registration) {
-        if (hash.equals(saved)) return true;
-        return (body.has("sessionId") || body.has("runId")) && fingerprint(body, registration, true).equals(saved);
+        if (hash.equals(saved) || legacyFingerprint(body, registration, false).equals(saved)) return true;
+        return (body.has("sessionId") || body.has("runId"))
+                && legacyFingerprint(body, registration, true).equals(saved);
     }
 
     private void insert(Registration registration, List<Map<String, Object>> rows) {
@@ -190,6 +207,7 @@ public class WorkbenchCalendarRegistration {
             if (!valid(id.textValue(), 128)) throw bad("participant");
         }
         String owner = activity.has("activityowner") ? required(activity, "activityowner", 128) : null;
+        String arranger = registration.userId() != null ? registration.userId() : owner;
         String content = activity.path("content").textValue();
         if (activity.has("content") && (content == null || !WorkbenchCalendarInput.storable(content))) throw bad("content");
         var extensions = activity.get("extensions");
@@ -197,7 +215,7 @@ public class WorkbenchCalendarRegistration {
         return args("activityId", newId("act"), "name", name, "startTime", start, "endTime", end,
                 "participantJson", participants.toString(), "activityowner", owner, "createdBy", creator,
                 "content", content, "extensionsJson", extensions == null ? "{}" : extensions.toString(),
-                "agentId", agent, "taskDetail", detail, "triggerAt", trigger, "arrangerId", registration.userId(),
-                "taskOwnerId", registration.userId());
+                "agentId", agent, "taskDetail", detail, "triggerAt", trigger, "arrangerId", arranger,
+                "taskOwnerId", arranger);
     }
 }

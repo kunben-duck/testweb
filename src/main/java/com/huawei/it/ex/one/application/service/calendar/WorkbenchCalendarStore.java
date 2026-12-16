@@ -9,7 +9,7 @@ import java.util.Map;
 
 /** Calendar ingress persistence contract. Reminder rows contain only viewer-safe task IDs. */
 public interface WorkbenchCalendarStore {
-    record CreationChat(String skillId, String sessionId) { }
+    record CreationChat(String skillId, String sessionId, String userId) { }
 
     int insertCalendar(Map<String, Object> args);
     List<Map<String, Object>> listCalendars(Map<String, Object> args);

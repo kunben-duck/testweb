@@ -4,7 +4,7 @@
     <!-- Nested includes resolve in the consuming namespace. Delegate both fragments to the detail mapper. -->
     <sql id="member"><include refid="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper.member"/></sql>
 
-    <!-- 新建共享卡片，记录建卡用户作为日程的默认安排人。入参：calendarId、tenant、app、calendarname、user。 -->
+    <!-- 新建共享卡片，记录建卡用户。入参：calendarId、tenant、app、calendarname、user。 -->
     <insert id="insertCalendar">
         INSERT INTO fin_ex_wb_calendar_t
             (calendar_id, tenant_id, app_id, calendar_name, created_by, creation_date, last_update_date)
@@ -23,18 +23,19 @@
         WHERE tenant_id = #{tenant} AND calendar_id = #{calendarId}
     </select>
 
-    <!-- 仅供内部登记按日历主键读取租户、应用和默认安排人。入参：calendarId。 -->
+    <!-- 仅供内部登记按日历主键读取租户和应用，建卡人仅用于兼容旧回执。入参：calendarId。 -->
     <select id="registrationCalendar" resultType="map">
         SELECT tenant_id, app_id, created_by FROM fin_ex_wb_calendar_t
         WHERE calendar_id = #{calendarId}
     </select>
 
-    <!-- 只读取同一租户、安排人和日历对应的来源技能和平台会话。入参：tenant、user、calendarId、sessionId、runId。 -->
+    <!-- 仅查询同一租户、日历及本批安排人范围内的登记会话和技能，返回会话所属用户。入参：tenant、users、calendarId、sessionId、runId。 -->
     <select id="creationChat" resultType="com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarStore$CreationChat">
-        SELECT skill_id, session_id FROM (
-            SELECT agent_code AS skill_id, session_id, CAST(metadata_json AS JSON) ->> 'calendarId' AS calendar_id
+        SELECT skill_id, session_id, user_id FROM (
+            SELECT agent_code AS skill_id, session_id, user_id, CAST(metadata_json AS JSON) ->> 'calendarId' AS calendar_id
             FROM fin_ex_chat_run_t
-            WHERE tenant_id = #{tenant} AND user_id = #{user} AND route_type = 'DOMAIN_AGENT'
+            WHERE tenant_id = #{tenant} AND route_type = 'DOMAIN_AGENT' AND user_id IN
+            <foreach collection="users" item="user" open="(" separator="," close=")">#{user}</foreach>
             <choose>
                 <when test="runId != null">
                     AND id = #{runId}

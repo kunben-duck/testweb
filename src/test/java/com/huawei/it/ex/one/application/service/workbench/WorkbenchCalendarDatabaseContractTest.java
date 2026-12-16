@@ -7,9 +7,12 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarRegistration;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarStore.CreationChat;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchCalendarMapper;
 import com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
@@ -79,18 +82,47 @@ class WorkbenchCalendarDatabaseContractTest {
                         ('other','t','u','s2','RUNNING',now(),'SYSTEM_RESPONSE','ignored','{"calendarId":"cal"}')
                     """);
             var mapper = session.getMapper(WorkbenchCalendarMapper.class);
-            var source = new HashMap<String, Object>(Map.of("tenant", "t", "user", "u", "calendarId", "cal"));
+            var source = new HashMap<String, Object>(Map.of("tenant", "t", "users", List.of("other", "u"),
+                    "calendarId", "cal"));
             source.put("sessionId", "s");
-            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("active", "s"));
+            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("active", "s", "u"));
             source.put("runId", "old");
-            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("prior", "s"));
+            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("prior", "s", "u"));
             source.remove("sessionId");
-            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("prior", "s"));
-            for (String key : List.of("tenant", "user", "calendarId", "sessionId", "runId")) {
+            assertThat(mapper.creationChat(source)).isEqualTo(new CreationChat("prior", "s", "u"));
+            for (String key : List.of("tenant", "users", "calendarId", "sessionId", "runId")) {
                 var mismatch = new HashMap<>(source);
-                mismatch.put(key, "other");
+                mismatch.put(key, key.equals("users") ? List.of("other") : "other");
                 assertThat(mapper.creationChat(mismatch)).as(key).isNull();
             }
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
+    void registrationStoresEachArrangerAndReplaysTheSameBatchOnASharedCalendar() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var session = factory(pg).openSession(true)) {
+            var mapper = session.getMapper(WorkbenchCalendarMapper.class);
+            mapper.insertCalendar(card("t", "app", "card"));
+            var json = new WorkbenchTaskJson(new ObjectMapper());
+            var service = new WorkbenchCalendarRegistration(mapper, json, (recipient, notification) -> { });
+            var body = json.object().put("requestId", "mixed");
+            var activities = body.putArray("activities");
+            for (String user : List.of("001", "002")) {
+                activities.addObject().put("name", user).put("activityowner", user).put("createdBy", "registrar")
+                        .put("startTime", START.toString()).put("endTime", START.plusHours(1).toString())
+                        .put("triggerAt", START.toString()).put("agentId", "agent").put("taskDetail", "check")
+                        .putArray("participant");
+            }
+            var first = service.register("card", body);
+            assertThat(first.created()).isTrue();
+            var replay = service.register("card", body);
+            assertThat(replay.created()).isFalse();
+            assertThat(replay.response()).isEqualTo(first.response());
+            assertThat(scalar(session, """
+                    SELECT count(*) FROM fin_ex_wb_activity_t
+                    WHERE name = activity_owner AND activity_owner = arranger_id AND arranger_id = task_owner_id
+                    """)).isEqualTo(2);
         }
     }
 

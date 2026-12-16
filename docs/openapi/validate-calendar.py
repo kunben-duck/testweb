@@ -101,6 +101,7 @@ def main():
         assert trigger["activityId"] == receipt["activities"][0]["activityId"], manual
         assert dispatch["query"] == batch["activities"][0]["taskDetail"], manual
         assert isinstance(dispatch["globalUserId"], str) and dispatch["globalUserId"].strip(), manual
+        assert dispatch["globalUserId"] == batch["activities"][0]["activityowner"], manual
         for task in (b for b in blocks if b.get("channel") == "AGENT"):
             assert task["owner"]["id"] == dispatch["globalUserId"], manual
         assert dispatch["skillId"] and dispatch["skillId"] != batch["activities"][0]["agentId"], manual
@@ -112,6 +113,7 @@ def main():
     for field in ("scheduleTrigger", "taskId", "arrangerId", "creationChatSkillId", "skillId", "allowedAgentIds"):
         assert not registration.is_valid({**example, field: "x"}), field
     item = batch["activities"][0]
+    assert not registration.is_valid({**batch, "activities": [{k: v for k, v in item.items() if k != "activityowner"}]})
     for field in ("tenantId", "userId", "appId", "scheduleTrigger", "creationChatSkillId", "skillId", "taskId"):
         assert not registration.is_valid({**batch, "activities": [{**item, field: "x"}]}), field
     assert not registration.is_valid({**batch, "activities": []})

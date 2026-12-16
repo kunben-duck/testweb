@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 class WorkbenchCalendarRegistrationTest {
     private final WorkbenchCalendarStore store = mock(WorkbenchCalendarStore.class);
@@ -41,7 +42,7 @@ class WorkbenchCalendarRegistrationTest {
                "activityowner":"manager","content":"display only","taskDetail":"  task A  "},
               {"name":"review","startTime":"2026-12-01T10:00:00+08:00","endTime":"2026-12-01T11:00:00+08:00",
                "triggerAt":"2026-12-01T11:30:00+08:00","agentId":"target","createdBy":"registrar","participant":[],
-               "taskDetail":"task B"}]}
+               "activityowner":"reviewer","taskDetail":"task B"}]}
             """);
     private Map<String, Object> persistedReceipt;
     private List<Map<String, Object>> persistedRows;
@@ -67,9 +68,10 @@ class WorkbenchCalendarRegistrationTest {
 
     @Test
     void optionalContextDoesNotChangeReceiptOrOverwriteTheOriginalSchedule() {
-        body.put("delegationRef", "ref-A").put("appId", "finance").put("sessionId", "session").put("runId", "run");
-        when(store.creationChat(Map.of("tenant", "tenant", "user", "arranger", "calendarId", "cal",
-                "sessionId", "session", "runId", "run"))).thenReturn(new CreationChat("origin", "session"));
+        body.put("userId", "arranger").put("delegationRef", "ref-A").put("appId", "finance")
+                .put("sessionId", "session").put("runId", "run");
+        when(store.creationChat(Map.of("tenant", "tenant", "users", Set.of("arranger"), "calendarId", "cal",
+                "sessionId", "session", "runId", "run"))).thenReturn(new CreationChat("origin", "session", "arranger"));
         var first = registration.register("cal", body);
         assertThat(first.created()).isTrue();
         var rows = first.response().withArray("activities");
@@ -98,10 +100,10 @@ class WorkbenchCalendarRegistrationTest {
 
     @Test
     void runOnlyNotifiesOncePerActivityAndRecipientWithoutSharingTheArrangersSession() {
-        body.put("runId", "run");
+        body.put("userId", "arranger").put("runId", "run");
         ((ArrayNode) body.at("/activities/0/participant")).add("viewer").add("arranger");
         when(store.creationChat(argThat(key -> "run".equals(key.get("runId")) && key.get("sessionId") == null)))
-                .thenReturn(new CreationChat("origin", "session-from-run"));
+                .thenReturn(new CreationChat("origin", "session-from-run", "arranger"));
 
         var result = registration.register("cal", body);
         var first = result.response().at("/activities/0/activityId").textValue();
@@ -123,10 +125,11 @@ class WorkbenchCalendarRegistrationTest {
     @Test
     void sourceSessionBelongsOnlyToTheMatchedArrangerOnASharedCalendar() {
         body.put("userId", "colleague").put("sessionId", "platform");
-        when(store.creationChat(argThat(key -> "colleague".equals(key.get("user"))
+        when(store.creationChat(argThat(key -> Set.of("colleague").equals(key.get("users"))
                 && "platform".equals(key.get("sessionId")) && key.get("runId") == null)))
-                .thenReturn(new CreationChat("origin", "platform"));
+                .thenReturn(new CreationChat("origin", "platform", "colleague"));
         body.withArray("activities").remove(0);
+        ((ObjectNode) body.at("/activities/0")).remove("activityowner");
         var response = registration.register("cal", body).response();
         String id = response.at("/activities/0/activityId").textValue();
         verify(notifications, only()).publish(new UserNotificationRecipient("tenant", "colleague"),
@@ -156,26 +159,67 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @Test
-    void minimalRequestInheritsCalendarCreatorAndPreservesEachActivityCreatorAndAgent() {
+    void eachActivityUsesItsOwnArrangerAndPreservesItsCreatorAndAgent() {
         ((ObjectNode) body.withArray("activities").get(1)).put("createdBy", "other").put("agentId", "other-target");
         assertThat(registration.register("cal", body).created()).isTrue();
+        assertThat(persistedRows.getFirst()).containsEntry("arrangerId", "manager").containsEntry("taskOwnerId", "manager");
         assertThat(persistedRows.get(1)).containsEntry("createdBy", "other").containsEntry("agentId", "other-target")
-                .containsEntry("arrangerId", "arranger").containsEntry("taskOwnerId", "arranger")
+                .containsEntry("arrangerId", "reviewer").containsEntry("taskOwnerId", "reviewer")
                 .doesNotContainKey("delegationRef").containsEntry("creationChatSkillId", null);
         verify(store).registrationCalendar(Map.of("calendarId", "cal"));
         verify(store, never()).calendar(anyMap());
         var retry = body.deepCopy().put("appId", "other-app").put("sessionId", "stale").put("runId", "later");
-        retry.put("tenantId", "tenant").put("userId", "arranger");
+        retry.put("tenantId", "tenant");
         assertThat(registration.register("cal", retry).created()).isFalse();
         verify(store, never()).creationChat(anyMap());
         verify(store).receipt(Map.of("tenant", "tenant", "app", "finance", "requestId", "reg-1"));
+        reject(409, () -> registration.register("cal", retry.put("userId", "manager")));
+    }
+
+    @Test
+    void mixedBatchOnlySharesSessionAndSkillWithMatchingArranger() {
+        body.put("sessionId", "s");
+        ((ArrayNode) body.at("/activities/0/participant")).add("manager").add("reviewer");
+        when(store.creationChat(argThat(key -> Set.of("manager", "reviewer").equals(key.get("users")))))
+                .thenReturn(new CreationChat("review-skill", "s", "reviewer"));
+
+        var result = registration.register("cal", body);
+        String first = result.response().at("/activities/0/activityId").textValue();
+        String second = result.response().at("/activities/1/activityId").textValue();
+        assertThat(persistedRows.getFirst()).containsEntry("creationChatSkillId", null);
+        assertThat(persistedRows.get(1)).containsEntry("creationChatSkillId", "review-skill");
+        assertThat(registration.register("cal", body).created()).isFalse();
+        verify(store, times(1)).creationChat(anyMap());
+        for (String user : List.of("viewer", "manager", "reviewer")) {
+            verify(notifications).publish(new UserNotificationRecipient("tenant", user),
+                    new UserNotification("activity.created", Map.of("activityId", first)));
+        }
+        verify(notifications).publish(new UserNotificationRecipient("tenant", "reviewer"),
+                new UserNotification("activity.created", Map.of("activityId", second, "sessionId", "s")));
+        verifyNoMoreInteractions(notifications);
+    }
+
+    @Test
+    void anExplicitCreatorOverrideCannotReplayAsDifferentActivityOwners() {
+        registration.register("cal", body.put("userId", "arranger"));
+        body.remove("userId");
+        reject(409, () -> registration.register("cal", body));
+        verify(store, times(1)).insertActivities(anyMap());
+    }
+
+    @Test
+    void sameEffectiveArrangerCanReplayWithExplicitUserId() {
+        body.withArray("activities").remove(1);
+        registration.register("cal", body);
+        assertThat(registration.register("cal", body.put("userId", "manager")).created()).isFalse();
+        verify(store, times(1)).insertActivities(anyMap());
     }
 
     @Test
     void anotherArrangerOnSharedCalendarMayStillBeSpecifiedWithoutTenant() {
         body.put("userId", "colleague").put("sessionId", "s").put("runId", "r");
-        when(store.creationChat(Map.of("tenant", "tenant", "user", "colleague", "calendarId", "cal",
-                "sessionId", "s", "runId", "r"))).thenReturn(new CreationChat("skill", "s"));
+        when(store.creationChat(Map.of("tenant", "tenant", "users", Set.of("colleague"), "calendarId", "cal",
+                "sessionId", "s", "runId", "r"))).thenReturn(new CreationChat("skill", "s", "colleague"));
         assertThat(registration.register("cal", body).created()).isTrue();
         assertThat(persistedRows).allSatisfy(row -> assertThat(row)
                 .containsEntry("taskOwnerId", "colleague").containsEntry("arrangerId", "colleague")
@@ -190,6 +234,7 @@ class WorkbenchCalendarRegistrationTest {
     @ValueSource(strings = {"{}", "{\"sessionId\":\"s\"}", "{\"runId\":\"r\"}",
             "{\"sessionId\":\"s\",\"runId\":\"r\"}"})
     void acceptsOriginalRequestsForOlderReceiptsWithoutDuplicateActivities(String source) {
+        ((ObjectNode) body.at("/activities/1")).remove("activityowner");
         body.setAll(json.read(source));
         var oldEnvelope = json.object().put("calendarId", "cal").put("arrangerId", "arranger")
                 .put("registeringSubject", "registrar");
@@ -211,7 +256,7 @@ class WorkbenchCalendarRegistrationTest {
                 && "tenant".equals(batch.get("tenant"))));
         verify(store).insertActivities(argThat(batch -> "finance".equals(batch.get("app"))
                 && "tenant".equals(batch.get("tenant"))));
-        assertThat(persistedRows.getFirst()).containsEntry("arrangerId", "arranger");
+        assertThat(persistedRows.getFirst()).containsEntry("arrangerId", "manager");
     }
 
     @Test
@@ -245,8 +290,9 @@ class WorkbenchCalendarRegistrationTest {
         }
         assertThat(registration.register("cal", body).created()).isTrue();
         assertThat(persistedRows.getFirst()).doesNotContainKey("delegationRef")
-                .containsEntry("creationChatSkillId", null).containsEntry("arrangerId", "arranger")
-                .containsEntry("taskOwnerId", "arranger");
+                .containsEntry("creationChatSkillId", null).containsEntry("arrangerId", "manager")
+                .containsEntry("taskOwnerId", "manager");
+        assertThat(persistedRows.get(1)).containsEntry("arrangerId", "reviewer").containsEntry("taskOwnerId", "reviewer");
         verify(store, never()).creationChat(anyMap());
     }
 
@@ -269,7 +315,7 @@ class WorkbenchCalendarRegistrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"triggerAt", "agentId", "taskDetail", "name", "endTime", "createdBy", "participant"})
+    @ValueSource(strings = {"triggerAt", "agentId", "taskDetail", "name", "endTime", "createdBy", "participant", "activityowner"})
     void invalidLaterItemRejectsWholeBatchBeforeWriting(String missing) {
         ((ObjectNode) body.withArray("activities").get(1)).remove(missing);
         reject(400, () -> registration.register("cal", body));

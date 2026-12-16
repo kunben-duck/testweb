@@ -106,7 +106,7 @@ DomainAgent 异步回调、Stop或Watchdog成功收口后：
 
 **日程登记成功。** 整批日程首次提交后，服务通过同一 `subscribe-user-notifications` 订阅逐条推送 `activity.created`。每条日程的安排人和该条 `participant` 中的参与人各收一条，同一用户只发一次。事务回滚和幂等重放均不推送。
 
-仅安排人可收到发起登记的平台会话 ID。服务在同一租户、安排人和日历的领域 Agent 对话中匹配批次的 `runId`。若同时提供 `sessionId`，两者须指向同一会话。仅提供 `sessionId` 时，服务匹配该会话中正在运行的 Run。这里的 `sessionId` 对应问答请求中的平台 `chatSessionId`，日程到点后会另建会话。
+仅当该条日程的安排人与登记会话的用户一致时，安排人才可收到发起登记的平台会话 ID。同批其他安排人无法收到该会话 ID。服务在同一租户、安排人和日历的领域 Agent 对话中匹配批次的 `runId`。若同时提供 `sessionId`，两者须指向同一会话。仅提供 `sessionId` 时，服务匹配该会话中正在运行的 Run。这里的 `sessionId` 对应问答请求中的平台 `chatSessionId`，日程到点后会另建会话。
 
 ```json
 {"type":"notification","notification":{"type":"activity.created","data":{"activityId":"act_example","sessionId":"session_source_example"}}}

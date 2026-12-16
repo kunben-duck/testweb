@@ -87,7 +87,7 @@ COMMENT ON COLUMN fin_ex_wb_calendar_t.calendar_id IS '服务端生成的稳定�
 COMMENT ON COLUMN fin_ex_wb_calendar_t.tenant_id IS '可信租户，卡片共享边界';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.app_id IS '日历所属应用，登记时据此确定批次应用';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.calendar_name IS '卡片名称，允许同名';
-COMMENT ON COLUMN fin_ex_wb_calendar_t.created_by IS '登录建卡用户，作为日程默认安排人，不作为可见性条件';
+COMMENT ON COLUMN fin_ex_wb_calendar_t.created_by IS '登录建卡用户，不作为日程安排人或可见性条件';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.creation_date IS '首次写入时刻';
 COMMENT ON COLUMN fin_ex_wb_calendar_t.last_update_date IS '最后有效写入时刻';
 
@@ -100,14 +100,14 @@ COMMENT ON COLUMN fin_ex_wb_activity_t.name IS '共享提醒标题';
 COMMENT ON COLUMN fin_ex_wb_activity_t.start_time IS '计划展示开始时刻，提醒分页排序键';
 COMMENT ON COLUMN fin_ex_wb_activity_t.end_time IS '计划展示结束时刻';
 COMMENT ON COLUMN fin_ex_wb_activity_t.participant_json IS '业务参与人数组，不是提醒或任务的读权限';
-COMMENT ON COLUMN fin_ex_wb_activity_t.activity_owner IS '日程管理人，不决定日程安排人或任务 owner';
+COMMENT ON COLUMN fin_ex_wb_activity_t.activity_owner IS '日程负责人，未提供有效的批次 userId 时作为该日程的安排人';
 COMMENT ON COLUMN fin_ex_wb_activity_t.created_by IS '登记创建方业务标识';
 COMMENT ON COLUMN fin_ex_wb_activity_t.content IS '展示说明，不作为触发 query';
 COMMENT ON COLUMN fin_ex_wb_activity_t.extensions_json IS '登记方扩展业务数据';
 COMMENT ON COLUMN fin_ex_wb_activity_t.agent_id IS '负责建单的业务 Agent 标识';
 COMMENT ON COLUMN fin_ex_wb_activity_t.task_detail IS '登记的待创建任务原文';
 COMMENT ON COLUMN fin_ex_wb_activity_t.trigger_at IS '约定首次触发时刻';
-COMMENT ON COLUMN fin_ex_wb_activity_t.arranger_id IS '日程安排人，默认取建卡用户，到点发起该用户的技能对话';
+COMMENT ON COLUMN fin_ex_wb_activity_t.arranger_id IS '日程安排人，优先取批次 userId，否则取本条 activityowner，到点以该用户发起技能对话';
 COMMENT ON COLUMN fin_ex_wb_activity_t.task_owner_id IS '预期任务 owner，取日程安排人';
 COMMENT ON COLUMN fin_ex_wb_activity_t.creation_chat_skill_id IS '登记所在轮次的可信实际出站技能，无证据时为空';
 COMMENT ON COLUMN fin_ex_wb_activity_t.version IS '日程版本，用于条件写入';

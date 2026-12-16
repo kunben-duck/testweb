@@ -12,7 +12,7 @@
 
 ## 1. 批量登记日程
 
-Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。EX 登记时不读取登录用户上下文，也不校验调用方权限。**请求体顶层只需填写 `requestId` 和 `activities`。** 每批只对应一张日历和一位安排人。只登记一条日程也使用 `activities[]`。
+Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activities`，请求头为 `Content-Type: application/json`。EX 登记时不读取登录用户上下文，也不校验调用方权限。**请求体顶层只需填写 `requestId` 和 `activities`。** 每批只对应一张日历，同批日程可以由不同的人负责。只登记一条日程也使用 `activities[]`。
 
 **登记成功只表示日程已保存。** 到点后 EX 按 `skillId` 调用现有领域 Agent 问答接口。Agent 收到 `scheduleTrigger` 后，按触发号去重并提交工作台任务。
 
@@ -23,7 +23,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 ```json
 {
   "skillId": "skill_tax_chat",
-  "query": "在税务日历安排 12 月 21 日 09:30 核账、14:00 汇总差异，12 月 23 日 10:00 归档申报资料。核账和汇总这两条日程也让林某查看。",
+  "query": "在税务日历安排 12 月 21 日 09:30 核账、14:00 汇总差异，12 月 23 日 10:00 归档申报资料。我负责核账和归档，林某负责汇总，核账和汇总都通知我们两人。",
   "calendarId": "cal_tax_01"
 }
 ```
@@ -38,7 +38,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 | `requestId` | string | 是 | **整批登记**的唯一请求号。回执丢失时保留原号及整个请求内容。 |
 | `activities` | object[] | 是 | 至少一条。每条日程独立填写下表中的字段。 |
 
-日程继承日历的租户和前端建卡时指定的应用，Agent 登记时无需再传应用 ID。即使其他同事在共享日历中发起对话，**默认安排人仍是建卡人**。到点会话归安排人，任务的 `owner.id` 须与安排人一致。
+日程继承日历的租户和前端建卡时指定的应用，Agent 登记时无需再传应用 ID。按上表登记时，**每条日程的 `activityowner` 是该条日程的安排人和预期任务负责人**。日历创建人不影响归属。到点会话归该条安排人，任务的 `owner.id` 须与其一致。
 
 按上表登记时，先为租户配置 `agentId` 到 `skillId` 的[映射](README.md#日历部署前置)。EX 优先使用映射，缺失时只可使用登记时已匹配的来源对话技能。两者均无则记录 `FAILED / MISSING_DISPATCH_SKILL`，不调用 Agent。
 
@@ -47,7 +47,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 | `name` | string | 是 | 日程标题。 |
 | `startTime`、`endTime` | string | 均是 | 日历展示的起止时间，带时区偏移。EX 不从中推算触发时间。 |
 | `participant` | string[] | 是 | 这条日程的业务参与人，不是共享提醒的可见名单。同租户登录用户均可查看名称和计划时间；标题不要包含敏感明细。 |
-| `activityowner` | string | 否 | 日程业务负责人。省略时不推定负责人，不影响安排人和预期任务归属。 |
+| `activityowner` | string | 是 | 该条日程负责人的用户 ID。填写定时调用所需的全局用户 ID，保留前导零。 |
 | `createdBy` | string | 是 | 记录实际登记方，本例为 Agent。登记方、目标 Agent 和安排人可以不同。 |
 | `content` | string | 否 | 日程说明，供展示使用。 |
 | `extensions` | object | 否 | 自定义标签，例如税种、税期。 |
@@ -59,7 +59,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 
 `participant` 必传，可为 `[]`。日程内的 ID 非空白且至多 128 字符，标题至多 300 字符。`endTime` 必须晚于 `startTime`，三种时间均带偏移且精度不细于微秒，不要求 `triggerAt` 落在展示区间内。请求体超过工作台限额返回 `413 BATCH_TOO_LARGE`。
 
-本例的税务日历由陈某（`u_chen`）创建，陈某已确认展示区间，林某的用户 ID 已核实为 `u_lin`。税务 Agent 将三条日程一次提交至 `POST /v1/internal/calendars/cal_tax_01/activities`。
+本例的税务日历由陈某（`u_chen`）创建，陈某负责核账和归档，林某（`u_lin`）负责差异汇总。税务 Agent 将三条日程一次提交至 `POST /v1/internal/calendars/cal_tax_01/activities`。
 
 ```json
 {
@@ -86,7 +86,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
       "startTime": "2026-12-21T14:00:00+08:00",
       "endTime": "2026-12-21T17:00:00+08:00",
       "participant": ["u_chen", "u_lin"],
-      "activityowner": "u_chen",
+      "activityowner": "u_lin",
       "createdBy": "agent_tax",
       "agentId": "agent_tax",
       "triggerAt": "2026-12-21T14:00:00+08:00",
@@ -163,6 +163,7 @@ Agent 拿到整批成功回执后，按请求顺序将日程标题与回执中�
 ### 失败和重试
 
 - 整批原子提交。例如第二条遗漏 `triggerAt`，EX 返回 `400`，三条日程均不创建。修正后提交完整批次。
+- 按上述报文登记时，任一日程遗漏 `activityowner` 会返回 `400 INVALID_activityowner`，整批不写入。
 - 日历不存在时，返回 `404 CALENDAR_NOT_FOUND`。请核对路径中的 `calendarId`。
 - 未收到回执时，用原 `requestId`、原路径和相同的完整正文（含数组顺序）重发，不拆批也不换号。已成功登记的请求返回 `200` 和原整批回执。回执中的 `PENDING`、`null` 只反映登记时的状态，不能据此重复发起建单。
 - 在同一租户和日历应用内，使用原请求号更换日历、安排人、日程内容或顺序，返回 `409 CALENDAR_REQUEST_CONFLICT`。重放不会修改已登记的日程。
@@ -196,7 +197,7 @@ EX 检查本地对话权限和历史持久化条件。成功准入时，EX 为�
 ```
 
 - `skillId` 是本次实际调用的技能，本例由业务 Agent `agent_tax` 映射取得。`query` 原样取自日程的 `taskDetail`。
-- `globalUserId` 是定时请求体顶层必传的字符串，值为本次触发时确定的任务负责人 ID（安排人），不是日程负责人 `activityowner`。异步建单时，若需传 `owner.id`，请原样使用该值，保留前导零。本例为 `u_chen`。该字段不代替鉴权。
+- `globalUserId` 是定时请求体顶层必传的字符串，值为首次认领时保存的该条日程的安排人 ID。本例核账时发送 `u_chen`，汇总时发送 `u_lin`。异步建单时，若需传 `owner.id`，请原样使用该值，保留前导零。该字段不代替鉴权。
 - `runId` 是本次真实聊天 Run，`messageId` 是保存了 `taskDetail` 的用户消息 ID。本例工作台已启用，`chatSessionId` 指向新建的平台会话，`sessionId` 按普通聊天规则取下游会话。任务关联不使用这些聊天 ID。
 - `scheduleTrigger` 只含日程标识 `activityId` 和触发号 `triggerId`。Agent 必须将二者连同任务详情和可信业务归属保存到后台作业，确保 SSE 结束后仍能建单。按租户、应用及触发号去重，重复投递相同内容不另起作业。同号异内容应返回冲突。
 

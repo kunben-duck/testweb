@@ -12,7 +12,7 @@
 | `calendarname` | 日历名称 | 是 | 字符串 | 用户建卡时填写的展示标题。同名卡片以各自 ID 区分。 | 税务日历 |
 | `appId` | 所属应用 ID | 建卡必填 | 字符串 | 前端提交，长度为 1–128 个字符，仅允许英文字母、数字、下划线、点和短横线。建卡和列表响应均不返回此字段。 | `finance` |
 
-EX 从登录上下文取得租户和建卡人，连同前端提交的应用 ID 一起保存。登记日程时，EX 按路径中的 `calendarId` 读取这三项信息。日历在租户内共享，没有单独的所有者字段。建卡时的登录用户是默认安排人，也是预期的任务负责人。
+EX 从登录上下文取得租户和建卡人，连同前端提交的应用 ID 一起保存。日历在租户内共享。登记日程时，EX 按路径中的 `calendarId` 读取租户和应用。日历创建人不参与日程归属计算。
 
 ## 2. 日程基本字段
 
@@ -23,14 +23,14 @@ EX 从登录上下文取得租户和建卡人，连同前端提交的应用 ID �
 | `startTime` | 计划开始时间 | 是 | 带时区的时间字符串 | 日程展示区间起点，提醒列表必返，不自动触发建单。 | `2026-12-21T09:00:00+08:00` |
 | `endTime` | 日程结束时间 | 是 | 带时区的时间字符串 | 日程展示区间终点，不改变任务的执行状态。 | `2026-12-21T11:00:00+08:00` |
 | `participant` | 参与人 | 是 | 用户 ID 数组（建议） | 创建方提供的业务参与人。共享提醒不按此名单过滤，也不向其他用户公开该名单。参与不授予管理权或任务读取权。 | `["u_chen","u_lin"]` |
-| `activityowner` | 日程负责人 | 原需求未指定，POC 可省略 | 非空白主体 ID | 业务负责人，不授予接口权限，不用作冻结的任务 owner；缺省时不推定为创建人。 | `u_chen` |
+| `activityowner` | 日程负责人 | 无有效的顶层 `userId` 时必填 | 非空白用户 ID | 默认作为本条日程的安排人和预期任务负责人。 | `u_chen` |
 | `createdBy` | 创建人／创建方 | 是 | 主体 ID 字符串 | 记录实际创建日程的用户、系统或 Agent 的 ID。用于说明来源，不授予日程管理权或离线执行权限。 | `agent_tax` |
 | `content` | 日程描述 | 否 | 字符串 | 日程详情页展示的说明。定时调用的 `query` 取自 `taskDetail`。 | 申报前核对基础数据。 |
 | `/`（原表占位） | 业务扩展字段预留 | 否 | JSON 对象 | POC 接口名为 `extensions`，用于税种、子公司、税期等标签，不接受 `/` 作为字段名。 | `{"税种":"增值税","税期":"2026-12"}` |
 
 本期移除日程类型编码 `activityCategoryCode`，不传、不存，也不要求在扩展字段中补填。
 
-例如，陈某创建税务日历，林某通过对话请税务 Agent 在该日历登记日程。默认安排人仍为陈某。`createdBy=agent_tax` 表示 Agent 执行登记，`activityowner=u_chen` 表示陈某管理日程，`participant=["u_chen","u_lin"]` 表示陈某和林某参与，不表示只有两人能看提醒。到点后 EX 在安排人名下发起对话，按技能 ID 直连领域 Agent。工作台单独校验任务详情的访问权限。
+例如，陈某创建税务日历，林某通过对话请税务 Agent 在该日历登记日程。若未指定批次安排人且 `activityowner=u_lin`，EX 到点后在林某名下发起对话。`createdBy=agent_tax` 记录登记方，`participant=["u_chen","u_lin"]` 记录参与人，两者均不决定安排人。工作台单独校验任务详情的访问权限。
 
 ## 3. 日程上的任务与触发字段
 
@@ -59,6 +59,7 @@ EX 从登录上下文取得租户和建卡人，连同前端提交的应用 ID �
 | --- | --- |
 | `version` | 日程版本，初始值为 `1`。并发认领时与投递状态一起校验。 |
 | `dispatchStatus` | 日程的建单投递状态。登记时为 `PENDING`，确认真实任务后为 `TASK_CREATED`。任务进展由工作台维护。 |
+| `arranger_id`、`task_owner_id`（内部） | 登记时两列都优先取有效的批次 `userId`，否则都取本条日程的 `activityowner`。首次认领时将 `arranger_id` 保存到 `dispatch_owner_id`，作为定时问答的 `globalUserId`。 |
 | `creationChatSkillId` | EX 从同一租户、安排人和日历的 `DOMAIN_AGENT` 对话中匹配来源技能。无匹配来源时为空，调用方不能直接填写。 |
 | `dispatchSkillId` | 首次认领按租户和 `agentId` 映射选择技能。无映射时使用已有的 `creationChatSkillId`。两者均无则记录 `FAILED / MISSING_DISPATCH_SKILL`。实际选中的值作为请求的 `skillId`，重试沿用原值。 |
 | `triggerId` | 登记时为空。EX 到点首次认领时为每条日程独立生成并持久化。Agent 在任一渠道建单时均以此作为 `requestId`，重试及接管沿用原号、原渠道和业务参数。 |
@@ -100,7 +101,7 @@ POC 不提供日程改期或取消。后续扩展时，仅允许在认领前变�
       "startTime": "2026-12-21T14:00:00+08:00",
       "endTime": "2026-12-21T17:00:00+08:00",
       "participant": ["u_chen", "u_lin"],
-      "activityowner": "u_chen",
+      "activityowner": "u_lin",
       "createdBy": "agent_tax",
       "agentId": "agent_tax",
       "triggerAt": "2026-12-21T14:00:00+08:00",
@@ -129,6 +130,6 @@ POC 不提供日程改期或取消。后续扩展时，仅允许在认领前变�
 ## 5. POC 校验口径
 
 - `participant` 必传数组，可为空，不要求包含负责人。显式传 `activityowner` 时必须是非空白 ID。两者均不授予写权限、任务读权或下游业务权限。
-- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。EX 将安排人保存为预期任务 owner，日程的 `createdBy`、`activityowner` 均不改变这一归属。到点派发沿用本地聊天权限和历史持久化检查。
+- 内部登记按日程保存 `createdBy` 和 `agentId`，不比对登记主体或 Agent 白名单。若批次未提供有效的 `userId` 且任一日程缺少 `activityowner`，则整批返回 `400 INVALID_activityowner`。到点派发沿用本地聊天权限和历史持久化检查。
 - 标题最多 300 字符，业务 ID 最多 128 字符。`extensions` 是可选 JSON 对象，不在共享提醒中展示。未知顶层字段和未知日程字段返回 400。
 - 三种时间输入须带偏移，精度不细于微秒。`endTime > startTime`，不限制 `triggerAt` 是否在展示区间内。提醒返回 UTC，登记回执保留该批请求的触发时间文本。

@@ -32,14 +32,14 @@ public interface WorkbenchCalendarMapper extends WorkbenchCalendarStore {
     Map<String, Object> calendar(Map<String, Object> scope);
 
     /**
-     * Resolve tenant, application and default arranger for internal registration only.
+     * Resolve the registration scope. Only legacy receipt matching needs the calendar creator.
      * @param key calendarId
      */
     Map<String, Object> registrationCalendar(Map<String, Object> key);
 
     /**
      * Read the platform session and skill for the specified run, or the sole active run of a session.
-     * @param source tenant, user, calendarId, sessionId, runId
+     * @param source tenant, users (distinct arrangers), calendarId, sessionId, runId
      */
     CreationChat creationChat(Map<String, Object> source);
 

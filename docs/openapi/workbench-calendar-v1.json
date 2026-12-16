@@ -3,7 +3,7 @@
   "info": {
     "title": "FinanceEX 工作台日历 POC",
     "version": "1.0.0",
-    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。前端操作与任务接口共用统一用户上下文。机机登记由内部网关控制接入，EX 不读取登录上下文，也不校验调用方权限。日程归属由路径中的日历确定。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
+    "description": "仅包含 1 个机器操作和 3 个用户操作。部署要求工作台与日历同时启用。前端操作与任务接口共用统一用户上下文。机机登记由内部网关控制接入，EX 不读取登录上下文，也不校验调用方权限。日程继承路径所指日历的租户和应用。既有 Runs、私聊历史、工作台任务与下游 Agent 调用均不在本规范内。"
   },
   "tags": [{"name": "前端"}, {"name": "机机登记"}],
   "paths": {
@@ -59,10 +59,10 @@
         "tags": ["机机登记"],
         "operationId": "registerCalendarActivities",
         "summary": "批量登记日程及待创建任务",
-        "description": "服务端根据路径中的 calendarId 读取日历所属租户和应用。日历在租户内共享，默认由建卡人担任本批日程的安排人和预期任务负责人。按租户、应用和 requestId 去重。到点后按解析出的 skillId 直接调用现有领域 Agent 问答接口。",
+        "description": "服务端根据路径中的 calendarId 读取日历所属租户和应用。日历在租户内共享。每条日程填写 activityowner 作为该条的安排人和预期任务负责人，同批可指定不同的人。按租户、应用和 requestId 去重。到点后按解析出的 skillId 直接调用现有领域 Agent 问答接口。",
         "x-enterprise-authentication": "internal-gateway",
         "parameters": [{"$ref": "#/components/parameters/CalendarId"}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}, "example": {"requestId": "reg_check", "activities": [{"name": "申报核账", "startTime": "2026-12-21T09:00:00+08:00", "endTime": "2026-12-21T11:00:00+08:00", "participant": ["u_chen"], "activityowner": "u_chen", "createdBy": "agent_tax", "agentId": "agent_tax", "taskDetail": "核对本期申报底表与总账金额。", "triggerAt": "2026-12-21T09:30:00+08:00"}]}}}},
         "responses": {
           "201": {"$ref": "#/components/responses/Receipt"},
           "200": {"$ref": "#/components/responses/Receipt"},
@@ -128,12 +128,12 @@
       },
       "NewActivity": {
         "type": "object", "additionalProperties": false,
-        "required": ["name", "startTime", "endTime", "participant", "createdBy", "agentId", "triggerAt", "taskDetail"],
+        "required": ["name", "startTime", "endTime", "participant", "activityowner", "createdBy", "agentId", "triggerAt", "taskDetail"],
         "properties": {
           "name": {"$ref": "#/components/schemas/Name"}, "startTime": {"$ref": "#/components/schemas/Time"},
           "endTime": {"$ref": "#/components/schemas/Time", "description": "必须晚于 startTime。"},
           "participant": {"type": "array", "items": {"$ref": "#/components/schemas/BusinessId"}, "description": "必传，可为空；不授予任务权限。"},
-          "activityowner": {"$ref": "#/components/schemas/BusinessId"},
+          "activityowner": {"$ref": "#/components/schemas/BusinessId", "description": "该条日程负责人的全局用户 ID，用于定时调用的 globalUserId。"},
           "createdBy": {"$ref": "#/components/schemas/BusinessId", "description": "每条日程的实际登记方标识。"},
           "content": {"type": "string"}, "extensions": {"type": "object", "additionalProperties": true},
           "agentId": {"$ref": "#/components/schemas/BusinessId", "description": "到点接收建单请求的业务 Agent ID。"},
