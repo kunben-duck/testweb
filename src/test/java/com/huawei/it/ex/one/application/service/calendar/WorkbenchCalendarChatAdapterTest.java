@@ -5,7 +5,6 @@
 package com.huawei.it.ex.one.application.service.calendar;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -18,7 +17,9 @@ import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.domainagentconfig.DomainAgentSkillConfiguration;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceGate;
+import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicy;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicyService;
+import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceState;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Claim;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Result;
 import com.huawei.it.ex.one.application.service.chat.WorkbenchCalendarChatLauncher;
@@ -85,18 +86,24 @@ class WorkbenchCalendarChatAdapterTest {
     }
 
     @Test
-    void scheduledChatRespectsTheSkillsNoStorePolicy() {
+    void onlyScheduledChatSkipsSkillLookupAndPreservesTheExistingPolicy() {
         var props = new AgentDataPersistenceProperties();
         props.setEnabled(true);
         var skills = mock(DomainAgentSkillConfigurationService.class);
         var invocation = new WorkbenchCalendarInvocation(claim);
         var headers = new RuntimeForwardHeaders(null, Instant.now(), invocation);
         var target = RouteTarget.domainAgent("skill", "direct");
+        var gate = new AgentDataPersistenceGate(new AgentDataPersistencePolicyService(props), skills,
+                new DomainAgentProperties());
+        var state = AgentDataPersistenceState.full().tighten(AgentDataPersistencePolicy.ASSISTANT_PLACEHOLDER);
+        assertThat(gate.resolve(invocation.user(), target, state, headers).block()).isSameAs(state);
+        assertThat(state.placeholderMode()).isTrue();
+        verifyNoInteractions(skills);
+
+        // 普通对话即使没有 Cookie 也应按技能配置执行留存策略。
         when(skills.resolve(any(), any(), any())).thenReturn(Mono.just(new DomainAgentSkillConfiguration("skill", false)));
-        var gate = new AgentDataPersistenceGate(new AgentDataPersistencePolicyService(props), skills, new DomainAgentProperties());
-        assertThatThrownBy(() -> gate.resolve(invocation.user(), target, null, headers).block())
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("retained answer history");
         assertThat(gate.resolve(invocation.user(), target, null, RuntimeForwardHeaders.empty()).block().placeholderMode())
                 .isTrue();
+        verify(skills).resolve(invocation.user(), "skill", RuntimeForwardHeaders.empty());
     }
 }

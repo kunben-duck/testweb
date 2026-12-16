@@ -56,7 +56,7 @@ Sec-WebSocket-Key/Version 等由 HTTP/WS 客户端生成。网关、APM 和部�
 | X-Observation-Id | 同一次调用的观测 ID | Stop 使用自己的观测 ID | 问答、问卷、临时 Stop 各自的观测 ID |
 | Authorization / SGOV / API Key | 不追加 | 不追加 | 不追加 |
 
-**日程到点后按 `skillId` 直连现有 DomainAgent 问答接口。** 普通聊天可以透传用户选中的 `metadata.calendarId`。只有通过内部日程准入的请求才由 EX 写入顶层 `scheduleTrigger={activityId,triggerId}`。定时请求不发浏览器 Cookie，不调用额外的授权接口，也不添加日历专用 Bearer。下游按现有接入规则鉴权，`skillId` 只决定调用哪项技能。参见[日历部署前置](architecture/workbench/README.md#日历部署前置)。
+**日程到点后按 `skillId` 直连现有 DomainAgent 问答接口。** 只有通过内部日程准入的请求才跳过技能配置缓存和 Admin 查询，由 EX 写入顶层 `scheduleTrigger={activityId,triggerId}`。普通聊天透传用户选中的 `metadata.calendarId` 时仍按原规则检查技能配置。定时请求不发浏览器 Cookie，不调用额外的授权接口，也不添加日历专用 Bearer。下游按现有接入规则鉴权，`skillId` 只决定调用哪项技能。参见[日历部署前置](architecture/workbench/README.md#日历部署前置)。
 
 Cookie 入口受 `financeex.agent-runtime.forward-cookie.enabled`（默认 true）及 `max-length`（默认8192字符）
 约束，捕获后随内部请求传递，不从后台线程重新读取 HTTP ThreadLocal，不把 Cookie 自动写入业务 body。

@@ -7,13 +7,18 @@ package com.huawei.it.ex.one.application.service.chat;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.huawei.it.ex.one.application.config.AgentDataPersistenceProperties;
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
+import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceGate;
+import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicyService;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatAdapter;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatAdmission;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Claim;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatPort.Result;
 import com.huawei.it.ex.one.application.service.calendar.WorkbenchCalendarChatStore;
+import com.huawei.it.ex.one.application.service.domainagentconfig.DomainAgentSkillConfigurationService;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskChatBinding;
 import com.huawei.it.ex.one.domain.chat.ChatCommand;
@@ -82,8 +87,14 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         var wireMapper = new DomainAgentChatRequestMapper(props);
         ReflectionTestUtils.invokeMethod(wireMapper, "setWorkbenchTaskBinding", mock(WorkbenchTaskChatBinding.class));
         var client = new ConfiguredDomainAgentClient(builder, props, wireMapper, new DomainAgentResponseNormalizer(json));
+        var retention = new AgentDataPersistenceProperties();
+        retention.setEnabled(true);
+        var skills = mock(DomainAgentSkillConfigurationService.class);
+        var gate = new AgentDataPersistenceGate(new AgentDataPersistencePolicyService(retention), skills, props);
         var service = financeServiceWithDomainClientAndBindings(sessions, messages, runs, events, runtimeRouteService(),
-                client, noopRuntime(), runtimeBindingRepository(), props);
+                client, noopRuntime(), runtimeBindingRepository(), props, liveEventBus(),
+                new InMemoryInteractionRequestRepository(), runtimeBindingCache(), null, documentFacade(),
+                new InMemoryExecutionRepository(), gate);
         var store = new ReferenceStore();
         var adapter = new WorkbenchCalendarChatAdapter(store, launcher(service, store), new PermissionChecker(), true);
         var claim = new Claim("t", "app", "a", "trg_01234567890123456789012345678901", "arranger", "skill",
@@ -95,6 +106,7 @@ class WorkbenchCalendarChatFlowTest extends ChatFlowTestSupport {
         // The in-memory event store can expose the terminal event before the assistant save finishes.
         assertThat(answerSaved.await(2, TimeUnit.SECONDS)).as("assistant message saved").isTrue();
 
+        verifyNoInteractions(skills);
         assertThat(calls).hasValue(1);
         assertThat(capturedHeaders.get()).doesNotContainKeys(HttpHeaders.AUTHORIZATION, HttpHeaders.COOKIE);
         var wire = json.readTree(body.get());
