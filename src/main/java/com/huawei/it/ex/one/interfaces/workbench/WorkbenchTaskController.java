@@ -40,6 +40,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -73,34 +74,47 @@ public class WorkbenchTaskController extends WorkbenchTaskHttpErrors {
     }
     @GetMapping
     public Mono<ObjectNode> list(@RequestParam Map<String, String> filters, @RequestParam(defaultValue = "50") int limit) {
-        return read(u -> withOwnerNames(queries.list(u, filters, limit)));
+        return read(u -> withOwnerNames(u, queries.list(u, filters, limit)));
     }
     @GetMapping("/{taskId}")
     public Mono<ObjectNode> detail(@PathVariable String taskId, @RequestParam(required = false) String include) {
-        return read(u -> withOwnerNames(queries.detail(u, taskId, include)));
+        return read(u -> withOwnerNames(u, queries.detail(u, taskId, include)));
     }
 
     private record Owner(String id, String originalName) { }
 
     // 在任务查询事务结束后解析姓名。仅在本次响应内复用结果，保留各任务自己的原名。
-    private ObjectNode withOwnerNames(ObjectNode response) {
+    private ObjectNode withOwnerNames(UserContext viewer, ObjectNode response) {
         if (ownerNames == null) return response;
         Iterable<JsonNode> tasks = response.has("items") ? response.get("items") : List.of(response);
+        var ids = new LinkedHashSet<String>();
+        for (var task : tasks) {
+            String id = task.path("owner").path("id").textValue();
+            if (id != null && !id.isBlank()) ids.add(id);
+        }
+        if (ids.isEmpty()) return response;
+        TaskOwnerNameProvider lookup;
+        try {
+            lookup = ownerNames.forQuery(viewer, ids);
+        } catch (RuntimeException failure) {
+            LOG.warn("Task owner name lookup failed, using stored names. type={}", failure.getClass().getSimpleName());
+            return response;
+        }
         var names = new HashMap<Owner, String>();
         for (var task : tasks) {
             if (!(task.get("owner") instanceof ObjectNode owner)) continue;
             String id = owner.path("id").textValue();
             if (id == null || id.isBlank()) continue;
             var key = new Owner(id, owner.path("name").textValue());
-            String name = names.computeIfAbsent(key, this::resolveOwnerName);
+            String name = names.computeIfAbsent(key, k -> resolveOwnerName(lookup, k));
             if (name != null) owner.put("name", name);
         }
         return response;
     }
 
-    private String resolveOwnerName(Owner owner) {
+    private String resolveOwnerName(TaskOwnerNameProvider lookup, Owner owner) {
         try {
-            String name = ownerNames.resolveName(owner.id(), owner.originalName());
+            String name = lookup.resolveName(owner.id(), owner.originalName());
             return name == null || name.isBlank() ? owner.originalName() : name;
         } catch (RuntimeException failure) {
             LOG.warn("Task owner name lookup failed, using stored name. type={}", failure.getClass().getSimpleName());

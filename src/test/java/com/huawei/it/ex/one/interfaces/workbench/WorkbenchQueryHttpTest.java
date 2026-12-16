@@ -45,7 +45,7 @@ class WorkbenchQueryHttpTest {
     @Test
     void resolvesOnlyTheOwnerOncePerPageAndRefreshesTheNameOnDetail() {
         when(identity.resolve()).thenReturn(u);
-        var names = mock(TaskOwnerNameProvider.class);
+        var names = mock(TaskOwnerNameProvider.class, CALLS_REAL_METHODS);
         controller.setTaskOwnerNameProvider(names);
         when(names.resolveName("owner-1", "原名")).thenReturn("新姓名", "再次改名");
         var detail = json.createObjectNode().put("taskId", "T");
@@ -61,6 +61,7 @@ class WorkbenchQueryHttpTest {
                 .jsonPath("$.items[1].owner.name").isEqualTo("新姓名")
                 .jsonPath("$.nextCursor").isEqualTo("cursor");
         verify(names).resolveName("owner-1", "原名");
+        verify(names).forQuery(u, java.util.Set.of("owner-1"));
         http.get().uri("/v1/chat/tasks/T?include=taskProcess").exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.owner.id").isEqualTo("owner-1")
                 .jsonPath("$.owner.name").isEqualTo("再次改名")

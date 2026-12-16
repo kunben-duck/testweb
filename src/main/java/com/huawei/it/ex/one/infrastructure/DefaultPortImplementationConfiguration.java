@@ -13,6 +13,7 @@ import com.huawei.it.ex.one.application.integration.intent.IntentRetryPolicy;
 import com.huawei.it.ex.one.application.integration.share.ChatShareAccessPolicy;
 import com.huawei.it.ex.one.application.integration.trace.TraceContextProvider;
 import com.huawei.it.ex.one.application.integration.workbench.TaskOwnerNameProvider;
+import com.huawei.it.ex.one.application.service.auth.AuthHeaderProviderRegistry;
 import com.huawei.it.ex.one.infrastructure.auth.DefaultSgovTokenResolver;
 import com.huawei.it.ex.one.infrastructure.id.GeneratedApplicationInstanceIdProvider;
 import com.huawei.it.ex.one.infrastructure.intent.DefaultIntentRetryPolicy;
@@ -22,12 +23,17 @@ import com.huawei.it.ex.one.infrastructure.runtime.intentagent.NoopIntentAgentRu
 import com.huawei.it.ex.one.infrastructure.share.DefaultChatShareAccessPolicy;
 import com.huawei.it.ex.one.infrastructure.trace.JalorTraceContextProvider;
 import com.huawei.it.ex.one.infrastructure.workbench.DefaultTaskOwnerNameProvider;
+import com.huawei.it.ex.one.infrastructure.workbench.RedisTaskOwnerNameCache;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import java.time.Duration;
 
 /**
  * 默认 Port 实现配置。
@@ -39,11 +45,17 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 public class DefaultPortImplementationConfiguration {
-    /** 接入人员服务时可提供自定义 TaskOwnerNameProvider Bean。 */
+    /** 不配置地址时无需外部人员服务，也可用自定义 Bean 覆盖。 */
     @Bean
     @ConditionalOnMissingBean(TaskOwnerNameProvider.class)
-    public TaskOwnerNameProvider taskOwnerNameProvider() {
-        return new DefaultTaskOwnerNameProvider();
+    public TaskOwnerNameProvider taskOwnerNameProvider(
+            @Value("${financeex.workbench.owner-name-url:}") String url,
+            @Value("${financeex.workbench.owner-name-timeout-ms:2000}") long timeoutMillis,
+            ObjectProvider<WebClient.Builder> clients, ObjectProvider<AuthHeaderProviderRegistry> authHeaders,
+            ObjectProvider<RedisTaskOwnerNameCache> cache) {
+        if (url.isBlank()) return (id, originalName) -> originalName;
+        return new DefaultTaskOwnerNameProvider(clients.getObject(), authHeaders.getObject(),
+                url.trim(), Duration.ofMillis(timeoutMillis), cache.getIfAvailable());
     }
 
     /**

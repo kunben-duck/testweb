@@ -170,6 +170,14 @@ public class FinanceExRedisKeyBuilder {
                 + normalize(skillId);
     }
 
+    /** 同租户负责人姓名使用相同的 Cluster hash tag，支持一页任务批量读取。 */
+    public String taskOwnerName(String tenantId, String ownerId) {
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        return prefix("fin_ex:task_owner_name") + ":{"
+                + encoder.encodeToString(tenantId.getBytes(StandardCharsets.UTF_8)) + "}:"
+                + encoder.encodeToString(ownerId.getBytes(StandardCharsets.UTF_8));
+    }
+
     /**
      * @return WebSocket run topic 对应的 Redis Pub/Sub channel。
      */

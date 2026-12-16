@@ -20,6 +20,21 @@
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 
+## 任务负责人姓名查询
+
+任务列表和详情在读取任务后，用当前登录人的身份查询负责人姓名。仅更新响应中的 `owner.name`，不改写任务表、创建人和参与人。
+
+| 配置 | 说明 |
+|---|---|
+| `financeex.workbench.owner-name-url` | 环境变量 `FINANCEEX_WORKBENCH_OWNER_NAME_URL`，填写可信人员服务的完整 POST 地址。留空时使用任务保存的原名。 |
+| `financeex.workbench.owner-name-timeout-ms` | 环境变量 `FINANCEEX_WORKBENCH_OWNER_NAME_TIMEOUT_MS`，单次 HTTP 查询超时，默认 2000 毫秒。 |
+| `financeex.workbench.owner-name-cache-ttl` | 环境变量 `FINANCEEX_WORKBENCH_OWNER_NAME_CACHE_TTL`，Redis 姓名缓存有效期，默认 `3d`（72 小时）。读取不续期，过期后下次查询刷新姓名。 |
+| `financeex.integration-auth.enabled` | 设为 `true` 后复用 `intent-service` 的鉴权提供方，直接发送其生成的 `Authorization`。已有意图鉴权配置可复用，不需要额外配置令牌。 |
+
+列表和详情共用 Redis 缓存，按环境、租户和负责人 ID 隔离。每页对 `owner.id` 去重后批量读取。全部命中时直接使用缓存，无需获取人员服务令牌。其余情况只对未命中的 ID 发起一次请求，例如 `{"lang":"zh_CN","pageSize":"200","globalUserId":"101,102"}`。
+
+当响应的 `code` 为 `200` 时，按 `data[].global_user_id` 匹配负责人。仅缓存唯一匹配且信息完整的展示名，由 `full_name`、两个空格和 `employee_number` 组成，保留工号前导零。Redis 读取失败时直接查询人员服务，写入失败仍使用本次查到的姓名。鉴权失败、查询超时或人员信息缺失时，保留已命中的姓名，其他任务使用各自的原名，原名不写入缓存。
+
 <a id="日历部署前置"></a>
 
 ## 日历部署前置
