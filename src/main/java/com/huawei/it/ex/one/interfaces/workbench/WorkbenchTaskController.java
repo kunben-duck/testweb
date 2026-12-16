@@ -5,20 +5,25 @@
 package com.huawei.it.ex.one.interfaces.workbench;
 
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
+import com.huawei.it.ex.one.application.integration.workbench.TaskOwnerNameProvider;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository.Link;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskLive;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskQueries;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskSessions;
+import com.huawei.it.ex.one.common.logging.AppLogger;
+import com.huawei.it.ex.one.common.logging.AppLoggerFactory;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -34,6 +39,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -41,10 +48,18 @@ import java.util.function.Function;
 @RequestMapping("/v1/chat/tasks")
 @ConditionalOnProperty(prefix = "financeex.workbench", name = "enabled", havingValue = "true")
 public class WorkbenchTaskController extends WorkbenchTaskHttpErrors {
+    private static final AppLogger LOG = AppLoggerFactory.getLogger(WorkbenchTaskController.class);
     private final WorkbenchTaskQueries queries;
     private final WorkbenchTaskSessions sessions;
     private final WorkbenchIdentityTrust identity;
     private final WorkbenchTaskLive live;
+    private TaskOwnerNameProvider ownerNames;
+
+    @Autowired(required = false)
+    void setTaskOwnerNameProvider(TaskOwnerNameProvider provider) {
+        this.ownerNames = provider;
+    }
+
     public WorkbenchTaskController(WorkbenchTaskQueries queries, WorkbenchTaskSessions sessions,
             WorkbenchIdentityTrust identity, WorkbenchTaskLive live) {
         this.queries = queries;
@@ -58,12 +73,41 @@ public class WorkbenchTaskController extends WorkbenchTaskHttpErrors {
     }
     @GetMapping
     public Mono<ObjectNode> list(@RequestParam Map<String, String> filters, @RequestParam(defaultValue = "50") int limit) {
-        return read(u -> queries.list(u, filters, limit));
+        return read(u -> withOwnerNames(queries.list(u, filters, limit)));
     }
     @GetMapping("/{taskId}")
     public Mono<ObjectNode> detail(@PathVariable String taskId, @RequestParam(required = false) String include) {
-        return read(u -> queries.detail(u, taskId, include));
+        return read(u -> withOwnerNames(queries.detail(u, taskId, include)));
     }
+
+    private record Owner(String id, String originalName) { }
+
+    // 在任务查询事务结束后解析姓名。仅在本次响应内复用结果，保留各任务自己的原名。
+    private ObjectNode withOwnerNames(ObjectNode response) {
+        if (ownerNames == null) return response;
+        Iterable<JsonNode> tasks = response.has("items") ? response.get("items") : List.of(response);
+        var names = new HashMap<Owner, String>();
+        for (var task : tasks) {
+            if (!(task.get("owner") instanceof ObjectNode owner)) continue;
+            String id = owner.path("id").textValue();
+            if (id == null || id.isBlank()) continue;
+            var key = new Owner(id, owner.path("name").textValue());
+            String name = names.computeIfAbsent(key, this::resolveOwnerName);
+            if (name != null) owner.put("name", name);
+        }
+        return response;
+    }
+
+    private String resolveOwnerName(Owner owner) {
+        try {
+            String name = ownerNames.resolveName(owner.id(), owner.originalName());
+            return name == null || name.isBlank() ? owner.originalName() : name;
+        } catch (RuntimeException failure) {
+            LOG.warn("Task owner name lookup failed, using stored name. type={}", failure.getClass().getSimpleName());
+            return owner.originalName();
+        }
+    }
+
     @GetMapping("/{taskId}/events")
     public Mono<ObjectNode> events(@PathVariable String taskId, @RequestParam String afterFeedSeq,
             @RequestParam(defaultValue = "50") int limit) {

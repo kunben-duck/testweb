@@ -12,6 +12,7 @@ import com.huawei.it.ex.one.application.integration.intent.IntentAgentRuntime;
 import com.huawei.it.ex.one.application.integration.intent.IntentRetryPolicy;
 import com.huawei.it.ex.one.application.integration.share.ChatShareAccessPolicy;
 import com.huawei.it.ex.one.application.integration.trace.TraceContextProvider;
+import com.huawei.it.ex.one.application.integration.workbench.TaskOwnerNameProvider;
 import com.huawei.it.ex.one.infrastructure.auth.DefaultSgovTokenResolver;
 import com.huawei.it.ex.one.infrastructure.id.GeneratedApplicationInstanceIdProvider;
 import com.huawei.it.ex.one.infrastructure.intent.DefaultIntentRetryPolicy;
@@ -20,6 +21,7 @@ import com.huawei.it.ex.one.infrastructure.runtime.UnsupportedAgentRuntimeRecove
 import com.huawei.it.ex.one.infrastructure.runtime.intentagent.NoopIntentAgentRuntime;
 import com.huawei.it.ex.one.infrastructure.share.DefaultChatShareAccessPolicy;
 import com.huawei.it.ex.one.infrastructure.trace.JalorTraceContextProvider;
+import com.huawei.it.ex.one.infrastructure.workbench.DefaultTaskOwnerNameProvider;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -37,6 +39,13 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 public class DefaultPortImplementationConfiguration {
+    /** 接入人员服务时可提供自定义 TaskOwnerNameProvider Bean。 */
+    @Bean
+    @ConditionalOnMissingBean(TaskOwnerNameProvider.class)
+    public TaskOwnerNameProvider taskOwnerNameProvider() {
+        return new DefaultTaskOwnerNameProvider();
+    }
+
     /**
      * 默认链路追踪上下文 Provider。
      *

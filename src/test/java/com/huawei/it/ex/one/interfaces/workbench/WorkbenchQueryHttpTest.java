@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider;
 import com.huawei.it.ex.one.application.integration.identity.VerifiedWorkbenchIdentity;
 import com.huawei.it.ex.one.application.integration.identity.WorkbenchIdentityTrust;
+import com.huawei.it.ex.one.application.integration.workbench.TaskOwnerNameProvider;
 import com.huawei.it.ex.one.application.integration.workbench.WorkbenchConversationRepository.Link;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskFault;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskLive;
@@ -40,6 +41,54 @@ class WorkbenchQueryHttpTest {
     private final WorkbenchTaskController controller = new WorkbenchTaskController(queries, sessions, new WorkbenchIdentityTrust(identity), live);
     private final WebTestClient http = WebTestClient.bindToController(controller).build();
     private final ObjectMapper json = new ObjectMapper();
+
+    @Test
+    void resolvesOnlyTheOwnerOncePerPageAndRefreshesTheNameOnDetail() {
+        when(identity.resolve()).thenReturn(u);
+        var names = mock(TaskOwnerNameProvider.class);
+        controller.setTaskOwnerNameProvider(names);
+        when(names.resolveName("owner-1", "原名")).thenReturn("新姓名", "再次改名");
+        var detail = json.createObjectNode().put("taskId", "T");
+        detail.putObject("owner").put("id", "owner-1").put("name", "原名");
+        detail.putObject("creator").put("id", "owner-1").put("name", "创建人");
+        var page = json.createObjectNode().put("nextCursor", "cursor");
+        page.putArray("items").add(detail.deepCopy()).add(detail.deepCopy().put("taskId", "T2"));
+        when(queries.list(eq(u), anyMap(), eq(50))).thenReturn(page);
+        when(queries.detail(u, "T", "taskProcess")).thenReturn(detail);
+
+        http.get().uri("/v1/chat/tasks").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.items[0].owner.name").isEqualTo("新姓名")
+                .jsonPath("$.items[1].owner.name").isEqualTo("新姓名")
+                .jsonPath("$.nextCursor").isEqualTo("cursor");
+        verify(names).resolveName("owner-1", "原名");
+        http.get().uri("/v1/chat/tasks/T?include=taskProcess").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.owner.id").isEqualTo("owner-1")
+                .jsonPath("$.owner.name").isEqualTo("再次改名")
+                .jsonPath("$.creator.name").isEqualTo("创建人");
+        verify(names, times(2)).resolveName("owner-1", "原名");
+    }
+
+    @Test
+    void missingOrFailedLookupsKeepEachTasksStoredName() {
+        when(identity.resolve()).thenReturn(u);
+        controller.setTaskOwnerNameProvider((id, original) -> switch (id) {
+            case "u1" -> null;
+            case "u2" -> "  ";
+            case "u3" -> throw new IllegalStateException("unavailable");
+            default -> "最新姓名";
+        });
+        var page = json.createObjectNode();
+        var items = page.putArray("items");
+        items.addObject().putObject("owner").put("id", "u1").put("name", "原名一");
+        items.addObject().putObject("owner").put("id", "u1").put("name", "原名二");
+        items.addObject().putObject("owner").put("id", "u2").put("name", "原名三");
+        items.addObject().putObject("owner").put("id", "u3").put("name", "原名四");
+        items.addObject().putObject("owner").put("id", "u4").put("name", "原名五");
+        when(queries.list(eq(u), anyMap(), eq(50))).thenReturn(page);
+        http.get().uri("/v1/chat/tasks").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.items[*].owner.name").isEqualTo(
+                        java.util.List.of("原名一", "原名二", "原名三", "原名四", "最新姓名"));
+    }
 
     @Test
     void reactiveReadsUseOnlyTheVerifiedSubscriberContext() {

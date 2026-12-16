@@ -13,6 +13,7 @@ import com.huawei.it.ex.one.application.integration.auth.SgovTokenResolver;
 import com.huawei.it.ex.one.application.integration.identity.ApplicationInstanceIdProvider;
 import com.huawei.it.ex.one.application.integration.intent.IntentRetryPolicy;
 import com.huawei.it.ex.one.application.integration.trace.TraceContextProvider;
+import com.huawei.it.ex.one.application.integration.workbench.TaskOwnerNameProvider;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.chat.ChatEvent;
 import com.huawei.it.ex.one.infrastructure.auth.DefaultSgovTokenResolver;
@@ -35,6 +36,8 @@ class DefaultPortImplementationConfigurationTest {
     @Test
     void createsDefaultPortImplementationsWhenNoCustomBeanExists() {
         contextRunner.run(context -> {
+            assertThat(context).hasSingleBean(TaskOwnerNameProvider.class);
+            assertThat(context.getBean(TaskOwnerNameProvider.class).resolveName("u-1", "林会计")).isEqualTo("林会计");
             assertThat(context).hasSingleBean(ApplicationInstanceIdProvider.class);
             assertThat(context.getBean(ApplicationInstanceIdProvider.class))
                     .isInstanceOf(GeneratedApplicationInstanceIdProvider.class);
@@ -51,6 +54,15 @@ class DefaultPortImplementationConfigurationTest {
             assertThat(context.getBean(TraceContextProvider.class))
                     .isInstanceOf(JalorTraceContextProvider.class);
             assertThat(context.getBean(TraceContextProvider.class).resolve()).isEqualTo(TraceContext.empty());
+        });
+    }
+
+    @Test
+    void customTaskOwnerNameProviderReplacesDefault() {
+        TaskOwnerNameProvider custom = (ownerId, originalName) -> "新姓名";
+        contextRunner.withBean(TaskOwnerNameProvider.class, () -> custom).run(context -> {
+            assertThat(context).hasSingleBean(TaskOwnerNameProvider.class);
+            assertThat(context.getBean(TaskOwnerNameProvider.class)).isSameAs(custom);
         });
     }
 
