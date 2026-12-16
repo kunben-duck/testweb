@@ -37,16 +37,16 @@
       "get": {
         "tags": ["前端"],
         "operationId": "listCalendarReminders",
-        "summary": "按日历分页读取共享提醒",
-        "description": "按 (startTime, activityId) 升序返回所有已登记日程，不按参与人、日期或建单状态过滤。taskCreated 从持久关联派生；taskId 另按当前查看者的工作台读权限投影。",
+        "summary": "按日历分页读取当前用户可见的提醒",
+        "description": "日历创建人可查看该日历的全部提醒，同租户其他用户只可查看自己是安排人或参与人的日程。先按可见性筛选，再按 (startTime, activityId) 升序分页。taskCreated 反映是否已关联任务，taskId 另按工作台任务读取权限返回。",
         "x-enterprise-authentication": "AuthContextProvider",
         "parameters": [
           {"$ref": "#/components/parameters/CalendarId"},
           {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
-          {"name": "cursor", "in": "query", "description": "上页的非空 nextCursor。绑定租户和日历，不授予任务读权限。", "schema": {"type": "string", "minLength": 1, "maxLength": 4096}}
+          {"name": "cursor", "in": "query", "description": "上页的非空 nextCursor。绑定租户、日历和当前用户。切换账号时从首页重新查询。", "schema": {"type": "string", "minLength": 1, "maxLength": 4096}}
         ],
         "responses": {
-          "200": {"description": "最后一页 nextCursor 为 null。taskCreated=true 不表示任务完成。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReminderPage"}, "example": {"calendarId": "cal_tax_01", "items": [{"activityId": "act_check", "name": "申报核账", "startTime": "2026-12-21T01:00:00Z", "endTime": "2026-12-21T03:00:00Z", "triggerAt": "2026-12-21T01:30:00Z", "taskCreated": true, "taskId": null}], "nextCursor": null}}}},
+          "200": {"description": "没有可见日程时 items 为空数组。最后一页 nextCursor 为 null。taskCreated=true 不表示任务完成。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReminderPage"}, "example": {"calendarId": "cal_tax_01", "items": [{"activityId": "act_check", "name": "申报核账", "startTime": "2026-12-21T01:00:00Z", "endTime": "2026-12-21T03:00:00Z", "triggerAt": "2026-12-21T01:30:00Z", "taskCreated": true, "taskId": null}], "nextCursor": null}}}},
           "400": {"$ref": "#/components/responses/BadInput"},
           "401": {"$ref": "#/components/responses/NoUser"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -132,7 +132,7 @@
         "properties": {
           "name": {"$ref": "#/components/schemas/Name"}, "startTime": {"$ref": "#/components/schemas/Time"},
           "endTime": {"$ref": "#/components/schemas/Time", "description": "必须晚于 startTime。"},
-          "participant": {"type": "array", "items": {"$ref": "#/components/schemas/BusinessId"}, "description": "必传，可为空；不授予任务权限。"},
+          "participant": {"type": "array", "items": {"$ref": "#/components/schemas/BusinessId"}, "description": "必传，可为空数组。同租户参与人可查看该条日程提醒，任务权限独立校验。"},
           "activityowner": {"$ref": "#/components/schemas/BusinessId", "description": "该条日程负责人的全局用户 ID，用于定时调用的 globalUserId。"},
           "createdBy": {"$ref": "#/components/schemas/BusinessId", "description": "每条日程的实际登记方标识。"},
           "content": {"type": "string"}, "extensions": {"type": "object", "additionalProperties": true},

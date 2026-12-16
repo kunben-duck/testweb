@@ -128,7 +128,44 @@ class WorkbenchCalendarDatabaseContractTest {
 
     @Test
     @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
-    void sharedKeysetPageKeepsLinkFactsAndMatchesCurrentTaskDetailAuthorization() throws Exception {
+    void remindersFilterEachActivityBeforePagingAndMatchWholeParticipantIdsOnly() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var session = factory(pg).openSession(true);
+                var sql = session.getConnection().createStatement()) {
+            var calendar = session.getMapper(WorkbenchCalendarMapper.class);
+            calendar.insertCalendar(card("t", "app", "card"));
+            calendar.insertActivities(batch("t", "app", "card", "a", "b", "c", "d", "e"));
+            sql.execute("""
+                    UPDATE fin_ex_wb_activity_t SET activity_owner = 'manager', task_owner_id = 'prospective',
+                        arranger_id = CASE WHEN activity_id IN ('d','e') THEN '123' ELSE 'arranger' END,
+                        participant_json = CASE activity_id
+                            WHEN 'a' THEN '["1234"]'
+                            WHEN 'b' THEN '["1234","123","123"]'
+                            WHEN 'c' THEN '["0123"]'
+                            WHEN 'd' THEN '[]'
+                            WHEN 'e' THEN '["123"]'
+                        END
+                    """);
+            assertThat(calendar.reminders(page("card", "creator", 10))).extracting(row -> row.get("activity_id"))
+                    .containsExactly("a", "b", "c", "d", "e");
+            assertThat(calendar.reminders(page("card", "arranger", 10))).extracting(row -> row.get("activity_id"))
+                    .containsExactly("a", "b", "c");
+            assertThat(calendar.reminders(page("card", "0123", 10))).extracting(row -> row.get("activity_id"))
+                    .containsExactly("c");
+            for (String viewer : List.of("registrar", "manager", "prospective", "stranger", "12%", "12_")) {
+                assertThat(calendar.reminders(page("card", viewer, 10))).as(viewer).isEmpty();
+            }
+            var page = page("card", "123", 2);
+            var first = calendar.reminders(page);
+            assertThat(first).extracting(row -> row.get("activity_id")).containsExactly("b", "d");
+            page.put("afterId", "d");
+            page.put("afterTime", first.getLast().get("start_time"));
+            assertThat(calendar.reminders(page)).extracting(row -> row.get("activity_id")).containsExactly("e");
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
+    void visibleRemindersKeepLinkFactsButDoNotGrantTaskAccessOrViceVersa() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var session = factory(pg).openSession(true);
                 var sql = session.getConnection().createStatement()) {
             var calendar = session.getMapper(WorkbenchCalendarMapper.class);
@@ -148,6 +185,9 @@ class WorkbenchCalendarDatabaseContractTest {
             assertThat(calendar.insertActivities(batch("t", "app", "card", "c", "a", "b", "d"))).isEqualTo(4);
             calendar.insertActivities(batch("t", "app2", "other", "other-act"));
             calendar.insertActivities(batch("t2", "app", "private", "private-act"));
+            for (String viewer : List.of("creator", "arranger", "participant")) {
+                assertThat(calendar.reminders(page("private", viewer, 10))).as(viewer).isEmpty();
+            }
             assertThatThrownBy(() -> calendar.insertActivities(batch("t", "app2", "card", "bad-app")))
                     .hasRootCauseInstanceOf(SQLException.class);
             assertThatThrownBy(() -> calendar.insertActivities(batch("t2", "app", "card", "bad-tenant")))
@@ -161,6 +201,8 @@ class WorkbenchCalendarDatabaseContractTest {
                        'agent','Agent','IDLE','[]',now(),now() FROM (VALUES
                        ('task-b','reader'),('task-c','other-owner'),('task-d','other-owner')) v(id,owner);
                     INSERT INTO fin_ex_wb_task_member_t VALUES ('task-c','t','reader','Member',now(),now());
+                    INSERT INTO fin_ex_wb_task_member_t VALUES ('task-c','t','member-only','Member',now(),now());
+                    UPDATE fin_ex_wb_activity_t SET participant_json='["reader"]' WHERE calendar_id='card';
                     UPDATE fin_ex_wb_activity_t SET dispatch_status='TASK_CREATED',
                         trigger_id='trigger-' || activity_id, task_id='task-' || activity_id WHERE activity_id IN ('b','c','d');
                     """);
@@ -175,7 +217,11 @@ class WorkbenchCalendarDatabaseContractTest {
             assertThat(next).extracting(row -> row.get("activity_id")).containsExactly("c", "d");
             assertReminder(next.getFirst(), true, "task-c");
             assertReminder(next.getLast(), true, null);
-            for (String viewer : List.of("reader", "stranger", "other-owner")) {
+            for (String viewer : List.of("other-owner", "member-only")) {
+                assertThat(tasks.task(Map.of("tenant", "t", "user", viewer, "taskId", "task-c"))).isNotNull();
+                assertThat(calendar.reminders(page("card", viewer, 20))).as(viewer).isEmpty();
+            }
+            for (String viewer : List.of("reader", "creator", "arranger")) {
                 var all = calendar.reminders(page("card", viewer, 20));
                 assertThat(all).hasSize(4);
                 for (var row : all.subList(1, all.size())) {

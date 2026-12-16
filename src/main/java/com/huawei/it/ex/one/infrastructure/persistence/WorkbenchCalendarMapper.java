@@ -44,7 +44,8 @@ public interface WorkbenchCalendarMapper extends WorkbenchCalendarStore {
     CreationChat creationChat(Map<String, Object> source);
 
     /**
-     * Read one keyset page, retaining the linkage fact even when the task is not visible.
+     * Page reminders visible to the calendar creator, activity arranger or participant.
+     * Task permissions independently control whether to return the linked task ID.
      * @param page tenant, calendarId, user, afterTime, afterId, take
      */
     List<Map<String, Object>> reminders(Map<String, Object> page);

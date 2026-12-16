@@ -46,7 +46,7 @@ Agent 通过受控网关调用 `POST /v1/internal/calendars/{calendarId}/activit
 | --- | --- | --- | --- |
 | `name` | string | 是 | 日程标题。 |
 | `startTime`、`endTime` | string | 均是 | 日历展示的起止时间，带时区偏移。EX 不从中推算触发时间。 |
-| `participant` | string[] | 是 | 这条日程的业务参与人，不是共享提醒的可见名单。同租户登录用户均可查看名称和计划时间；标题不要包含敏感明细。 |
+| `participant` | string[] | 是 | 填写该条日程的参与人 ID。仅同租户的日历创建人、该条日程的安排人和参与人可查看提醒。参与日程不自动获得任务查看权限。 |
 | `activityowner` | string | 是 | 该条日程负责人的用户 ID。填写定时调用所需的全局用户 ID，保留前导零。 |
 | `createdBy` | string | 是 | 记录实际登记方，本例为 Agent。登记方、目标 Agent 和安排人可以不同。 |
 | `content` | string | 否 | 日程说明，供展示使用。 |

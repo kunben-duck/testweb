@@ -68,9 +68,7 @@ public class WorkbenchCalendarService {
                 || store.calendar(args("tenant", user.tenantId(), "calendarId", calendarId)) == null) {
             throw new WorkbenchTaskFault(404, "CALENDAR_NOT_FOUND");
         }
-        // Shared calendar tokens locate a row; they never grant the issuing user's task permissions.
-        String binding = json.hash(json.object().put("resource", "calendar-reminders/v1")
-                .put("tenant", user.tenantId()).put("calendar", calendarId));
+        String binding = cursors.binding(user, "calendar-reminders/v2", Map.of("calendarId", calendarId));
         var after = position(binding, cursor);
         var rows = store.reminders(args("tenant", user.tenantId(), "calendarId", calendarId, "user", user.ownerUserId(),
                 "afterTime", after == null ? null : OffsetDateTime.parse(after.value()),

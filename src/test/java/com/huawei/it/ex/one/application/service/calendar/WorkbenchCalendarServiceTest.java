@@ -93,7 +93,7 @@ class WorkbenchCalendarServiceTest {
     }
 
     @Test
-    void viewerSafeProjectionAndStableKeysetBoundaryAreIndependent() {
+    void reminderCursorIsBoundToTheViewerTenantAndCalendar() {
         when(store.calendar(anyMap())).thenReturn(Map.of("app_id", "finance"));
         when(store.reminders(anyMap())).thenReturn(List.of(row("A", false, null), row("B", true, null), row("C", true, "task-3")))
                 .thenReturn(List.of(row("C", true, "task-3")));
@@ -106,10 +106,11 @@ class WorkbenchCalendarServiceTest {
         assertThat(items.get(1).size()).isEqualTo(7);
         String cursor = first.path("nextCursor").textValue();
         var nextUser = new UserContext("tenant", "other-viewer", "Other");
-        var second = service.reminders(nextUser, "cal", 2, cursor);
+        reject(400, () -> service.reminders(nextUser, "cal", 2, cursor));
+        var second = service.reminders(user, "cal", 2, cursor);
         assertThat(second.path("nextCursor").isNull()).isTrue();
         assertThat(second.withArray("items").get(0).path("taskId").textValue()).isEqualTo("task-3");
-        verify(store).reminders(args("tenant", "tenant", "calendarId", "cal", "user", "other-viewer",
+        verify(store).reminders(args("tenant", "tenant", "calendarId", "cal", "user", "user",
                 "afterTime", OffsetDateTime.parse(at.toString()), "afterId", "B", "take", 3));
         reject(400, () -> service.reminders(user, "other", 2, cursor));
         reject(400, () -> service.reminders(new UserContext("elsewhere", "user", "User"), "cal", 2, cursor));

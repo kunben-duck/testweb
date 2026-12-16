@@ -46,14 +46,20 @@
         ) source_run WHERE calendar_id = #{calendarId}
     </select>
 
-    <!-- 单次读取建单事实和可见 ID；任务详情的权限谓词仅限制外连接，不移除提醒。入参：tenant、calendarId、user、afterTime、afterId、take。 -->
+    <!-- 分页前按建卡人、日程安排人或参与人筛选提醒。任务权限只限制 taskId。入参：tenant、calendarId、user、afterTime、afterId、take。 -->
     <select id="reminders" resultType="map">
         SELECT a.activity_id, a.name, a.start_time, a.end_time, a.trigger_at,
                (a.task_id IS NOT NULL) AS task_created, t.task_id
         FROM fin_ex_wb_activity_t a
+        JOIN fin_ex_wb_calendar_t c ON c.tenant_id = a.tenant_id AND c.app_id = a.app_id
+            AND c.calendar_id = a.calendar_id
         LEFT JOIN fin_ex_wb_task_t t ON t.task_id = a.task_id AND t.app_id = a.app_id
             AND <include refid="com.huawei.it.ex.one.infrastructure.persistence.WorkbenchQueryMapper.visible"/>
         WHERE a.tenant_id = #{tenant} AND a.calendar_id = #{calendarId}
+          AND (c.created_by = #{user} OR a.arranger_id = #{user} OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements_text(CAST(a.participant_json AS jsonb)) AS p(user_id)
+              WHERE p.user_id = #{user}
+          ))
         <if test="afterId != null">
             AND (a.start_time, a.activity_id) &gt; (#{afterTime}, #{afterId})
         </if>
