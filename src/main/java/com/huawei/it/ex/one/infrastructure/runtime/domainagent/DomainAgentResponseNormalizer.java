@@ -416,10 +416,10 @@ public class DomainAgentResponseNormalizer {
                     "domain-agent", "unknown", "event", "runtime", "debug", null,
                     Map.of("value", truncate(root.asText(""))))));
         }
-        // 心跳整帧仅用于传输保活，不刷新正文/思考缓存，也不进入业务事件及持久化链路。
         if (Set.of("task.reference", "task.action.proposed").contains(root.path("type").asText())) {
             return workbenchTaskCard(runId, sessionId, root);
         }
+        // 心跳整帧仅用于传输保活，不刷新正文/思考缓存，也不进入业务事件及持久化链路。
         if ("heartbeat".equals(text(root, "type"))) {
             return List.of();
         }
@@ -506,7 +506,8 @@ public class DomainAgentResponseNormalizer {
             events.add(RuntimeEvent.metadata(runId, sessionId, metadataPayload("domain_agent_message",
                     Map.of("domainAgentMessageId", text(root, "messageId")))));
         }
-        if ((root.hasNonNull("intent") || root.hasNonNull("skillId")) && !hasCardPayload(root)) {
+        if ((root.hasNonNull("intent") || root.hasNonNull("skillId"))
+                && !hasCardPayload(root, chatCardType(runId, root))) {
             Map<String, Object> values = new LinkedHashMap<>();
             putIfPresent(values, "intent", text(root, "intent"));
             putIfPresent(values, "domainAgentId", text(root, "skillId"));
@@ -605,13 +606,24 @@ public class DomainAgentResponseNormalizer {
             events.add(RuntimeEvent.reference(runId, sessionId,
                     referencePayload("source_documents", "sourceDocuments", root.get("sourceDocuments"))));
         }
-        if (hasCardPayload(root)) {
-            events.add(RuntimeEvent.card(runId, sessionId, cardPayload(root)));
+        String type = chatCardType(runId, root);
+        if (hasCardPayload(root, type)) {
+            events.add(RuntimeEvent.card(runId, sessionId, cardPayload(root, type)));
         }
     }
 
-    private boolean hasCardPayload(JsonNode root) {
-        return hasExplicitCard(root) || standaloneContentAgent(root) || standaloneRecommendedQuestions(root);
+    private String chatCardType(String runId, JsonNode root) {
+        // 工作台任务输出也复用该解析器，但没有对话 Run，保持其原有帧协议。
+        if (runId == null) {
+            return null;
+        }
+        String type = text(root, "type");
+        return "task".equals(type) || "activity".equals(type) ? type : null;
+    }
+
+    private boolean hasCardPayload(JsonNode root, String chatCardType) {
+        return chatCardType != null || hasExplicitCard(root)
+                || standaloneContentAgent(root) || standaloneRecommendedQuestions(root);
     }
 
     private boolean hasExplicitCard(JsonNode root) {
@@ -658,13 +670,17 @@ public class DomainAgentResponseNormalizer {
         return payload;
     }
 
-    private Map<String, Object> cardPayload(JsonNode root) {
-        List<String> sources = cardSources(root);
+    private Map<String, Object> cardPayload(JsonNode root, String chatCardType) {
+        List<String> sources = cardSources(root, chatCardType);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("source", "domain-agent");
-        payload.put("sourceType", cardSourceType(sources));
-        payload.put("cardType", cardType(sources));
+        // 任务和日程即使带有 cardUrl 等展示字段，也只产出一张原类型卡片。
+        payload.put("sourceType", chatCardType == null ? cardSourceType(sources) : chatCardType);
+        payload.put("cardType", chatCardType == null ? cardType(sources) : chatCardType);
         payload.put("cardSources", sources);
+        if (chatCardType != null) {
+            addChatCardFields(payload, root, chatCardType);
+        }
         putIfPresent(payload, "cardUrl", text(root, "cardUrl"));
         putIfPresent(payload, "mobileCardUrl", text(root, "mobileCardUrl"));
         putIfPresent(payload, "openCard", text(root, "openCard"));
@@ -695,8 +711,20 @@ public class DomainAgentResponseNormalizer {
         return payload;
     }
 
-    private List<String> cardSources(JsonNode root) {
-        List<String> sources = new ArrayList<>(5);
+    private void addChatCardFields(Map<String, Object> payload, JsonNode root, String type) {
+        String idField = type + "Id";
+        String id = text(root, idField);
+        putIfPresent(payload, idField, id == null ? text(root.get("data"), idField) : id);
+        putIfPresent(payload, "title", text(root, "title"));
+        putIfPresent(payload, "name", text(root, "name"));
+        putBusinessFieldIfPresent(payload, root, "data");
+    }
+
+    private List<String> cardSources(JsonNode root, String chatCardType) {
+        List<String> sources = new ArrayList<>(6);
+        if (chatCardType != null) {
+            sources.add(chatCardType);
+        }
         if (root.hasNonNull("cardUrl")) {
             sources.add("cardUrl");
         }

@@ -320,6 +320,24 @@ Interaction 保存的 autoActionAt，且保存的 autoActionType=IGNORE_QUESTION
   回调鉴权、APPEND/REPLACE、幂等及 accepted 语义见[控制契约](domain-agent-control-contract.md)和 OpenAPI，
   不在本问答 body 中自动添加回调 URL 或凭据。旧结果查询/观测不是新的下游调用类型。
 
+### 3.5 对话中的任务和日程卡片
+
+领域 Agent 可以在对话响应流或异步回调的 `frames` 中逐条返回任务、日程。使用创建接口返回的 ID，每个对象发送一帧。
+
+<!-- contract: domain-task-card -->
+```json
+{"type":"task","taskId":"task_123"}
+```
+
+<!-- contract: domain-activity-card -->
+```json
+{"type":"activity","activityId":"act_123"}
+```
+
+每帧产生一张 [对话卡片](frontend-integration.md#对话中的任务和日程卡片)。可选的 `title`、`name` 和脱敏后的 `data` 保留在卡片中。ID 也可放在 `data` 内，顶层同名 ID 优先。同帧的 `content` 继续作为正文输出，`endFlag=true` 仍结束消息。
+
+这两类帧只负责展示，不会创建或绑定资源，也不会触发全局创建通知。`task.reference` 仍沿用原有的展示凭据和来源会话校验。
+
 ## 4. Relay WebSocket
 
 ### 地址与顺序

@@ -538,6 +538,10 @@ final class AssistantAssembly {
     }
 
     private static String cardContentText(Map<String, Object> payload) {
+        if ("domain-agent".equals(payload.get("source"))
+                && ("task".equals(payload.get("sourceType")) || "activity".equals(payload.get("sourceType")))) {
+            return firstText(payload, "title", "name", "taskId", "activityId", "sourceType");
+        }
         if (isQuestionnaireApprovalRequest(payload)) {
             return firstText(payload, "title", "message", "detail", "sourceType");
         }

@@ -3200,6 +3200,19 @@ Relay 映射规则：
 历史消息中，最终正文保存在 `ChatMessageDto.content`；过程信息通过
 `ChatMessageDto.parts` 返回，刷新会话后也可以回显思考、工具、进度和 agent 调用过程。
 
+### 对话中的任务和日程卡片
+
+领域 Agent 返回 `type=task` 或 `type=activity` 时，当前 Run 的 WS 和 Event Resume 使用 `runtime.card`。从 `encodedItem.data.payload` 读取卡片，按 `cardType` 选择渲染方式。下表展示两种最小输入对应的事件载荷。
+
+| Agent 数据帧 | `runtime.card` 的 `payload` |
+| --- | --- |
+| `{"type":"task","taskId":"task_123"}` | `{"source":"domain-agent","sourceType":"task","cardType":"task","cardSources":["task"],"taskId":"task_123"}` |
+| `{"type":"activity","activityId":"act_123"}` | `{"source":"domain-agent","sourceType":"activity","cardType":"activity","cardSources":["activity"],"activityId":"act_123"}` |
+
+在 `FULL` 留存模式下，历史消息 `parts[]` 中每张卡片对应一个 `partType=CARD`、`visible=true`、`displayHint=inline` 的条目。按 `partOrder` 遍历，使用 `part.payload` 复用实时渲染逻辑。`part.contentText` 优先展示 `title` 或 `name`，缺省时显示对应 ID。纯卡片消息的 `content` 为空，仍需渲染卡片。仅保存占位回答时，业务卡片只实时推送。
+
+打开卡片时按对应 ID 调用现有详情接口，以接口返回的可见范围为准。全局 WS 仍通过 `task.created` 和 `activity.created` 通知资源创建，前端无需据此再向对话插入卡片。
+
 ### 本次执行耗时
 
 新生成的`run.completed/run.waiting_user/run.failed/run.cancelled`在开始时间可用时携带

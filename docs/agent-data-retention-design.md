@@ -328,6 +328,7 @@ Relay 原始 frame 不直接作为 ChatService 顶层事件。adapter 先收敛�
 | `processResult` | `runtime.progress` | 保存结构化 payload | 展示处理结果 | `PROGRESS` part |
 | `searchList`、`sourcesDocuments/sourceDocuments` | `runtime.reference` | 保存 | 展示引用与来源 | `REFERENCE` part |
 | `cardUrl/diyCardScene/cardList/openCard/specificSceneInfo` | `runtime.card` | 保存完整业务卡片；`specificSceneInfo` 保留授权业务字段并脱敏真实凭据 | 展示业务卡片 | `CARD` part，默认可见并进入新创建的分享快照 |
+| 对话帧 `type=task`、`type=activity` | `runtime.card` | 按类型保留 `taskId` 或 `activityId`，对 `data` 脱敏 | 按 `cardType` 展示任务或日程 | 完整留存时每帧一个可见的 `CARD` part，纯卡片消息也保留 |
 | 下游 `sessionId` | `runtime.metadata` | 保存 `domainAgentSessionId/runtimeSessionId` | 可用于状态或调试展示 | `METADATA` part |
 | `traceId/messageId/intent/skillId` | `runtime.metadata` | 保存 | 可用于状态或调试展示 | `METADATA` part |
 | `endFlag=true` | `message.completed` | 保存 | 闭合正文阶段 | 不产生 part |

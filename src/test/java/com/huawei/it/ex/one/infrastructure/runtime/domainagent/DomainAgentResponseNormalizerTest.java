@@ -935,6 +935,66 @@ class DomainAgentResponseNormalizerTest {
     }
 
     @Test
+    void emitsOneTaskCardAlongsideMetadataContentAndCompletion() {
+        var events = normalizer.normalize("run1", "session1", """
+                message: {"type":"task","taskId":"task_1","title":"计税","intent":"tax","skillId":"agent1",\
+                "cardUrl":"https://card","sessionId":"agentSession","runId":"agentRun","source":"other",\
+                "cardType":"approval-request","referenceToken":"private","content":"已创建","endFlag":true}
+                """);
+
+        assertThat(events).extracting(ChatEvent::type)
+                .containsExactly("runtime.metadata", "runtime.card", "message.delta", "message.completed");
+        assertThat(events.getFirst().payload()).containsEntry("domainAgentSessionId", "agentSession");
+        var card = events.get(1);
+        assertThat(card.runId()).isEqualTo("run1");
+        assertThat(card.sessionId()).isEqualTo("session1");
+        assertThat(card.payload()).containsEntry("source", "domain-agent")
+                .containsEntry("sourceType", "task").containsEntry("cardType", "task")
+                .containsEntry("cardSources", List.of("task", "cardUrl")).containsEntry("cardUrl", "https://card")
+                .containsEntry("taskId", "task_1").containsEntry("title", "计税")
+                .containsEntry("intent", "tax").containsEntry("domainAgentId", "agent1")
+                .doesNotContainKeys("referenceToken", "sessionId", "runId", "content", "endFlag");
+        assertThat(events.get(2).payload()).containsEntry("delta", "已创建");
+    }
+
+    @Test
+    void splitActivityFrameAndAsyncCallbackProduceTheSameSanitizedCard() throws Exception {
+        String frame = """
+                {"type":"activity","name":"申报日程","data":{"activityId":"act_1","token":"private"}}
+                """;
+        int split = frame.indexOf("ityId");
+        var state = normalizer.newStreamState();
+        assertThat(normalizer.normalize("run1", "session1", "data: " + frame.substring(0, split), state)).isEmpty();
+        var events = normalizer.normalize("run1", "session1", frame.substring(split), state);
+        var callback = normalizer.normalizeCallbackFrame("run1", "session1", objectMapper.readTree(frame),
+                normalizer.newStreamState());
+
+        assertThat(events).extracting(ChatEvent::type).containsExactly("runtime.card");
+        assertThat(callback).extracting(ChatEvent::type).containsExactly("runtime.card");
+        assertThat(events.getFirst().payload()).isEqualTo(callback.getFirst().payload())
+                .containsEntry("sourceType", "activity").containsEntry("cardType", "activity")
+                .containsEntry("cardSources", List.of("activity")).containsEntry("activityId", "act_1")
+                .containsEntry("name", "申报日程")
+                .containsEntry("data", Map.of("activityId", "act_1", "token", "[REDACTED]"));
+    }
+
+    @Test
+    void chatCardsDoNotChangeTaskOutputOrVerifiedTaskReferenceHandling() {
+        for (String type : List.of("task.reference", "task.action.proposed")) {
+            var frame = objectMapper.createObjectNode().put("type", type).put("taskId", "task_1");
+            assertThat(normalizer.normalize("run1", "session1", frame.toString())).isEmpty();
+        }
+        for (String type : List.of("task", "activity")) {
+            var frame = objectMapper.createObjectNode().put("type", type).put(type + "Id", "id");
+            assertThat(normalizer.normalizeCallbackFrame(null, null, frame, normalizer.newStreamState()))
+                    .extracting(ChatEvent::type).containsExactly("runtime.event");
+            frame.remove("type");
+            assertThat(normalizer.normalize("run1", "session1", frame.toString()))
+                    .extracting(ChatEvent::type).containsExactly("runtime.event");
+        }
+    }
+
+    @Test
     void mapsStandaloneRecommendedQuestionsToRuntimeCardAndPreservesEnvelope() {
         List<ChatEvent> events = normalizer.normalize("run1", "session1", """
                 data: {"type":"recommended_questions","conv_id":"70000811",\
