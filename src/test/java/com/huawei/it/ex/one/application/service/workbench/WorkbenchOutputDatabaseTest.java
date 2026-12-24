@@ -124,6 +124,7 @@ class WorkbenchOutputDatabaseTest {
             assertThat(online.getFirst()).containsEntry("first_output_seq", 1L).containsEntry("last_output_seq", 3L)
                     .containsEntry("action", "REMOVE").containsEntry("title", "Changed").containsEntry("receipt_id", null);
             assertThat(online.getLast()).containsEntry("wait_event_id", "round2").containsEntry("last_output_seq", 4L);
+            jdbc.execute("drop table fin_ex_wb_task_card_msg_t");
             jdbc.execute("drop table fin_ex_wb_task_human_card_t");
             jdbc.execute("update fin_ex_wb_task_output_frame_t set events_json=null");
             String upgrade = WorkbenchMonthlyClosePostgresFixture.postgresMapper(
@@ -136,6 +137,10 @@ class WorkbenchOutputDatabaseTest {
             String resultDataUpgrade = WorkbenchMonthlyClosePostgresFixture.resource(
                     "db/workbench/incremental-20261209-workbench-card-result-data.sql");
             jdbc.execute(resultDataUpgrade);
+            String messageUpgrade = WorkbenchMonthlyClosePostgresFixture.resource(
+                    "db/workbench/incremental-20261222-workbench-card-message.sql").replace("NVARCHAR2(", "VARCHAR(");
+            jdbc.execute(messageUpgrade);
+            assertThat(jdbc.queryForList("SELECT message_id FROM fin_ex_wb_task_card_msg_t")).isEmpty();
             var rebuilt = jdbc.queryForList(records);
             assertThat(rebuilt).hasSize(2);
             for (int i = 0; i < rebuilt.size(); i++) {
@@ -158,6 +163,7 @@ class WorkbenchOutputDatabaseTest {
             jdbc.execute(upgrade);
             jdbc.execute(renderUrlUpgrade);
             jdbc.execute(resultDataUpgrade);
+            jdbc.execute(messageUpgrade);
             assertThat(jdbc.queryForList(records)).isEqualTo(withReceipt);
             // A still-running old writer can revise the same card after a new instance records a receipt.
             // Backfill must honor narrower access while freezing the already handled display snapshot.

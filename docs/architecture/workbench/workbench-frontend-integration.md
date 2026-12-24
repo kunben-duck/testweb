@@ -570,6 +570,74 @@
 
 `cursor/limit` 只翻 `operations`；`confirmationCursor/confirmationLimit` 只翻 `humanConfirmations.history.items`，二者的 nextCursor 不通用。历史默认 50 条，允许 1–200；翻历史时**继续带** `include=humanConfirmations` 和上页 `history.nextCursor`，如 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef/steps/s1/process?include=humanConfirmations&confirmationLimit=20&confirmationCursor=ENCODED_CURSOR`（替换成真实响应游标）。`pending` 不受历史分页限制；刷新、受众或步骤变化使旧游标无效时从历史第一页重读。不加 include 不返回 `humanConfirmations`，不能据此断言任务没有待办。
 
+### 3.1 在绑定的私聊中展示同一张待办
+
+工作台步骤页仍使用原来的步骤接口和订阅。聊天窗口通过 `/v1/chat/ws` 订阅用户通知，不创建或订阅新 Run：
+
+```json
+{"id":"watch-cards","type":"subscribe-user-notifications"}
+```
+
+**首次展示。** 任务已关联这位用户的私聊，且用户可见本轮待办。Agent 发来的 `data` 是
+`{"ref":"J17","options":["通过","退回"]}`。聊天收到下面的回答。虽然正文为空，仍要显示 `channel=answer` 的可见 Part：
+
+```json
+{
+  "type":"notification",
+  "notification":{"type":"session.card.updated","data":{
+    "sessionId":"session_zhou","messageId":"msg_invoice",
+    "message":{
+      "sessionId":"session_zhou","messageId":"msg_invoice","role":"assistant","runId":null,"content":"",
+      "createdAt":"2026-12-24T02:00:00Z","parentMessageId":"msg_previous","channel":"PC",
+      "nodeOrder":12,"treeDepth":5,"siblingIndex":0,
+      "parts":[{
+        "partId":"part_invoice","messageId":"msg_invoice","partOrder":1,"createdAt":"2026-12-24T02:00:00Z",
+        "partType":"CARD","channel":"answer","sourceType":"diyCardScene","title":"发票复核",
+        "visible":true,"displayHint":"inline","status":"INFO",
+        "payload":{
+          "source":"domain-agent","sourceType":"diyCardScene","cardType":"diyCardScene","cardSources":["diyCardScene"],
+          "diyCardScene":{"ref":"J17","options":["通过","退回"]},
+          "workbenchStatus":"PENDING","canHandle":true
+        }
+      }]
+    }
+  }}
+}
+```
+
+**原位更新。** 卡片自行向业务产品提交，聊天前端不向 ChatService 递交答案。Agent 办结回报只带
+`resultData={"approved":true}` 和摘要时，原消息变为下例。**整个替换** `payload.diyCardScene`，
+不保留旧的 `options` 或 `ref`，不从步骤页的合并结果反推聊天卡面。
+
+```json
+{
+  "type":"notification",
+  "notification":{"type":"session.card.updated","data":{
+    "sessionId":"session_zhou","messageId":"msg_invoice",
+    "message":{
+      "sessionId":"session_zhou","messageId":"msg_invoice","role":"assistant","runId":null,"content":"",
+      "createdAt":"2026-12-24T02:00:00Z","parentMessageId":"msg_previous","channel":"PC",
+      "nodeOrder":12,"treeDepth":5,"siblingIndex":0,
+      "parts":[{
+        "partId":"part_invoice","messageId":"msg_invoice","partOrder":1,"createdAt":"2026-12-24T02:00:00Z",
+        "partType":"CARD","channel":"answer","sourceType":"diyCardScene","title":"发票复核",
+        "visible":true,"displayHint":"inline","status":"INFO",
+        "payload":{
+          "source":"domain-agent","sourceType":"diyCardScene","cardType":"diyCardScene","cardSources":["diyCardScene"],
+          "diyCardScene":{"approved":true},
+          "workbenchStatus":"HANDLED","canHandle":false,"resultSummary":"复核通过"
+        }
+      }]
+    }
+  }}
+}
+```
+
+1. 按 `sessionId + messageId` 定位。首次收到的回答在当前路径末尾展示；已有回答按原位置和 `partId` 更新，不追加、不切换历史分支。私聊有正在运行的对话或待回答的聊天问卷时，新增回答等会话空闲后再投递。新等待轮次的同名卡是新回答。
+2. `payload.diyCardScene` 就是 Agent 自定义的 JSON 对象，不再拆一层 `data`。只在 `payload.workbenchStatus=PENDING` 且 `payload.canHandle=true` 时允许办理。办结未传结果、撤回（`WITHDRAWN`）、等待结束未确认（`CLOSED_UNCONFIRMED`）时卡面为 `{}`，不恢复旧表单。Part 的 `status=INFO` 不是待办状态。
+3. 撤权可能收到 `{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_invoice","unavailable":true}}}`。立即清除旧卡面和入口，历史中不可见的 Part 也不渲染。分享、分支副本和运营代查不取得私人表单。
+4. 若通知只有两个 ID，调用 `GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_invoice&limit=1` 补读。断线或重新打开会话时按 `GET /v1/chat/sessions/session_zhou/messages?limit=50` 正常加载当前路径。以授权后的历史为准，不依赖通知补发或 Run Resume。
+
 ## 4. 在线看变化，断线后接着看
 
 **游标按用途收存。** 前端以登录用户和完整 topic 分开保存十进制字符串，不转 JS `Number` 丢精度（需比较时用 `BigInt`，不要按字典序比较）。

@@ -2,7 +2,7 @@
 
 > **工作台目标契约，不是现网验证结果或可执行 DDL。** [原始 67 项字段表](workbench-task-fields.md)保持原样；[目录、分册与 Swagger](README.md)从同一月结账本导出。
 
-阅读顺序：[职责与状态](#model) → [机机写入](#write) → [前端读取与控制](#read) → [实时协议](#live) → [13 表字典](#tables) → [67 项映射](#mapping) → [月结逐笔对账](#ledger) → [验收](#acceptance)。要定位“某次提交改了哪行”，直接看逐笔对账中相应事务下的**全字段行镜像**。
+阅读顺序：[职责与状态](#model) → [机机写入](#write) → [前端读取与控制](#read) → [实时协议](#live) → [14 表字典](#tables) → [67 项映射](#mapping) → [月结逐笔对账](#ledger) → [验收](#acceptance)。要定位“某次提交改了哪行”，直接看逐笔对账中相应事务下的**全字段行镜像**。
 
 <a id="model"></a>
 ## 1. 谁负责什么
@@ -545,7 +545,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 ```
 
 <a id="tables"></a>
-## 5. 物理模型（13 表）
+## 5. 物理模型（14 表）
 
 先按读写问题找表：**现在到哪一步**读 task/group/step；**谁能看**读 task.owner 和 member；**这步当时输出了什么**读 operation/op_part；**断线漏看了什么**读 event/output_frame；**谁要求做什么**读 audit。业务当前态不靠重播正文重建。表名全用 `fin_ex_wb_task` 前缀、`_t` 结尾且不超过 30 字符。普通聊天会话、消息、Parts 和 Run 事件仍归聊天域。新版无需旧设计的独立 output_stream、interaction、command 表：作用域水位放主表/步骤行；产品办理卡片由业务方持有；用户控制沿用 Run，不建第二套命令生命周期。
 
@@ -1176,6 +1176,33 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 | `creation_date` | TIMESTAMPTZ | 否 | 必供 | 该卡实例首次写入时刻 |
 | `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近卡面修订或办理回执的写入时刻 |
 | `card_url` | TEXT | 是 | NULL | 最近完整卡面的可选 HTTPS 渲染地址 |
+
+### 5.14 fin_ex_wb_task_card_msg_t · 私聊待办回答
+
+| 列 | 类型 | 可空 | 默认 | 来源与用途 |
+|---|---|---|---|---|
+| `task_id` | NVARCHAR2(64) | 否 | 必供 | 绑定任务 |
+| `step_id` | NVARCHAR2(128) | 否 | 必供 | 所属步骤 |
+| `wait_event_id` | NVARCHAR2(128) | 否 | 必供 | 等待轮次，复用卡号的新一轮另建回答 |
+| `card_id` | NVARCHAR2(128) | 否 | 必供 | 轮次内的卡号 |
+| `session_id` | NVARCHAR2(64) | 否 | 必供 | 卡片同步时已绑定且属于受众的私聊 |
+| `message_id` | NVARCHAR2(64) | 是 | NULL | 首次投递后固定的 assistant 消息 ID |
+| `view_hash` | NVARCHAR2(64) | 是 | NULL | 最近通知的授权卡面指纹，不可见时为空 |
+| `deliver_after` | TIMESTAMPTZ | 是 | NULL | 最早投递时间，空表示无需处理 |
+| `creation_date` | TIMESTAMPTZ | 否 | 必供 | 关联登记时间 |
+| `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近处理时间 |
+
+前五列联合主键，前四列外键关联人工卡；非空消息 ID 唯一。按到期时间索引扫描。关联与卡片同事务登记，提交后按会话锁、关联行锁的顺序投递，忙会话延迟新增消息。一次等待的一张卡在每个已绑定且有权的私聊中只生成一个 assistant 节点，不创建用户消息或 Run。
+
+投递事务将完整卡面写进 `fin_ex_chat_message_part_t.payload_json`，同时记录消息 ID 与指纹。待办的 `diyCardScene` 直接取 `data`，办理后用 `resultData` 整体替换，缺失则清空卡面；不合并旧表单。更新不改变消息 ID、Part ID、时间或叶节点。提交后通过用户通知传递 ID；WS 在当前用户权限下查询该回答并发送 `session.card.updated`。工作台的办理历史查询独立保留原有展示规则。
+
+内部物理 Part 用 `source_type=workbench.human.reference` 且无 Run 标识，普通聊天读取屏蔽其私有载荷。本人历史和 WS 读取时按会话归属、成员、卡面受众与当前授权重新校验，向外展示为 `sourceType=diyCardScene` 的可见 CARD。若有待投递更新，读取最新授权数据，不读取旧表单。换轮、撤回、成员移除和交接均重验，不把表单复制到分享、分支或模型记忆。
+
+月结主例在 05 收卡、08 才绑定会话，故该例不回填此表。若 05 前已绑定，登记行例如：
+
+```json
+{"task_id":"task_demo","step_id":"s1","wait_event_id":"wait-1","card_id":"invoice","session_id":"session_zhou","message_id":null,"view_hash":null,"deliver_after":"2026-12-24T02:00:00Z","creation_date":"2026-12-24T02:00:00Z","last_update_date":"2026-12-24T02:00:00Z"}
+```
 
 <a id="mapping"></a>
 ## 6. 原始需求的 67 项逐条映射

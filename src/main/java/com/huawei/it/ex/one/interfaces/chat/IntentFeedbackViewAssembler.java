@@ -92,7 +92,8 @@ public class IntentFeedbackViewAssembler {
                         part.channel(), part.displayHint(), part.visible(), payload, part.partOrder(), part.createdAt()));
             }
         });
-        return message.withIntentFeedback(IntentFeedbackDto.from(feedbacks.get(message.runId())), List.copyOf(result));
+        IntentFeedback own = message.runId() == null ? null : feedbacks.get(message.runId());
+        return message.withIntentFeedback(IntentFeedbackDto.from(own), List.copyOf(result));
     }
 
     private boolean eligible(ChatMessageDto message) {

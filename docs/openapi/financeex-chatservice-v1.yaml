@@ -2472,6 +2472,47 @@ components:
           type: session.title.updated
           data:
             sessionId: session_example
+    WebSocketSessionCardUpdated:
+      summary: 工作台待办回答已新增或变更，按消息 ID 插入或替换本人的会话回答
+      value:
+        type: notification
+        notification:
+          type: session.card.updated
+          data:
+            sessionId: session_zhou
+            messageId: msg_invoice
+            message:
+              sessionId: session_zhou
+              messageId: msg_invoice
+              role: assistant
+              content: ''
+              runId: null
+              nodeOrder: 12
+              parentMessageId: msg_previous
+              treeDepth: 5
+              siblingIndex: 0
+              createdAt: '2026-12-24T02:00:00Z'
+              parts:
+                - partId: part_invoice
+                  messageId: msg_invoice
+                  partType: CARD
+                  sourceType: diyCardScene
+                  title: 发票复核
+                  channel: answer
+                  visible: true
+                  displayHint: inline
+                  status: INFO
+                  partOrder: 1
+                  createdAt: '2026-12-24T02:00:00Z'
+                  payload:
+                    source: domain-agent
+                    sourceType: diyCardScene
+                    cardType: diyCardScene
+                    cardSources: [diyCardScene]
+                    diyCardScene: {approved: true}
+                    workbenchStatus: HANDLED
+                    canHandle: false
+                    resultSummary: 复核通过
     WebSocketAsyncFinishedNotification:
       summary: 异步任务终态已提交；不替代Run结果流
       value:
@@ -5300,7 +5341,10 @@ components:
       type: object
       required: [type, data]
       description: |
-        16KiB以内的best-effort用户级提示，不提供离线补发或Run序号。
+        best-effort 用户级提示，不提供离线补发或 Run 序号。16KiB 限制针对内部发布的通知，非 WS 补充后的回答。
+        session.card.updated 的 data 含 sessionId、messageId 和授权后的 message，按消息 ID 原位替换。
+        CARD Part 的 payload.diyCardScene 从待办 data 整体替换为办结 resultData，不合并，缺失则为空对象。
+        unavailable=true 时移除旧卡面；仅有两个 ID 时从会话历史补读。无需订阅新 Run。
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，
         status为COMPLETED、FAILED或CANCELLED，超时为FAILED。task.created 的 data 包含 taskId。
         CHAT 建单时仅发给创建用户（任务负责人）的 data 包含来源平台会话的 sessionId。

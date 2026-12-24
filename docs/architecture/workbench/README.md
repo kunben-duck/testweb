@@ -82,6 +82,7 @@ financeex:
 | 2026-12-08 | [人工确认卡渲染地址](../../../src/main/resources/db/workbench/incremental-20261208-workbench-human-card-url.sql) | 发布服务前执行，增加可空列 `fin_ex_wb_task_human_card_t.card_url`。已有卡片沿用默认渲染。全部实例升级后可启用 `cardUrl`。 |
 | 2026-12-09 | [已办卡结构化结果](../../../src/main/resources/db/workbench/incremental-20261209-workbench-card-result-data.sql) | 先加可空列，再发布服务。旧记录不回填；全部实例升级后，Agent 可在办理回执中使用 `resultData`。 |
 | 2026-12-14 | [日历 POC](../../../src/main/resources/db/workbench/incremental-20261214-workbench-calendar.sql) | 已有工作台先迁移，再部署并按上述前置启用。新增 `fin_ex_wb_calendar_t`、`fin_ex_wb_activity_t`、`fin_ex_wb_calendar_reg_t` 及索引和约束；不据历史任务猜测日程关联。 |
+| 2026-12-22 | [待办与私聊回答关联](../../../src/main/resources/db/workbench/incremental-20261222-workbench-card-message.sql) | 先执行人工卡相关增量，再建关联表并发布服务。没有历史回填。全部实例升级后，前端按 `session.card.updated` 刷新会话历史。 |
 
 [11 月 28 日的 15 表脚本](../../../src/main/resources/db/workbench/legacy/incremental-20261128-workbench.sql)归档早期模型。[11 月 30 日的 12 表基线](../../../src/main/resources/db/workbench/incremental-20261130-workbench-domain.sql)用于追溯重构版本及验证后续增量。两份历史基线保留各自提交时的原始 SQL。仍使用 15 表模型的环境需要单独制定数据迁移方案。
 

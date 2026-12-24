@@ -90,7 +90,10 @@
 
     <sql id="chatMessagePartColumns">
         id, tenant_id, user_id, session_id, message_id, run_id, part_type, source_type,
-        content_text, title, status, channel, display_hint, visible, payload_json, part_order, created_at
+        content_text, title, status, channel, display_hint, visible,
+        <!-- 私有待办只允许工作台在复核当前权限后读取，普通分享、分支和缓存只持有空引用。 -->
+        CASE WHEN source_type='workbench.human.reference' AND run_id IS NULL THEN NULL ELSE payload_json END AS payload_json,
+        part_order, created_at
     </sql>
 
     <!--

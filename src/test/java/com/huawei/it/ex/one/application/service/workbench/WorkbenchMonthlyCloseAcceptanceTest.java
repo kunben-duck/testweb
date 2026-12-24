@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -51,7 +52,8 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     private final SoftAssertions contracts = new SoftAssertions();
 
     @TestConfiguration(proxyBeanMethods = false)
-    @ComponentScan(basePackageClasses = WorkbenchReactiveInternalTaskController.class)
+    @ComponentScan(basePackageClasses = WorkbenchReactiveInternalTaskController.class,
+            excludeFilters = @ComponentScan.Filter(Configuration.class))
     static class WorkbenchHttpApi { }
 
     @Test

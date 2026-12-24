@@ -6,7 +6,7 @@
 业务依赖 `UserNotificationPublisher`；公共发布器完成校验、JSON快照及提交后调度，
 `RedisUserNotificationBus` 负责按环境、租户、用户隔离的跨实例投递。既有 Run 事件总线不变。
 
-当前发布自动标题更新、DomainAgent 异步任务终态、工作台建单成功和日程登记成功四类通知。
+当前发布自动标题更新、DomainAgent 异步任务终态、工作台建单成功、私聊待办回答变更和日程登记成功五类通知。
 待办到期判断、定时调度、离线记录、已读及业务权限仍由业务模块负责，本轮不提供这些功能或对外发送API。
 
 ## 业务接入
@@ -67,6 +67,16 @@ notificationPublisher.publish(
 这里的频道确认仅证明注册就绪，不是通知消息的送达ACK，不提供离线补发保证。
 
 ## 通知与处理
+
+**绑定会话的工作台待办回答新增或刷新。** Redis 内部只传会话和消息 ID。WS 在登录用户权限下读取最新回答，将 `data.message` 随通知发送。待办卡的 `payload.diyCardScene` 等于 Agent 上报的 `data`，办结后等于 `resultData`，不合并旧表单。完整示例见[私聊待办回答](architecture/workbench/workbench-frontend-integration.md#31-在绑定的私聊中展示同一张待办)。队列满或临时读取失败时可能只收到以下两个 ID：
+
+```json
+{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_invoice"}}}
+```
+
+收到 `data.message` 时按 `sessionId + messageId` 插入或原位替换；`data.unavailable=true` 则清除旧卡。只有 ID 时可调用
+`GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_invoice&limit=1` 读取该节点，原位替换，不能每次追加。
+看不到可见 Part 时移除旧卡，不能继续使用浏览器缓存中的表单。重连后重新加载历史，不查 Run Resume。
 
 自动标题实际更新并提交后：
 

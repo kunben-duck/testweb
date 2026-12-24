@@ -16,6 +16,11 @@ import java.time.Duration;
 @Component
 public class WorkbenchTaskSignals {
     public record Wake(String topic) { }
+    public record CardChange(String taskId, String stepId, String waitEventId, String cardId) { }
+
+    void cardsChanged(String taskId, String stepId, String waitEventId, String cardId) {
+        publisher.publishEvent(new CardChange(taskId, stepId, waitEventId, cardId));
+    }
     private final ApplicationEventPublisher publisher;
     private final Sinks.Many<String> local = Sinks.many().multicast().directBestEffort();
     public WorkbenchTaskSignals(ApplicationEventPublisher publisher) { this.publisher = publisher; }

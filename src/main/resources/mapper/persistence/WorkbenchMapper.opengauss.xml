@@ -231,7 +231,7 @@
               SELECT 1 FROM fin_ex_wb_task_human_card_t prior WHERE prior.task_id=#{task_id} AND prior.receipt_id=#{receipt_id})
     </update>
 
-    <!-- 保存计划和业务状态，保留流游标。按本次完成报告提供的字段更新执行明细和结果链接。 -->
+    <!-- 保存计划和业务状态，保留流游标。入参：task_id、step_id、步骤快照及本次完成报告提供的执行明细和结果链接。 -->
     <insert id="saveStep">
         INSERT INTO fin_ex_wb_task_step_t (
             task_id, step_id, group_id, title, description,

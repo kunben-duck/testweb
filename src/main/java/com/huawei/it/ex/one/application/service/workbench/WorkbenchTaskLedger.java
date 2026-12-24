@@ -62,6 +62,30 @@ public class WorkbenchTaskLedger {
         signals.changed(taskId, null);
     }
 
+    void refreshCards(String taskId, JsonNode changes) {
+        var steps = new java.util.LinkedHashSet<String>();
+        for (var change : changes) {
+            String type = change.path("type").asText();
+            var data = change.path("data");
+            if (affectsTaskCards(type, data)) {
+                signals.cardsChanged(taskId, null, null, null);
+                return;
+            }
+            if (type.startsWith("step.") && (data.has("status")
+                    || data.has("executingAgents") || "step.removed".equals(type)
+                    || "step.card_handled".equals(type))) {
+                steps.add(data.path("stepId").asText());
+            }
+        }
+        steps.forEach(step -> signals.cardsChanged(taskId, step, null, null));
+    }
+
+    private static boolean affectsTaskCards(String type, JsonNode data) {
+        if (!"task.updated".equals(type)) return "task.assigned".equals(type) || "task.deleted".equals(type);
+        String status = data.path("status").asText();
+        return data.has("participants") || data.has("owner") || "COMPLETED".equals(status) || "TERMINATED".equals(status);
+    }
+
     ObjectNode replay(Map<String, Object> row, String hash, String code) {
         if (!hash.equals(row.get("payload_hash"))) {
             throw WorkbenchTaskJson.conflict(code);

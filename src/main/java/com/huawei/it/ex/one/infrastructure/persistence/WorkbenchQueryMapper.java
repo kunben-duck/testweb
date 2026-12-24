@@ -4,6 +4,7 @@
 
 package com.huawei.it.ex.one.infrastructure.persistence;
 
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchCardAnswerStore;
 import com.huawei.it.ex.one.application.service.workbench.WorkbenchQueryReadPort;
 
 import org.apache.ibatis.annotations.Mapper;
@@ -12,7 +13,61 @@ import java.util.List;
 import java.util.Map;
 
 @Mapper
-public interface WorkbenchQueryMapper extends WorkbenchQueryReadPort {
+public interface WorkbenchQueryMapper extends WorkbenchQueryReadPort, WorkbenchCardAnswerStore {
+    /**
+     * 查询尚无消息关联的授权私聊。
+     * @param key taskId、stepId、waitEventId、cardId
+     */
+    List<String> answerSessions(Map<String, Object> key);
+
+    /**
+     * 登记已授权私聊的待办投递。
+     * @param key taskId、stepId、waitEventId、cardId、ids、now
+     */
+    int queueAnswers(Map<String, Object> key);
+
+    /**
+     * 将关联回答标为待刷新。
+     * @param key taskId、stepId、cardId、now
+     */
+    int refreshAnswers(Map<String, Object> key);
+
+    /**
+     * 读取到期投递键。
+     * @param key now
+     */
+    List<Map<String, Object>> dueAnswers(Map<String, Object> key);
+
+    /**
+     * 二次认领，校验未被其他实例处理。
+     * @param key 关联键、now
+     */
+    Map<String, Object> lockAnswer(Map<String, Object> key);
+
+    /**
+     * 按私聊绑定、任务权限和卡片受众批量投影。
+     * @param key 归属、会话、消息 ID 或单条关联键
+     */
+    List<Map<String, Object>> answerCards(Map<String, Object> key);
+
+    /**
+     * 用最新的完整卡面覆盖原回答的私有 Part，不更新消息路径或时间。
+     * @param key tenant_id、user_id、session_id、messageId、payloadJson
+     */
+    int replaceAnswerPayload(Map<String, Object> key);
+
+    /**
+     * 保存投递结果。
+     * @param key 关联键、messageId、viewHash、now
+     */
+    int finishAnswer(Map<String, Object> key);
+
+    /**
+     * 延迟忙会话或失败的投递。
+     * @param key 关联键、now、retryAt
+     */
+    int deferAnswer(Map<String, Object> key);
+
     /**
      * 读取当前成员可见的任务详情快照。
      * @param key tenant、user、taskId

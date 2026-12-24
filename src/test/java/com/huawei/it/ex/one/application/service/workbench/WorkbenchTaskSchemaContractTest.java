@@ -161,7 +161,7 @@ class WorkbenchTaskSchemaContractTest {
         // The calendar contract covers its own physical dictionary and migration.
         assertThat(tables.keySet()).containsAll(CALENDAR_TABLES);
         tables.keySet().removeAll(CALENDAR_TABLES);
-        assertThat(tables.keySet()).hasSize(13).containsExactlyInAnyOrderElementsOf(expected.keySet());
+        assertThat(tables.keySet()).hasSize(14).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
         assertThat(expected.get(WB + "_step_t")).hasSize(22)
                 .containsEntry("execution_details_json", "TEXT").containsEntry("result_url", "TEXT");
@@ -193,6 +193,8 @@ class WorkbenchTaskSchemaContractTest {
                 parent("task_id, tenant_id", ""), "FOREIGN KEY (session_id) REFERENCES fin_ex_chat_session_t (id)");
         keys(t, "event", "PRIMARY KEY (task_id, task_version)", "UNIQUE (task_id, source_event_id)",
                 "UNIQUE (task_id, feed_seq)", parent("task_id", ""));
+        keys(t, "card_msg", "PRIMARY KEY (task_id, step_id, wait_event_id, card_id, session_id)",
+                "REFERENCES fin_ex_wb_task_human_card_t (task_id, step_id, wait_event_id, card_id)");
         keys(t, "operation", "PRIMARY KEY (task_id, operation_id)", parent("task_id", ""), parent("task_id, step_id", "step"));
         keys(t, "op_part", "PRIMARY KEY (task_id, operation_id, part_order)", parent("task_id, operation_id", "operation"));
         keys(t, "output_frame", "PRIMARY KEY (task_id, operation_id, first_frame_no)", parent("task_id, operation_id", "operation"));

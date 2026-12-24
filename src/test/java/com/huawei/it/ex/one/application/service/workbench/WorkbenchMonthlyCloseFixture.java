@@ -105,7 +105,7 @@ final class WorkbenchMonthlyCloseFixture implements AutoCloseable {
                 WorkbenchTaskExtensions.class, WorkbenchPlanChanges.class, WorkbenchTaskCreation.class,
                 WorkbenchTaskStateChanges.class, WorkbenchTaskIngress.class, DomainAgentResponseNormalizer.class,
                 WorkbenchOutputDisplayAdapter.class, WorkbenchTaskOutputs.class, WorkbenchQueryCursor.class,
-                WorkbenchTaskQueries.class, WorkbenchTaskLive.class, WorkbenchTaskSessions.class);
+                WorkbenchTaskQueries.class, WorkbenchTaskLive.class, WorkbenchTaskSessions.class, WorkbenchCardAnswers.class);
         app.refresh();
     }
 

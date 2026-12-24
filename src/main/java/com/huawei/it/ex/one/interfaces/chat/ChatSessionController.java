@@ -13,6 +13,7 @@ import com.huawei.it.ex.one.application.integration.identity.AuthContextProvider
 import com.huawei.it.ex.one.application.service.chat.ChatFeedbackApplicationService;
 import com.huawei.it.ex.one.application.service.chat.ChatRunApplicationService;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchCardAnswers;
 import com.huawei.it.ex.one.common.error.SystemErrorCode;
 import com.huawei.it.ex.one.common.error.SystemErrorLogEntry;
 import com.huawei.it.ex.one.common.logging.AppLogger;
@@ -94,6 +95,12 @@ public class ChatSessionController {
     private final ChatMessageVersionViewAssembler versionViewAssembler;
     private final IntentFeedbackViewAssembler intentFeedbackViewAssembler;
     private final HistoryMobileCardViewAssembler historyMobileCardViewAssembler;
+    private WorkbenchCardAnswers workbenchCardAnswers;
+
+    @Autowired(required = false)
+    void setWorkbenchCardAnswers(WorkbenchCardAnswers workbenchCardAnswers) {
+        this.workbenchCardAnswers = workbenchCardAnswers;
+    }
 
     @Autowired
     public ChatSessionController(ChatSessionFacade facade, ChatFeedbackApplicationService feedbackService,
@@ -303,7 +310,8 @@ public class ChatSessionController {
                                                   @RequestParam(value = "cursor", required = false) String cursor,
                                                   @RequestParam(value = "limit", defaultValue = "50") int limit) {
         UserContext user = resolveChatUser();
-        return Mono.fromCallable(() -> readMessagePage(user, sessionId, leafMessageId, cursor, limit))
+        return Mono.fromCallable(() -> readMessagePage(user, sessionId,
+                        facade.listMessages(user, sessionId, leafMessageId, cursor, limit), true))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
@@ -325,14 +333,15 @@ public class ChatSessionController {
                                     + "targetTenantId={} targetUserId={} sessionId={}",
                             operator.tenantId(), operator.ownerUserId(),
                             session.tenantId(), session.userId(), session.id());
-                    return readMessagePage(owner, session.id(), leafMessageId, cursor, limit);
+                    // 运营读取使用的是代查归属，不授予操作者该用户的私人表单权限。
+                    return readMessagePage(owner, session.id(),
+                            facade.listMessages(owner, session.id(), leafMessageId, cursor, limit), false);
                 })
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
     private ChatMessagePageDto readMessagePage(
-            UserContext user, String sessionId, String leafMessageId, String cursor, int limit) {
-        ChatMessagePage page = facade.listMessages(user, sessionId, leafMessageId, cursor, limit);
+            UserContext user, String sessionId, ChatMessagePage page, boolean personal) {
         Map<String, ChatMessageVersionInfoDto> versionInfos = page.items().isEmpty()
                 ? Map.of()
                 : versionViewAssembler.assemblePage(
@@ -341,7 +350,8 @@ public class ChatSessionController {
                                 user,
                                 sessionId,
                                 page.items().stream().map(ChatMessage::id).toList()));
-        return toMessagePageDto(user, sessionId, page, versionInfos);
+        var items = personal ? withCardAnswers(user, sessionId, page.items()) : page.items();
+        return new ChatMessagePageDto(toMessageDtos(user, sessionId, items, versionInfos), page.nextCursor());
     }
 
     /**
@@ -669,13 +679,12 @@ public class ChatSessionController {
                 .toList();
     }
 
-    private ChatMessagePageDto toMessagePageDto(UserContext user, String sessionId, ChatMessagePage page,
-                                                Map<String, ChatMessageVersionInfoDto> versionInfos) {
-        return new ChatMessagePageDto(toMessageDtos(user, sessionId, page.items(), versionInfos), page.nextCursor());
+    private List<ChatMessage> withCardAnswers(UserContext user, String sessionId, List<ChatMessage> messages) {
+        return workbenchCardAnswers == null ? messages : workbenchCardAnswers.enrich(user, sessionId, messages);
     }
 
     private ChatMessageTreeDto toMessageTreeDto(UserContext user, ChatSession session, List<ChatMessage> messages) {
-        List<ChatMessage> orderedMessages = messages == null ? List.of() : messages.stream()
+        List<ChatMessage> orderedMessages = messages == null ? List.of() : withCardAnswers(user, session.id(), messages).stream()
                 .sorted(Comparator.comparing(ChatMessage::nodeOrder).thenComparing(ChatMessage::createdAt))
                 .toList();
         Set<String> messageIds = orderedMessages.stream().map(ChatMessage::id).collect(Collectors.toSet());
@@ -684,7 +693,8 @@ public class ChatSessionController {
                 versionViewAssembler.assemble(orderedMessages, orderedMessages);
         Map<String, String> assistantSources = assistantSources(user, orderedMessages);
         Map<String, ChatMessageDto> views = enrichIntentFeedback(user, session.id(), orderedMessages.stream()
-                .map(message -> toMessageDto(message, feedbacks.get(message.id()), assistantSources.get(message.runId()),
+                .map(message -> toMessageDto(message, feedbacks.get(message.id()),
+                        message.runId() == null ? null : assistantSources.get(message.runId()),
                         versionInfos.get(message.id()))).toList()).stream()
                 .collect(Collectors.toMap(ChatMessageDto::messageId, message -> message));
         Map<String, List<String>> childrenByParent = orderedMessages.stream()
@@ -708,7 +718,7 @@ public class ChatSessionController {
     }
 
     private List<ChatMessageDto> toMessageDtos(UserContext user, String sessionId, List<ChatMessage> messages) {
-        return toMessageDtos(user, sessionId, messages, Map.of());
+        return toMessageDtos(user, sessionId, withCardAnswers(user, sessionId, messages), Map.of());
     }
 
     private List<ChatMessageDto> toMessageDtos(UserContext user, String sessionId, List<ChatMessage> messages,
@@ -716,7 +726,8 @@ public class ChatSessionController {
         Map<String, ChatMessageFeedback> feedbacks = feedbackService.findActiveByMessages(user, sessionId, messages);
         Map<String, String> assistantSources = assistantSources(user, messages);
         return enrichIntentFeedback(user, sessionId, messages.stream()
-                .map(message -> toMessageDto(message, feedbacks.get(message.id()), assistantSources.get(message.runId()),
+                .map(message -> toMessageDto(message, feedbacks.get(message.id()),
+                        message.runId() == null ? null : assistantSources.get(message.runId()),
                         versionInfos.get(message.id())))
                 .toList());
     }

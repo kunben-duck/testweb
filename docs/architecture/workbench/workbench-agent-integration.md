@@ -243,6 +243,29 @@ HTTP 200。
 
 事务 03 同时给新步骤上报标题和执行方，通知保留标题等公开 data 并标 refresh:true，但不标 executorsChanged。事务 10 的 status 与 statusDescription 混合上报：data 只含 status，仍须 refresh。类似地，task.updated 同时改变 title 和 participants 时，data 保留 title，顶层 refresh:true；成员名单只从授权快照读取。
 
+### 同步到已绑定的会话
+
+不需要另调聊天接口、补发 SSE 或传入聊天消息 ID。步骤的 `humanConfirmations` 和
+`OUTPUT_FRAMES` 中的 `HUMAN` 卡共用同一条投递链路。发卡时已绑定、属于可见成员的私聊分别收到一条回答；
+没有绑定会话时只在工作台展示。提前发卡必须等到对应 `waitEventId` 的等待生效，不会把 SaaS 卡当作待办。
+
+同任务、同步骤、同轮等待内，修改卡面请保留 `cardId`，用新的事件号或下一批帧号报送完整卡面。
+办理成功仍用 `step.card_handled`，不要另发同内容的新卡。更新、办理、撤回和结束等待都刷新原回答；
+新一轮等待复用同一个卡号时是另一条回答。同步 ACK 表示工作台已提交，不代表用户已看到消息。
+
+**聊天卡面直接使用原始对象。** 例如待办 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，
+聊天回答的 `parts[].payload.diyCardScene` 就是该对象，不需要再包一层 `diyCardScene`。
+表单由卡片前端向业务产品提交，办理成功后由 Agent 回报，例如：
+
+```json
+{"kind":"STATE_CHANGE","eventId":"handled-review-17","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-review-1","cardId":"review-17","receiptId":"receipt-J17","resultSummary":"复核通过","resultData":{"approved":true}}}]}
+```
+
+办结后，原回答的 `payload.diyCardScene` 整体替换为 `{"approved":true}`，不会保留 `options` 或 `ref`。
+请在 `resultData` 中提供已办卡渲染需要的完整对象，不能只传差异。省略或传 `{}` 时聊天已办卡面为 `{}`。
+`resultSummary`、`workbenchStatus`、`canHandle` 与卡面同级，不写入自定义对象。
+这是会话历史的展示规则，工作台步骤历史接口仍按原规则展示原卡及合并结果。
+
 ## 月结写入：每一批的原请求和回执
 
 ### 01 · A 建单：已给计划起止时间，尚无步骤或会话

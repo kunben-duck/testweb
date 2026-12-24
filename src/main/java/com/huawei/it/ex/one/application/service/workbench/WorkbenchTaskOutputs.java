@@ -206,6 +206,7 @@ public class WorkbenchTaskOutputs implements WorkbenchPublicOutputReader {
             if (reads.handledCard(k.taskId(), k.stepId(), wait, id)) throw WorkbenchTaskJson.conflict("HUMAN_CARD_ALREADY_HANDLED");
             writes.saveHumanCard(row);
         }
+        signals.cardsChanged(k.taskId(), k.stepId(), wait, id);
         return card;
     }
 

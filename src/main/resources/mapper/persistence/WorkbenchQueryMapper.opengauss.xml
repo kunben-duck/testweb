@@ -138,59 +138,61 @@
         card_id,wait_event_id,app_id,card_type,title,card_url,card_status,data_json,creation_date,
         first_output_seq,handled_at,handled_by,result_summary,result_data_json
     </sql>
-    <!-- 人工卡按真实等待轮次汇总。历史按受众过滤，只有待办另验执行授权；按首帧号分页。入参：tenant、user、taskId、stepId、audience、currentWait、beforeSeq、take。 -->
-    <select id="humanConfirmations" resultType="map">
-        WITH batches AS (
+    <!-- 一个私聊只绑定一个任务；消息读取可同时涉及多步，轮次、授权与最新受众都按步骤隔离。 -->
+    <sql id="visibleConfirmations">
+        batches AS (
             SELECT task_version, source_event_id, CAST(changes_json AS jsonb) AS batch
-            FROM fin_ex_wb_task_event_t WHERE task_id = #{taskId}
+            FROM fin_ex_wb_task_event_t WHERE task_id IN (SELECT task_id FROM targets)
         ), positions AS (
             SELECT task_version, source_event_id, batch, generate_series(0, jsonb_array_length(batch) - 1) AS pos
             FROM batches
         ), changes AS (
             SELECT task_version, source_event_id, batch -&gt; pos AS item, pos FROM positions
         ), step_events AS (
-            SELECT task_version,source_event_id,pos,item FROM changes
-            WHERE item -&gt;&gt; 'objectId' = #{stepId} AND item -&gt;&gt; 'type' IN ('step.upsert','step.updated')
+            SELECT task_version,source_event_id,pos,item,item -&gt;&gt; 'objectId' AS step_id FROM changes
+            WHERE item -&gt;&gt; 'objectId' IN (SELECT step_id FROM targets)
+                AND item -&gt;&gt; 'type' IN ('step.upsert','step.updated')
         ), state_changes AS (
-            SELECT task_version,source_event_id,item -&gt; 'data' -&gt;&gt; 'status' AS status,
-                   row_number() OVER (PARTITION BY task_version ORDER BY pos DESC) AS last_in_batch,
+            SELECT step_id,task_version,source_event_id,item -&gt; 'data' -&gt;&gt; 'status' AS status,
+                   row_number() OVER (PARTITION BY step_id,task_version ORDER BY pos DESC) AS last_in_batch,
                    max(CASE WHEN item -&gt; 'data' -&gt;&gt; 'waitEventId' = source_event_id THEN 1 ELSE 0 END)
-                       OVER (PARTITION BY task_version) AS entered_wait
+                       OVER (PARTITION BY step_id,task_version) AS entered_wait
             FROM step_events WHERE (item -&gt; 'data' -&gt;&gt; 'status') IS NOT NULL
         ), boundaries AS (
-            SELECT st.task_version, st.source_event_id, st.status, st.entered_wait,
-                   lead(st.task_version) OVER (ORDER BY st.task_version) AS end_version
+            SELECT st.step_id, st.task_version, st.source_event_id, st.status, st.entered_wait,
+                   lead(st.task_version) OVER (PARTITION BY st.step_id ORDER BY st.task_version) AS end_version
             FROM state_changes st WHERE st.last_in_batch=1 AND (st.entered_wait=1 OR st.status&lt;&gt;'WAITING_HUMAN')
         ), instances AS (
             SELECT c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.card_url,c.data_json,c.creation_date,
                    c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.result_data_json,c.receipt_id,c.action,
                    c.first_task_version,c.last_output_seq,c.task_version,c.agent_id,c.assignment_version,
                    c.task_id,c.step_id,c.visible_users_json::jsonb AS audience,
-                   max(c.last_output_seq) OVER (PARTITION BY c.card_id) AS newest_seq,
+                   max(c.last_output_seq) OVER (PARTITION BY c.step_id,c.card_id) AS newest_seq,
                    first_value(c.visible_users_json::jsonb) OVER (
-                       PARTITION BY c.card_id ORDER BY c.last_output_seq DESC) AS newest_audience
-            FROM fin_ex_wb_task_human_card_t c WHERE c.task_id = #{taskId} AND c.step_id = #{stepId}
+                       PARTITION BY c.step_id,c.card_id ORDER BY c.last_output_seq DESC) AS newest_audience
+            FROM fin_ex_wb_task_human_card_t c JOIN targets r ON r.task_id=c.task_id AND r.step_id=c.step_id
         ), visible_cards AS (
-            SELECT c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.card_url,c.data_json,c.creation_date,
+            SELECT c.task_id,c.step_id,c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.card_url,c.data_json,c.creation_date,
                    c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.result_data_json, CASE
                 WHEN c.receipt_id IS NOT NULL THEN 'HANDLED'
                 WHEN c.action = 'REMOVE' THEN 'WITHDRAWN'
-                WHEN c.wait_event_id = #{currentWait,jdbcType=VARCHAR} AND c.last_output_seq = c.newest_seq
+                WHEN w.end_version IS NULL AND c.last_output_seq = c.newest_seq
+                    <if test="sessionId == null">AND c.wait_event_id = #{currentWait,jdbcType=VARCHAR}</if>
                     AND s.status = 'WAITING_HUMAN' AND s.removed_at IS NULL
                     AND t.status NOT IN ('TERMINATED','COMPLETED')
                     AND c.assignment_version=t.assignment_version AND s.executor_assignment_version=t.assignment_version
                     AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.executing_agents_json::jsonb) AS ex(actor)
                                 WHERE ex.actor -&gt;&gt; 'id' = c.agent_id)
-                    AND NOT EXISTS (SELECT 1 FROM step_events e WHERE e.task_version &gt; c.task_version
+                    AND NOT EXISTS (SELECT 1 FROM step_events e WHERE e.step_id=c.step_id AND e.task_version &gt; c.task_version
                                     AND e.item -&gt; 'executorsChanged' = 'true'::jsonb)
                     THEN 'PENDING'
                 ELSE 'CLOSED_UNCONFIRMED' END AS card_status
             FROM instances c JOIN fin_ex_wb_task_t t ON t.task_id=c.task_id
             JOIN fin_ex_wb_task_step_t s ON s.task_id=c.task_id AND s.step_id=c.step_id
-            JOIN boundaries w ON w.source_event_id=c.wait_event_id AND w.entered_wait=1 AND w.status='WAITING_HUMAN'
+            JOIN boundaries w ON w.step_id=c.step_id AND w.source_event_id=c.wait_event_id AND w.entered_wait=1 AND w.status='WAITING_HUMAN'
             WHERE (w.end_version IS NULL OR c.first_task_version &lt; w.end_version)
               AND (c.action &lt;&gt; 'REMOVE' OR c.task_version &gt;= w.task_version)
-              AND NOT EXISTS (SELECT 1 FROM instances replacement WHERE replacement.card_id=c.card_id
+              AND NOT EXISTS (SELECT 1 FROM instances replacement WHERE replacement.step_id=c.step_id AND replacement.card_id=c.card_id
                               AND replacement.first_output_seq &gt; c.last_output_seq
                               AND replacement.first_task_version &lt; w.task_version)
               AND NOT EXISTS (SELECT 1 FROM changes x WHERE x.task_version=w.task_version
@@ -199,7 +201,12 @@
               AND <include refid="visible"/> AND c.app_id=t.app_id
               AND c.audience @&gt; #{audience}::jsonb
               AND c.newest_audience @&gt; #{audience}::jsonb
-        ), history_page AS (
+        )
+    </sql>
+    <!-- 人工卡按真实等待轮次汇总。历史按受众过滤，只有待办另验执行授权；按首帧号分页。入参：tenant、user、taskId、stepId、audience、currentWait、beforeSeq、take。 -->
+    <select id="humanConfirmations" resultType="map">
+        WITH targets AS (SELECT CAST(#{taskId} AS VARCHAR) AS task_id, CAST(#{stepId} AS VARCHAR) AS step_id),
+        <include refid="visibleConfirmations"/>, history_page AS (
             SELECT <include refid="confirmationFields"/> FROM visible_cards WHERE card_status &lt;&gt; 'PENDING'
             <if test="beforeSeq != null">AND first_output_seq &lt; #{beforeSeq}</if>
             ORDER BY first_output_seq DESC LIMIT #{take}
@@ -209,6 +216,105 @@
         )
         SELECT <include refid="confirmationFields"/> FROM response ORDER BY first_output_seq DESC
     </select>
+    <!-- 只读取当前私聊对应的授权卡面。入参：tenant、user、sessionId、audience、ids（历史页）或完整投递键。 -->
+    <select id="answerCards" resultType="map">
+        WITH links AS (
+            SELECT m.task_id,m.step_id,m.wait_event_id,m.card_id,m.message_id,m.session_id,m.deliver_after
+            FROM fin_ex_wb_task_card_msg_t m JOIN fin_ex_wb_task_session_t b
+                ON b.task_id=m.task_id AND b.session_id=m.session_id
+            JOIN fin_ex_chat_session_t cs ON cs.id=b.session_id AND cs.tenant_id=b.tenant_id
+                AND cs.user_id=b.user_id AND cs.status &lt;&gt; 'DELETED'
+            WHERE b.session_id=#{sessionId} AND b.tenant_id=#{tenant} AND b.user_id=#{user}
+            <choose>
+                <when test="ids != null">
+                    AND m.message_id IN
+                    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+                </when>
+                <otherwise>
+                    AND m.task_id=#{task_id} AND m.step_id=#{step_id}
+                    AND m.wait_event_id=#{wait_event_id} AND m.card_id=#{card_id}
+                </otherwise>
+            </choose>
+        ), targets AS (SELECT DISTINCT task_id,step_id FROM links),
+        <include refid="visibleConfirmations"/>
+        SELECT l.message_id,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json
+        <if test="ids != null">
+            ,p.id AS part_id,p.part_order,p.created_at AS part_created_at,
+            CASE WHEN l.deliver_after IS NULL THEN p.payload_json ELSE NULL END AS answer_payload_json,
+            a.parent_message_id,a.node_order,a.tree_depth,a.sibling_index,a.channel,a.created_at
+        </if>
+        FROM links l JOIN visible_cards v ON l.task_id=v.task_id AND l.step_id=v.step_id
+            AND l.wait_event_id=v.wait_event_id AND l.card_id=v.card_id
+        <if test="ids != null">
+            JOIN fin_ex_chat_message_t a ON a.id=l.message_id AND a.session_id=l.session_id
+                AND a.tenant_id=#{tenant} AND a.user_id=#{user} AND a.role='assistant' AND a.run_id IS NULL
+            JOIN fin_ex_chat_message_part_t p ON p.message_id=a.id AND p.session_id=a.session_id
+                AND p.tenant_id=a.tenant_id AND p.user_id=a.user_id AND p.run_id IS NULL
+                AND p.part_type='CARD' AND p.source_type='workbench.human.reference'
+        </if>
+    </select>
+    <!-- 仅覆盖绑定私聊中无 Run 的待办 Part；失权时清空。入参：tenant_id、user_id、session_id、messageId、payloadJson。 -->
+    <update id="replaceAnswerPayload">
+        UPDATE fin_ex_chat_message_part_t SET payload_json=#{payloadJson,jdbcType=VARCHAR}
+        WHERE tenant_id=#{tenant_id} AND user_id=#{user_id} AND session_id=#{session_id}
+          AND message_id=#{messageId} AND run_id IS NULL AND part_type='CARD' AND source_type='workbench.human.reference'
+    </update>
+    <!-- 在任务写锁内找出缺少关联的私聊，不锁聊天会话。入参：taskId、stepId、waitEventId、cardId。 -->
+    <select id="answerSessions" resultType="string">
+        SELECT b.session_id
+        FROM fin_ex_wb_task_human_card_t c JOIN fin_ex_wb_task_t t ON c.task_id=t.task_id
+        JOIN fin_ex_wb_task_session_t b ON b.task_id=t.task_id AND b.tenant_id=t.tenant_id
+        WHERE c.task_id=#{taskId} AND c.step_id=#{stepId} AND c.wait_event_id=#{waitEventId} AND c.card_id=#{cardId}
+          AND c.action='UPSERT' AND c.receipt_id IS NULL AND t.deleted_at IS NULL
+          AND c.visible_users_json::jsonb @&gt; jsonb_build_array(b.user_id)
+          AND (b.user_id=t.owner_id OR EXISTS (SELECT 1 FROM fin_ex_wb_task_member_t a
+            WHERE a.task_id=t.task_id AND a.tenant_id=t.tenant_id AND a.user_id=b.user_id))
+          AND NOT EXISTS (SELECT 1 FROM fin_ex_wb_task_card_msg_t m WHERE m.task_id=c.task_id AND m.step_id=c.step_id
+            AND m.wait_event_id=c.wait_event_id AND m.card_id=c.card_id AND m.session_id=b.session_id)
+    </select>
+    <!-- 登记本次首次投递的绑定会话。入参：taskId、stepId、waitEventId、cardId、ids、now。 -->
+    <insert id="queueAnswers">
+        INSERT INTO fin_ex_wb_task_card_msg_t (task_id,step_id,wait_event_id,card_id,session_id,deliver_after,creation_date,last_update_date)
+        VALUES
+        <foreach collection="ids" item="id" separator=",">
+            (#{taskId},#{stepId},#{waitEventId},#{cardId},#{id},#{now},#{now},#{now})
+        </foreach>
+    </insert>
+    <!-- 旧受众也要收到失效提示；卡面本身始终按最新权限读取。入参：taskId、可选 stepId、cardId、now。 -->
+    <update id="refreshAnswers">
+        UPDATE fin_ex_wb_task_card_msg_t SET deliver_after=#{now},last_update_date=#{now}
+        WHERE task_id=#{taskId}
+        <if test="stepId != null">AND step_id=#{stepId}</if>
+        <if test="cardId != null">AND card_id=#{cardId}</if>
+    </update>
+    <!-- 不在此处加锁，按会话再关联行的顺序逐项认领。入参：now。 -->
+    <select id="dueAnswers" resultType="map">
+        SELECT m.task_id,m.step_id,m.wait_event_id,m.card_id,m.session_id,b.tenant_id,b.user_id
+        FROM fin_ex_wb_task_card_msg_t m LEFT JOIN fin_ex_wb_task_session_t b
+            ON b.session_id=m.session_id AND b.task_id=m.task_id
+        WHERE m.deliver_after &lt;= #{now}
+        ORDER BY m.deliver_after,m.creation_date,m.task_id,m.step_id,m.card_id,m.session_id LIMIT 64
+    </select>
+    <sql id="answerKey">
+        task_id=#{task_id} AND step_id=#{step_id} AND wait_event_id=#{wait_event_id}
+        AND card_id=#{card_id} AND session_id=#{session_id}
+    </sql>
+    <!-- 多实例投递前重新检查水位并锁定唯一关联。入参：完整关联键、now。 -->
+    <select id="lockAnswer" resultType="map">
+        SELECT task_id,message_id,view_hash FROM fin_ex_wb_task_card_msg_t
+        WHERE <include refid="answerKey"/> AND deliver_after &lt;= #{now} FOR UPDATE
+    </select>
+    <!-- 与回答在同一事务提交，不挪动旧回答位置。入参：关联键、messageId、viewHash、now。 -->
+    <update id="finishAnswer">
+        UPDATE fin_ex_wb_task_card_msg_t SET message_id=#{messageId,jdbcType=VARCHAR},
+            view_hash=#{viewHash,jdbcType=VARCHAR},deliver_after=NULL,last_update_date=#{now}
+        WHERE <include refid="answerKey"/>
+    </update>
+    <!-- 会话忙或投递异常时延后重试，不复活其他实例已处理的记录。入参：关联键、now、retryAt。 -->
+    <update id="deferAnswer">
+        UPDATE fin_ex_wb_task_card_msg_t SET deliver_after=#{retryAt},last_update_date=#{now}
+        WHERE <include refid="answerKey"/> AND deliver_after &lt;= #{now}
+    </update>
     <!-- 以开始时刻及操作 ID 为锚点读取本范围历史。入参：taskId、stepId、afterValue、afterId、take。 -->
     <select id="operations" resultType="map">
         <bind name="inlineCheckpoint" value="@com.huawei.it.ex.one.application.port.workbench.WorkbenchOutputWriter@INLINE_CARD_CHECKPOINT"/>

@@ -9,12 +9,14 @@ import com.huawei.it.ex.one.application.integration.notification.UserNotificatio
 import com.huawei.it.ex.one.application.service.chat.ChatStreamApplicationService;
 import com.huawei.it.ex.one.application.service.chat.StreamRecoveryRequiredException;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
+import com.huawei.it.ex.one.application.service.workbench.WorkbenchCardAnswers;
 import com.huawei.it.ex.one.common.error.SystemErrorCode;
 import com.huawei.it.ex.one.common.error.SystemErrorLogEntry;
 import com.huawei.it.ex.one.common.logging.AppLogger;
 import com.huawei.it.ex.one.common.logging.AppLoggerFactory;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatRun;
+import com.huawei.it.ex.one.domain.notification.UserNotification;
 import com.huawei.it.ex.one.domain.notification.UserNotificationRecipient;
 import com.huawei.it.ex.one.interfaces.chat.ChatEventTranslator;
 import com.huawei.it.ex.one.interfaces.chat.ChatTurnStreamTranslator;
@@ -35,7 +37,9 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * 前端 WebSocket 协议服务。
@@ -58,6 +62,12 @@ public class ChatWebSocketProtocolService {
     private final ObjectMapper objectMapper;
     private UserNotificationBus notificationBus;
     private WorkbenchTaskTopicSubscriptions workbenchTaskTopics;
+    private WorkbenchCardAnswers workbenchCardAnswers;
+
+    @Autowired(required = false)
+    void setWorkbenchCardAnswers(WorkbenchCardAnswers workbenchCardAnswers) {
+        this.workbenchCardAnswers = workbenchCardAnswers;
+    }
 
     @Autowired(required = false)
     void setWorkbenchTaskTopics(WorkbenchTaskTopicSubscriptions workbenchTaskTopics) { this.workbenchTaskTopics = workbenchTaskTopics; }
@@ -202,11 +212,7 @@ public class ChatWebSocketProtocolService {
                 try {
                     subscription.add(notificationBus.subscribe(
                                     new UserNotificationRecipient(user.tenantId(), user.ownerUserId()),
-                                    notification -> {
-                                        if (connectionRegistry.ownsUserNotifications(connectionId, subscription)) {
-                                            outbound.emit(ChatWebSocketEnvelopeDto.notification(notification));
-                                        }
-                                    })
+                                    notificationConsumer(connectionId, user, outbound, subscription))
                             .subscribe(subscription::registered, subscription::failed));
                 } catch (RuntimeException ex) {
                     subscription.failed(ex);
@@ -231,6 +237,38 @@ public class ChatWebSocketProtocolService {
             }
             return Mono.empty();
         });
+    }
+
+    private Consumer<UserNotification> notificationConsumer(String connectionId, UserContext user,
+            ChatWebSocketOutbound outbound, LocalWebSocketConnectionRegistry.NotificationSubscription subscription) {
+        Consumer<UserNotification> send = notification -> {
+            if (connectionRegistry.ownsUserNotifications(connectionId, subscription)) {
+                outbound.emit(ChatWebSocketEnvelopeDto.notification(notification));
+            }
+        };
+        if (workbenchCardAnswers == null) return send;
+        // Serialize card reads per connection off the Redis listener. Overflow falls back to an ID-only refresh.
+        Sinks.Many<UserNotification> cards = Sinks.many().unicast().onBackpressureBuffer(new ArrayBlockingQueue<>(64));
+        subscription.add(cards.asFlux()
+                .concatMap(hint -> Mono.fromCallable(() -> resolveCard(user, hint))
+                        .subscribeOn(Schedulers.boundedElastic()), 1)
+                .subscribe(send,
+                        failure -> log.warn("Workbench card push unavailable: {}", failure.getClass().getSimpleName())));
+        return hint -> {
+            if (!connectionRegistry.ownsUserNotifications(connectionId, subscription)) return;
+            if (!WorkbenchCardAnswers.UPDATED.equals(hint.type()) || cards.tryEmitNext(hint).isFailure()) {
+                send.accept(hint);
+            }
+        };
+    }
+
+    private UserNotification resolveCard(UserContext user, UserNotification hint) {
+        try {
+            return workbenchCardAnswers.notification(user, hint);
+        } catch (RuntimeException failure) {
+            log.warn("Workbench card push requires history refresh: {}", failure.getClass().getSimpleName());
+            return hint;
+        }
     }
 
     private Mono<Void> subscribe(String connectionId, UserContext user, ChatWebSocketOutbound outbound,

@@ -129,15 +129,21 @@ final class WorkbenchPlanChanges {
         if (batch.relaxedWorkflow() && statusChanged && ("COMPLETED".equals(next) || "SKIPPED".equals(next))) {
             interruptStepOperations(batch, id);
         }
+        boolean enteredWait = recordWait(batch, data, was, next, grantChanged);
+        row.put("step_version", batch.plan().revision(id, WorkbenchSnapshotFields.number(row, "step_version")));
+        row.put("last_update_date", batch.now());
+        store.saveStep(row);
+        return stepNotice(batch, kind, data, grantChanged, enteredWait);
+    }
+
+    private boolean recordWait(Batch batch, ObjectNode data, String was, String next, boolean grantChanged) {
+        String id = data.path("stepId").textValue();
         boolean wasWaiting = "WAITING_HUMAN".equals(was);
         boolean waiting = "WAITING_HUMAN".equals(next);
         if (!batch.plan().recordWaitChange(id, wasWaiting, waiting, grantChanged, data.has("humanConfirmations"))) {
             throw WorkbenchTaskJson.conflict("HUMAN_CONFIRMATIONS_AMBIGUOUS_WAIT");
         }
-        row.put("step_version", batch.plan().revision(id, WorkbenchSnapshotFields.number(row, "step_version")));
-        row.put("last_update_date", batch.now());
-        store.saveStep(row);
-        return stepNotice(batch, kind, data, grantChanged, waiting && !wasWaiting);
+        return waiting && !wasWaiting;
     }
 
     private void interruptStepOperations(Batch batch, String stepId) {
