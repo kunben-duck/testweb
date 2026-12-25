@@ -42,11 +42,15 @@ final class WorkbenchSnapshotFields {
         schedule(row, patch);
     }
 
+    static void patchSummary(Map<String, Object> row, JsonNode patch) {
+        nullableText(row, patch, "summary", "summary", 65536);
+    }
+
     static void patchStep(Map<String, Object> row, JsonNode patch) {
         text(row, patch, "title", "title", 100);
         nullableText(row, patch, "description", "description", 8192);
         nullableText(row, patch, "statusDescription", "status_description", 8192);
-        nullableText(row, patch, "summary", "summary", 65536);
+        patchSummary(row, patch);
         if (patch.has("groupId")) {
             row.put("group_id", patch.hasNonNull("groupId") ? WorkbenchTaskJson.id(patch, "groupId") : null);
         }

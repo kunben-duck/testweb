@@ -137,7 +137,8 @@ class WorkbenchDocumentationTest {
     void ledgerCursorsCountOnlyCommittedEventsAndRowImagesMatchTheDictionary() throws Exception {
         var book = sample();
         var tables = book.required("tables");
-        assertThat(tables.size()).isEqualTo(13);
+        assertThat(tables.size()).isEqualTo(14);
+        assertThat(tables.at("/fin_ex_wb_task_group_t/columns")).hasSize(8);
         assertThat(tables.at("/fin_ex_wb_task_t/columns").size()).isEqualTo(39);
         assertThat(tables.at("/fin_ex_wb_task_step_t/columns").size()).isEqualTo(22);
         var transactions = book.required("transactions");

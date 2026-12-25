@@ -76,7 +76,8 @@
         "sort_order",
         "removed_at",
         "creation_date",
-        "last_update_date"
+        "last_update_date",
+        "summary"
       ]
     },
     "fin_ex_wb_task_step_t": {
@@ -310,6 +311,28 @@
         "creation_date",
         "last_update_date",
         "card_url"
+      ]
+    },
+    "fin_ex_wb_task_card_msg_t": {
+      "label": "私聊待办回答",
+      "primaryKey": [
+        "task_id",
+        "step_id",
+        "wait_event_id",
+        "card_id",
+        "session_id"
+      ],
+      "columns": [
+        "task_id",
+        "step_id",
+        "wait_event_id",
+        "card_id",
+        "session_id",
+        "message_id",
+        "view_hash",
+        "deliver_after",
+        "creation_date",
+        "last_update_date"
       ]
     }
   },
@@ -971,7 +994,8 @@
             "sort_order": 1,
             "removed_at": null,
             "creation_date": "2026-11-30T01:03:00Z",
-            "last_update_date": "2026-11-30T01:03:00Z"
+            "last_update_date": "2026-11-30T01:03:00Z",
+            "summary": null
           }
         },
         {
@@ -4857,6 +4881,24 @@
           "type": "heartbeat"
         }
       ]
+    },
+    "groupSummary": {
+      "kind": "STATE_CHANGE",
+      "agentId": "tax-lead",
+      "assignmentVersion": "1",
+      "expectedTaskVersion": "134",
+      "eventId": "evt-tax-135",
+      "changes": [
+        {
+          "type": "group.upsert",
+          "data": {
+            "groupId": "tax-normal",
+            "title": "正常计税",
+            "sortOrder": 3,
+            "summary": "正常计税完成：6 个作业全部成功"
+          }
+        }
+      ]
     }
   },
   "alternativeAcks": {
@@ -4873,6 +4915,12 @@
     "heartbeat": {
       "lastAcceptedFrameNo": "1",
       "lastOutputSeq": "0"
+    },
+    "groupSummary": {
+      "eventId": "evt-tax-135",
+      "taskVersion": "135",
+      "assignmentVersion": "1",
+      "feedSeq": "181"
     }
   },
   "ws": [

@@ -2047,13 +2047,19 @@
                     "total"
                   ],
                   "additionalProperties": false
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 65536,
+                  "description": "主责 Agent 提供的分组整体摘要，独立于组内步骤摘要和完成进度。"
                 }
               },
               "required": [
                 "groupId",
                 "title",
-                "sortOrder",
-                "progress"
+                "sortOrder"
               ],
               "additionalProperties": false
             }

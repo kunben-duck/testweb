@@ -666,6 +666,26 @@
                     ]
                   }
                 },
+                "groupSummary": {
+                  "value": {
+                    "kind": "STATE_CHANGE",
+                    "agentId": "tax-lead",
+                    "assignmentVersion": "1",
+                    "expectedTaskVersion": "134",
+                    "eventId": "evt-tax-135",
+                    "changes": [
+                      {
+                        "type": "group.upsert",
+                        "data": {
+                          "groupId": "tax-normal",
+                          "title": "正常计税",
+                          "sortOrder": 3,
+                          "summary": "正常计税完成：6 个作业全部成功"
+                        }
+                      }
+                    ]
+                  }
+                },
                 "terminated": {
                   "value": {
                     "kind": "STATE_CHANGE",
@@ -996,6 +1016,14 @@
                     "value": {
                       "lastAcceptedFrameNo": "1",
                       "lastOutputSeq": "0"
+                    }
+                  },
+                  "groupSummary": {
+                    "value": {
+                      "eventId": "evt-tax-135",
+                      "taskVersion": "135",
+                      "assignmentVersion": "1",
+                      "feedSeq": "181"
                     }
                   }
                 }
@@ -2128,6 +2156,14 @@
                   "sortOrder": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "maxLength": 65536,
+                    "description": "主责 Agent 提供的分组整体摘要，独立于组内步骤摘要和完成进度。省略保留原值，显式 null 清空。",
+                    "nullable": true
                   }
                 },
                 "required": [

@@ -80,6 +80,43 @@ class WorkbenchMonthlyCloseAcceptanceTest {
     }
 
     @Test
+    void groupSummaryIsStoredPublishedAndPatchedIndependentlyOfSteps() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepareRunningStep(fixture);
+            var request = f.request("03").put("eventId", "evt_9b69898262524629").put("expectedTaskVersion", "2");
+            var data = request.putArray("changes").addObject().put("type", "group.upsert").putObject("data");
+            String id = "task_d30f68268d1a42c88555c88a03995d0a";
+            String summary = "正常计税完成：6 个作业全部成功";
+            data.put("groupId", id).put("title", "正常计税").put("sortOrder", 3).put("summary", summary);
+            var ack = ingress.sync(task, request);
+            assertThat(ingress.sync(task, request)).isEqualTo(ack);
+            assertThat(query.detail(ZHOU, task, null).at("/groups/1/summary").textValue()).isEqualTo(summary);
+            assertThat(f.jdbc.queryForObject("SELECT summary FROM fin_ex_wb_task_group_t WHERE task_id=? AND group_id=?",
+                    String.class, task, id)).isEqualTo(summary);
+            long first = ack.required("feedSeq").asLong();
+            var topic = new WorkbenchTaskLive.Topic(task, null);
+            StepVerifier.create(f.app.getBean(WorkbenchTaskLive.class).follow(ZHOU, topic, first - 1))
+                    .thenConsumeWhile(WorkbenchTaskLive.Delivery::idle)
+                    .assertNext(d -> assertThat(d.envelope().at("/details/event/changes/0/data")).isEqualTo(data))
+                    .thenCancel().verify(Duration.ofSeconds(10));
+
+            data.removeAll().put("groupId", id).put("title", "税款核对");
+            ingress.sync(task, request.put("eventId", "rename").put("expectedTaskVersion", "3"));
+            assertThat(query.detail(LIN, task, null).at("/groups/1/summary").textValue()).isEqualTo(summary);
+            data.removeAll().put("groupId", id).put("summary", "已复核");
+            ingress.sync(task, request.put("eventId", "revise").put("expectedTaskVersion", "4"));
+            var group = query.detail(LIN, task, null).at("/groups/1");
+            assertThat(group.path("title").textValue()).isEqualTo("税款核对");
+            assertThat(group.path("summary").textValue()).isEqualTo("已复核");
+            data.putNull("summary");
+            var clear = ingress.sync(task, request.put("eventId", "clear").put("expectedTaskVersion", "5"));
+            assertThat(query.detail(LIN, task, null).at("/groups/1").has("summary")).isFalse();
+            var replay = query.events(LIN, task, null, clear.required("feedSeq").asLong() - 1, 1);
+            assertThat(replay.at("/items/0/details/event/changes/0/data/summary").isNull()).isTrue();
+        }
+    }
+
+    @Test
     void oneWaitCallbackPublishesPrivateCardsAndTheirOutcomeThroughTheExistingStepApi() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var fixture = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepareRunningStep(fixture);

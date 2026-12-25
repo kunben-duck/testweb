@@ -120,7 +120,7 @@
     </select>
     <!-- 按计划顺序读取有效分组。入参：taskId。 -->
     <select id="groups" resultType="map">
-        SELECT group_id, title, sort_order FROM fin_ex_wb_task_group_t
+        SELECT group_id, title, sort_order, summary FROM fin_ex_wb_task_group_t
         WHERE task_id = #{taskId} AND removed_at IS NULL ORDER BY sort_order, group_id
     </select>
     <!-- 读取当前计划的步骤及各自的独立水位。入参：taskId。 -->

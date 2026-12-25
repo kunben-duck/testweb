@@ -57,7 +57,7 @@ final class WorkbenchPlanChanges {
     ObjectNode group(Batch batch, WorkbenchChangeKind kind, ObjectNode data) {
         batch.requireReporter(kind, null);
         boolean remove = kind == WorkbenchChangeKind.GROUP_REMOVED;
-        WorkbenchTaskJson.only(data, remove ? Set.of("groupId") : Set.of("groupId", "title", "sortOrder"));
+        WorkbenchTaskJson.only(data, remove ? Set.of("groupId") : Set.of("groupId", "title", "sortOrder", "summary"));
         var key = args("task_id", batch.taskId(), "group_id", WorkbenchTaskJson.id(data, "groupId"));
         var row = store.findGroup(key);
         if (row == null && remove) {
@@ -79,6 +79,7 @@ final class WorkbenchPlanChanges {
             if (data.has("sortOrder")) {
                 row.put("sort_order", WorkbenchSnapshotFields.order(data));
             }
+            WorkbenchSnapshotFields.patchSummary(row, data);
         }
         row.put("last_update_date", batch.now());
         store.saveGroup(row);

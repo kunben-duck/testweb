@@ -96,7 +96,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | task.updated | 只传修改项：任务名称、描述、标签、计划、扩展、owner/participants、执行方、状态等；从任务读取所属 appId，不必重传应用信息，不允许换应用或绕过交接修改主责 | 主责；只修改本租户内的任务成员 |
 | task.assigned | responsibleAgent:{id,name}；由当前主责指定新主责，单批只交接一次且为最后一项；返回新 assignmentVersion | 旧的当前主责 |
 | task.deleted | requestId 指向责任人先前确认的删除动作；必须已有责任人授权的删除意图，并已完成或终止；保留审计与原记录 | 主责；删除后普通读取不可见 |
-| group.upsert / group.removed | groupId，新增时 title、sortOrder；更新只传差异；删除只传 ID | 主责 |
+| group.upsert / group.removed | groupId，新增时必传 title、sortOrder，可传 summary；更新只传差异；删除只传 ID | 主责 |
 | step.upsert / step.removed | 新增必传 stepId、title、sortOrder、status；可带 description、groupId、执行方、计划等；移组/重排用已有 ID。补丁中的 description、statusDescription、summary、groupId、plannedStart、plannedEnd 均可显式 null 清空，缺失则不改。移除只传 stepId | 主责 |
 | step.updated | stepId 加 status/statusDescription/summary 等变化；进入或维持待人工时执行方可附 humanConfirmations，执行指派仅主责可更新 | 主责或该步当前执行方（仅业务状态/结果） |
 | step.card_handled | stepId、waitEventId、cardId、receiptId 关联一张已进入过等待轮次的卡。可附 handledBy、handledAt、resultSummary、resultData。该步有多张卡时逐张确认 | 当前指派代数内，该步骤明确列出的执行者 |
@@ -164,6 +164,20 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 ```
 
 只登记操作、检查点和批次回执，序号区间为 NULL，无 WS/SSE 事件。此操作仍须封口才允许步骤完成。若 Agent 在原批 ACK 不确定时把几批拼成新大批，将无法按原始幂等边界重取回执；应重发精确原批。单个缺号的修复不是重新提交整段历史。
+
+**分组整体摘要**（独立示例，不接入月结主线）。主责 Agent 可在新建或更新分组时传 `summary`，非空白字符串，最多 65,536 个 Unicode 码点。已有分组可只传 `groupId` 和 `summary`；省略摘要保持原值，显式传 `null` 清空。非文本、空白或超长摘要返回 400 `INVALID_summary`，整批不提交。分组摘要不修改步骤摘要、进度或任务状态，也不自动汇总。所有有权查看任务的成员都可见。
+
+```json
+{"kind":"STATE_CHANGE","agentId":"tax-lead","assignmentVersion":"1","expectedTaskVersion":"134","eventId":"evt-tax-135","changes":[{"type":"group.upsert","data":{"groupId":"tax-normal","title":"正常计税","sortOrder":3,"summary":"正常计税完成：6 个作业全部成功"}}]}
+```
+
+假设原任务版本为 134、任务流游标为 180，成功返回 200：
+
+```json
+{"eventId":"evt-tax-135","taskVersion":"135","assignmentVersion":"1","feedSeq":"181"}
+```
+
+详情 `groups[].summary` 只在有值时返回。任务 topic 的 `group.upsert` 增量保留本次提交的 `data.summary`，包括清空时的 `null`；仅改标题或顺序时不带摘要。无需订阅步骤过程。
 
 <a id="human-card-receipt"></a>
 ### 2.4 逐张登记人工办理回执
@@ -529,6 +543,30 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 
 事务 03 同时给新步骤上报标题和执行方，通知保留标题等公开 data 并标 refresh:true，但不标 executorsChanged。事务 10 的 status 与 statusDescription 混合上报：data 只含 status，仍须 refresh。类似地，task.updated 同时改变 title 和 participants 时，data 保留 title，顶层 refresh:true；成员名单只从授权快照读取。
 
+<a id="chat-card-answer"></a>
+### 同步到已绑定的会话
+
+不需要另调聊天接口、补发 SSE 或传入聊天消息 ID。步骤的 `humanConfirmations` 和
+`OUTPUT_FRAMES` 中的 `HUMAN` 卡共用同一条投递链路。发卡时已绑定、属于可见成员的私聊分别收到一条回答；
+没有绑定会话时只在工作台展示。提前发卡必须等到对应 `waitEventId` 的等待生效，不会把 SaaS 卡当作待办。
+
+同任务、同步骤、同轮等待内，修改卡面请保留 `cardId`，用新的事件号或下一批帧号报送完整卡面。
+办理成功仍用 `step.card_handled`，不要另发同内容的新卡。更新、办理、撤回和结束等待都刷新原回答；
+新一轮等待复用同一个卡号时是另一条回答。同步 ACK 表示工作台已提交，不代表用户已看到消息。
+
+**聊天卡面直接使用原始对象。** 例如待办 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，
+聊天回答的 `parts[].payload.diyCardScene` 就是该对象，不需要再包一层 `diyCardScene`。
+表单由卡片前端向业务产品提交，办理成功后由 Agent 回报，例如：
+
+```json
+{"kind":"STATE_CHANGE","eventId":"handled-review-17","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-review-1","cardId":"review-17","receiptId":"receipt-J17","resultSummary":"复核通过","resultData":{"approved":true}}}]}
+```
+
+办结后，原回答的 `payload.diyCardScene` 整体替换为 `{"approved":true}`，不会保留 `options` 或 `ref`。
+请在 `resultData` 中提供已办卡渲染需要的完整对象，不能只传差异。省略或传 `{}` 时聊天已办卡面为 `{}`。
+`resultSummary`、`workbenchStatus`、`canHandle` 与卡面同级，不写入自定义对象。
+这是会话历史的展示规则，工作台步骤历史接口仍按原规则展示原卡及合并结果。
+
 <a id="retraction"></a>
 ### 4.2 撤卡旁路：同一游标在实时与回读中的含义
 
@@ -685,7 +723,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 
 ### 5.3 fin_ex_wb_task_group_t · 分组
 
-规划批首次插入，修改排序或标题，移除时留时间戳；读计划排除移出行。
+规划批首次插入，可修改排序、标题或分组摘要，移除时留时间戳；读计划排除移出行。
 
 **键与读取索引**：PK (task_id,group_id)；FK task_id → 主表；索引 (task_id,sort_order,group_id)，同序号以 ID 排序。
 
@@ -698,6 +736,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 | `removed_at` | TIMESTAMPTZ | 是 | NULL | 移除提交时间 |
 | `creation_date` | TIMESTAMPTZ | 否 | 必供 | 服务端首次插入采样，更新不覆盖 |
 | `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 本行最后一次有效写入采样，无写入不刷新 |
+| `summary` | TEXT | 是 | NULL | 主责 Agent 通过 group.upsert 上报的分组整体摘要，详情返回 groups[].summary |
 
 **一行完整数据**（事务 [03](#tx03) 首次写入）：
 
@@ -709,7 +748,8 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
   "sort_order": 1,
   "removed_at": null,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "summary": null
 }
 ```
 
@@ -1178,6 +1218,8 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 | `card_url` | TEXT | 是 | NULL | 最近完整卡面的可选 HTTPS 渲染地址 |
 
 ### 5.14 fin_ex_wb_task_card_msg_t · 私聊待办回答
+
+**键与读取索引**：PK (task_id,step_id,wait_event_id,card_id,session_id)；按到期时间扫描，非空消息 ID 唯一。
 
 | 列 | 类型 | 可空 | 默认 | 来源与用途 |
 |---|---|---|---|---|
@@ -1837,7 +1879,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "sort_order": 1,
   "removed_at": null,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "summary": null
 }
 ```
 

@@ -102,6 +102,16 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     @Test
+    void groupSummaryUpgradeOnlyAddsANullableColumnAndItsInstallComment() throws Exception {
+        String column = "fin_ex_wb_task_group_t.summary";
+        String comment = statements(Files.readString(INSTALL)).stream()
+                .filter(sql -> sql.startsWith("COMMENT ON COLUMN " + column + " IS ")).findFirst().orElseThrow();
+        var upgrade = WORKBENCH_DB.resolve("incremental-20261225-workbench-group-summary.sql");
+        assertThat(statements(Files.readString(upgrade))).containsExactly("BEGIN",
+                "ALTER TABLE fin_ex_wb_task_group_t ADD COLUMN IF NOT EXISTS summary TEXT", comment, "COMMIT");
+    }
+
+    @Test
     void stepExecutionDetailsUpgradeOnlyAddsTheNullableColumnAndItsInstallComment() throws Exception {
         String column = "fin_ex_wb_task_step_t.execution_details_json";
         String comment = statements(Files.readString(INSTALL)).stream()
@@ -163,6 +173,7 @@ class WorkbenchTaskSchemaContractTest {
         tables.keySet().removeAll(CALENDAR_TABLES);
         assertThat(tables.keySet()).hasSize(14).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
+        assertThat(expected.get(WB + "_group_t")).hasSize(8).containsEntry("summary", "TEXT");
         assertThat(expected.get(WB + "_step_t")).hasSize(22)
                 .containsEntry("execution_details_json", "TEXT").containsEntry("result_url", "TEXT");
         assertThat(expected.get(WB + "_event_t")).hasSize(9);

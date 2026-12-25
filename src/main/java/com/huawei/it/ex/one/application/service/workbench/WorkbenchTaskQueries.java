@@ -131,7 +131,7 @@ public class WorkbenchTaskQueries {
         if (!steps.isEmpty()) t.putObject("progress").put("completed", done).put("total", steps.size());
         for (var g : db.groups(p)) {
             var group = groups.addObject().put("sortOrder", ((Number)g.get("sort_order")).intValue());
-            text(group, g, "group_id", "groupId", "title", "title");
+            text(group, g, "group_id", "groupId", "title", "title", "summary", "summary");
             int[] count = counted.get(g.get("group_id"));
             if (count != null) group.putObject("progress").put("completed", count[0]).put("total", count[1]);
         }

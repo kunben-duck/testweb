@@ -243,7 +243,7 @@ CHAT 建单成功且回执含 `referenceToken` 时，Agent 可在**对应 Run �
 | `task.updated` | 整单主责 | 至少一个字段。可改 `title, description, businessCode, tags, owner, participants, progressSummary, statusDescription, executingAgents, collaboratingAgents, recommendedSkills, taskContext, plannedStart, plannedEnd, agentExecutionStatus, extensions, status`。类型和用途见建单表；状态见下表。extensions 整个对象替换。不能改 appId、creator 或在此换主责。 |
 | `task.assigned` | 原主责 | 只传必填 `responsibleAgent` 身份对象；必须是本批最后一项。真正换人前不可有未结束操作。以 ACK 的新 assignmentVersion 继续；旧步骤执行者名单不会自动获得新代授权。 |
 | `task.deleted` | 当前主责 | 只传必填 `requestId`，指向责任人本人已明确确认的 DELETE 控制请求，非本批 eventId。必须单独成批，任务已完成或终止，确认仍在有效期（5 分钟）且任务版本、指派未变。是逻辑删除，不是终止。 |
-| `group.upsert` | 整单主责 | `groupId` 必填。新建还必填 `title`（非空白≤100）和 `sortOrder`（非负 32 位整数）；更新同一 ID，仅传要变的标题或顺序。分组没有独立状态。 |
+| `group.upsert` | 整单主责 | `groupId` 必填。新建还必填 `title`（非空白≤100）和 `sortOrder`（非负 32 位整数）；新建和更新可传 `summary`（非空白字符串，最多 65,536 个 Unicode 码点）。更新仅传要变的字段；省略 `summary` 保留，显式 `null` 清空。分组没有独立状态。 |
 | `group.removed` | 整单主责 | 只传必填 `groupId`。批结束时必须不再有未移除步骤归属该组；可在同批把步骤移走或合法移除，不会级联删除。 |
 | `step.upsert` | 整单主责 | `stepId` 必填。新步骤还必填 `title, sortOrder, status`；初始状态仅 PENDING 或 RUNNING。已有步骤按补丁更新，字段见下表。 |
 | `step.updated` | 主责；或本代明确指派的该步执行者 | `stepId` 必填，只修改已存在步骤。主责可改下表字段，执行者仅能传 `stepId/status/statusDescription/summary/executionDetails/resultUrl/humanConfirmations`，不能改组、排序或给自己授权。 |
@@ -781,7 +781,7 @@ HTTP 200：
   "assignmentVersion": "1",
   "expectedTaskVersion": "3",
   "changes": [
-    {"type":"group.upsert","data":{"groupId":"g2","title":"月结终审","sortOrder":5}}
+    {"type":"group.upsert","data":{"groupId":"g2","title":"月结终审","sortOrder":5,"summary":"账差复核结果已汇总"}}
   ]
 }
 ```

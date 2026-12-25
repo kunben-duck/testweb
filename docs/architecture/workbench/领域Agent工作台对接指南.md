@@ -139,7 +139,7 @@
 | `task.updated` | 主责 | 至少一项。可改 `title`、`description`、`businessCode`、`tags`、`owner`、`participants`、`executingAgents`、`collaboratingAgents`、`recommendedSkills`、`taskContext`、`plannedStart`、`plannedEnd`、`extensions`、`agentExecutionStatus`、`status`、`statusDescription`、`progressSummary`。 |
 | `task.assigned` | 当前主责 | 传新 `responsibleAgent` 命名对象，交接必须位于批尾。实际换人前须关闭开放操作，接任方使用回执中的新指派代数。 |
 | `task.deleted` | 当前主责 | 单独提交，只传 `requestId`，引用责任人已确认且有效的删除动作。任务须已完成或终止。 |
-| `group.upsert`、`group.removed` | 主责 | 新增传 `groupId`、`title`、`sortOrder`；修改传原 ID 和要调整的名称或排序；移除只传 ID，本批结束时组内须无有效步骤。 |
+| `group.upsert`、`group.removed` | 主责 | 新增传 `groupId`、`title`、`sortOrder`；可选 `summary`；修改传原 ID 和要调整的名称、排序或摘要；移除只传 ID，本批结束时组内须无有效步骤。 |
 | `step.upsert` | 主责 | 新建传 `stepId`、`title`、`sortOrder`、`status`，可附 `groupId`、执行者和计划时间。修改已有步骤时沿用原 ID。 |
 | `step.updated` | 主责或该步本代执行方 | 只更新已有步骤，必须传 `stepId`。执行方可上报状态、状态说明、摘要、完成明细、步骤结果页及人工待办。编辑计划或修改执行名单由主责负责。 |
 | `step.removed` | 主责 | 只传 `stepId`。可移除无操作历史的 PENDING 步骤，或已 COMPLETED、SKIPPED、TERMINATED 的步骤。 |
@@ -159,7 +159,9 @@
 | `resultUrl` | 可选字符串。严格模式在步骤首次从 RUNNING 转为 COMPLETED 时传入，联调模式也可在完成后补写或更正。地址指向该步骤的 SaaS 结果页，最多 2048 个字符。使用含有效主机名的绝对 HTTPS 地址，避免内嵌账号、口令、令牌或重定向参数。无需展示结果页时省略整个字段。 |
 | `humanConfirmations` | 只用于 `step.updated`。严格模式从 RUNNING 进入 WAITING_HUMAN 时可随状态发卡；联调模式已有非终态步骤可直接进入等待并发卡。两种模式均可在当前有效等待轮内补卡或更新未办卡。 |
 
-**分组进展。** 分组只有标识、名称与排序。前端进度由未移除的组内步骤计算：`progress.completed` 为 COMPLETED 的步数，`progress.total` 为有效步骤总数，SKIPPED 计入分母。空组省略 `progress`。
+**分组摘要。** 主责 Agent 可通过 `group.upsert.data.summary` 写入整组总结，非空白字符串，最多 65,536 个 Unicode 码点。新建可选，更新省略则保留，传 `null` 清空。空白、非字符串或超限返回 400 `INVALID_summary`。内容对所有有权查看任务的成员可见，不替代步骤摘要。
+
+**分组进展。** 分组没有独立状态。前端进度由未移除的组内步骤计算：`progress.completed` 为 COMPLETED 的步数，`progress.total` 为有效步骤总数，SKIPPED 计入分母。空组省略 `progress`。
 
 ### 任务与步骤的状态迁移
 
@@ -337,7 +339,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 
 ### E　修改分组元数据
 
-继续使用 `group.upsert` 修改已有分组的名称与排序。
+继续使用 `group.upsert` 修改已有分组的名称、排序和整体摘要。只更新摘要时，`data` 只需传 `groupId` 和 `summary`。
 
 ```json
 {
@@ -349,7 +351,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
   "changes": [
     {
       "type": "group.upsert",
-      "data": {"groupId": "g-recon", "title": "收款差异复核", "sortOrder": 2}
+      "data": {"groupId": "g-recon", "title": "收款差异复核", "sortOrder": 2, "summary": "已收集差异凭证，等待逐笔复核。"}
     }
   ]
 }
@@ -368,7 +370,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 
 ### F　提交分组状态，验证字段校验
 
-本例用于验证错误处理。分组只接受标识、标题和排序。服务拒绝含 `status` 的修改，下一笔 G 仍使用任务版本 `"5"`。
+本例用于验证错误处理。分组可提交标题、排序和摘要，但没有独立状态。服务拒绝含 `status` 的修改，下一笔 G 仍使用任务版本 `"5"`。
 
 ```json
 {
@@ -999,7 +1001,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 上报动作 | 触发条件、错误与处理 |
 | --- | --- |
 | 改任务字段或计划时间 | `task.updated.data` 为空返回 400 `INVALID_task.updated`。额外字段返回 400 `INVALID_<字段名>`。任务和步骤计划时间按北京时间精确到分钟；格式或日期无效返回 400 `INVALID_PLAN_TIME`。更新单个端点也会与已保存的另一端比较，开始晚于结束返回 400 `INVALID_PLAN_INTERVAL`。 |
-| 建组、建步骤、移组 | 由主责执行。新组须传 `groupId`、`title`、`sortOrder`。新步骤须传 `stepId`、`title`、`sortOrder`、`status`，`groupId` 可选。缺少必填值按字段返回 400；排序须为非负 32 位整数。分组只接受 ID、标题和排序，传入 `status` 返回 400 `INVALID_status`。指定的目标组须先存在且有效，或先在同批内建组；否则返回 404 `TASK_RESOURCE_NOT_FOUND`。`groupId: null` 可解除分组。 |
+| 建组、建步骤、移组 | 由主责执行。新组须传 `groupId`、`title`、`sortOrder`。新步骤须传 `stepId`、`title`、`sortOrder`、`status`，`groupId` 可选。缺少必填值按字段返回 400；排序须为非负 32 位整数。分组还可提交可选 `summary`，传入 `status` 返回 400 `INVALID_status`。指定的目标组须先存在且有效，或先在同批内建组；否则返回 404 `TASK_RESOURCE_NOT_FOUND`。`groupId: null` 可解除分组。 |
 | 改步骤执行名单 | 由主责通过 `executingAgents` 指派。有效执行授权发生变化且该步仍有开放操作时，返回 `409 STEP_HAS_OPEN_OPERATIONS`。先结束开放操作，再提交新名单。普通执行方允许上报的字段见第 6.2 节。 |
 | 移除计划项 | 组、步骤移除只传相应 ID。批结束时组内仍有未移除步骤，返回 409 `GROUP_NOT_EMPTY`；先移组或移除步骤。只能移除无操作历史的 `PENDING` 步骤，或已 `COMPLETED/SKIPPED/TERMINATED` 的步骤，否则返回 409 `STEP_IN_USE`。已移除项再被修改或复用返回 409 `PLAN_ITEM_REMOVED`，新项使用新 ID。 |
 | 交接主责 | `task.assigned` 只接收 `responsibleAgent`，且须位于批尾，否则返回 400 `INVALID_HANDOFF_MUST_BE_LAST`。实际变更主责时，任务内仍有开放操作会返回 409 `HANDOFF_HAS_OPEN_OPERATIONS`。结束操作后交接，新主责如需由原执行者继续推进，可按回执中的新代数重新指派。 |

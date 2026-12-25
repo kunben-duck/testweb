@@ -638,6 +638,22 @@
 3. 撤权可能收到 `{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_invoice","unavailable":true}}}`。立即清除旧卡面和入口，历史中不可见的 Part 也不渲染。分享、分支副本和运营代查不取得私人表单。
 4. 若通知只有两个 ID，调用 `GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_invoice&limit=1` 补读。断线或重新打开会话时按 `GET /v1/chat/sessions/session_zhou/messages?limit=50` 正常加载当前路径。以授权后的历史为准，不依赖通知补发或 Run Resume。
 
+### 3.2 分组整体摘要
+
+从 `GET /v1/chat/tasks/{taskId}` 的 `groups[].summary` 读取主责 Agent 上报的摘要。它与 `steps[].summary`、任务的 `progressSummary` 相互独立，不参与进度计算。举例，正常计税分组的详情对象为：
+
+```json
+{"groupId":"tax-normal","title":"正常计税","sortOrder":3,"progress":{"completed":6,"total":6},"summary":"正常计税完成：6 个作业全部成功"}
+```
+
+只订阅任务 topic 就能收到分组变化。仅更新摘要时，任务事件示例：
+
+```json
+{"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef","offset":"181","details":{"event":{"kind":"STATE_CHANGE","taskVersion":"135","changes":[{"type":"group.upsert","objectId":"tax-normal","data":{"groupId":"tax-normal","summary":"正常计税完成：6 个作业全部成功"}}]}}}
+```
+
+完整详情未返回摘要表示该组暂无摘要。增量事件按分组 ID 合并：`summary` 为字符串时整体替换，显式 `null` 时清空，字段缺失则保留当前摘要。断线补读和 SSE 使用相同规则。
+
 ## 4. 在线看变化，断线后接着看
 
 **游标按用途收存。** 前端以登录用户和完整 topic 分开保存十进制字符串，不转 JS `Number` 丢精度（需比较时用 `BigInt`，不要按字典序比较）。

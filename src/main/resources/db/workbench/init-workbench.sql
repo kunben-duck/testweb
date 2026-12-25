@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS fin_ex_wb_task_group_t (
     removed_at TIMESTAMPTZ,
     creation_date TIMESTAMPTZ NOT NULL,
     last_update_date TIMESTAMPTZ NOT NULL,
+    summary TEXT,
     CONSTRAINT wb_group_pk PRIMARY KEY (task_id, group_id),
     CONSTRAINT wb_group_fk_task FOREIGN KEY (task_id) REFERENCES fin_ex_wb_task_t (task_id)
 );
@@ -456,6 +457,7 @@ COMMENT ON COLUMN fin_ex_wb_task_group_t.sort_order IS '展示顺序';
 COMMENT ON COLUMN fin_ex_wb_task_group_t.removed_at IS '移除提交时间';
 COMMENT ON COLUMN fin_ex_wb_task_group_t.creation_date IS '服务端首次插入采样，更新不覆盖';
 COMMENT ON COLUMN fin_ex_wb_task_group_t.last_update_date IS '本行最后一次有效写入采样，无写入不刷新';
+COMMENT ON COLUMN fin_ex_wb_task_group_t.summary IS '主责 Agent 上报的分组整体摘要，独立于组内步骤摘要和进度';
 
 COMMENT ON TABLE fin_ex_wb_task_step_t IS '步骤';
 COMMENT ON COLUMN fin_ex_wb_task_step_t.task_id IS '所属任务';

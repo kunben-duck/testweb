@@ -9,7 +9,7 @@ export const sections = Object.fromEntries(anchors.map((m, i) =>
   [m[1], design.slice(m.index + m[0].length, anchors[i + 1]?.index).trim()]));
 export const blocks = s => [...s.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map(m => JSON.parse(m[1]));
 
-const [remove, removeAck, move, moveAck, heartbeat, heartbeatAck] = blocks(sections.write);
+const [remove, removeAck, move, moveAck, heartbeat, heartbeatAck, groupSummary, groupSummaryAck] = blocks(sections.write);
 
 function transaction(id) {
   const source = sections['tx' + id];
@@ -41,7 +41,8 @@ const tableSections = [...sections.tables.matchAll(/^### 5\.\d+ (\w+) · ([^\n]+
 const tables = Object.fromEntries(tableSections.map(([, name, label, body]) =>
   [name, { label, primaryKey:body.match(/：PK ([^；]+)/)[1].replace(/[() ]/g,'').split(','),
     columns: [...body.matchAll(/^\| `(\w+)` \|/gm)].map(m => m[1]) }]));
-assert.equal(Object.keys(tables).length, 13);
+assert.equal(Object.keys(tables).length, 14);
+assert.equal(tables.fin_ex_wb_task_group_t.columns.length, 8);
 assert.equal(tables.fin_ex_wb_task_t.columns.length, 39);
 assert.equal(tables.fin_ex_wb_task_step_t.columns.length, 22);
 const rows = new Map();
@@ -85,8 +86,8 @@ assert.ok(list.items && detail.groups && taskProcess.scope === 'TASK' && stepPro
   && events.hasMore === false && logs.items && open.requestId && session.sessionId && sessions.items && question.message && run.runId);
 export const reads = { list, detail, taskProcess, stepProcess, completedStepProcess, stepProcessWithResult, events, logs, open, session, sessions, question, run };
 
-export const alternatives = { remove, move, heartbeat };
-export const alternativeAcks = { remove:removeAck, move:moveAck, heartbeat:heartbeatAck };
+export const alternatives = { remove, move, heartbeat, groupSummary };
+export const alternativeAcks = { remove:removeAck, move:moveAck, heartbeat:heartbeatAck, groupSummary:groupSummaryAck };
 export const live = blocks(sections.live);
 export const sample = { description: '月结账差 1,200 元；目标契约推演，非数据库实测。数据库序号为数字，工作台公开水位为十进制字符串。',
   tables, transactions: tx.slice(0, 16), chatBranch: tx.slice(16), reads, executorPage, alternatives, alternativeAcks, ws: live,

@@ -25,7 +25,7 @@
 | [14](workbench-task-redesign.md#tx14) | B 报告 s2 完成；全部步骤已完成但整单仍 RUNNING | V7 / F9 | 7 | 4 |
 | [15](workbench-task-redesign.md#tx15) | B 单独上报整单完成 | V8 / F10 | 7 | 3 |
 
-下列为月结主线的入参、回执、可见事件及 13 表账本。示例采用原有步骤状态回调，逐卡办理记录另见[回执协议](workbench-task-redesign.md#human-card-receipt)。[JSON](monthly-close-example.json) 和[离线 HTML](agent-task-dataflow.html)使用同一账本。
+下列为月结主线的入参、回执、可见事件及本例涉及的 13 张表。收卡时尚无绑定会话，因此不写私聊待办关联表。示例采用原有步骤状态回调，逐卡办理记录另见[回执协议](workbench-task-redesign.md#human-card-receipt)。[JSON](monthly-close-example.json) 和[离线 HTML](agent-task-dataflow.html)使用同一账本。
 
 ### 00 · 产品接入：登记语义字典
 
@@ -532,7 +532,8 @@ Agent 明确填写 11 月 30 日北京时间 00:00 开始、23:59 截止。数�
   "sort_order": 1,
   "removed_at": null,
   "creation_date": "2026-11-30T01:03:00Z",
-  "last_update_date": "2026-11-30T01:03:00Z"
+  "last_update_date": "2026-11-30T01:03:00Z",
+  "summary": null
 }
 ```
 

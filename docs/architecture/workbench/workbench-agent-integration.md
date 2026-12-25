@@ -58,7 +58,7 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 | task.updated | 只传修改项：任务名称、描述、标签、计划、扩展、owner/participants、执行方、状态等；从任务读取所属 appId，不必重传应用信息，不允许换应用或绕过交接修改主责 | 主责；只修改本租户内的任务成员 |
 | task.assigned | responsibleAgent:{id,name}；由当前主责指定新主责，单批只交接一次且为最后一项；返回新 assignmentVersion | 旧的当前主责 |
 | task.deleted | requestId 指向责任人先前确认的删除动作；必须已有责任人授权的删除意图，并已完成或终止；保留审计与原记录 | 主责；删除后普通读取不可见 |
-| group.upsert / group.removed | groupId，新增时 title、sortOrder；更新只传差异；删除只传 ID | 主责 |
+| group.upsert / group.removed | groupId，新增时必传 title、sortOrder，可传 summary；更新只传差异；删除只传 ID | 主责 |
 | step.upsert / step.removed | 新增必传 stepId、title、sortOrder、status；可带 description、groupId、执行方、计划等；移组/重排用已有 ID。补丁中的 description、statusDescription、summary、groupId、plannedStart、plannedEnd 均可显式 null 清空，缺失则不改。移除只传 stepId | 主责 |
 | step.updated | stepId 加 status/statusDescription/summary 等变化；进入或维持待人工时执行方可附 humanConfirmations，执行指派仅主责可更新 | 主责或该步当前执行方（仅业务状态/结果） |
 | step.card_handled | stepId、waitEventId、cardId、receiptId 关联一张已进入过等待轮次的卡。可附 handledBy、handledAt、resultSummary、resultData。该步有多张卡时逐张确认 | 当前指派代数内，该步骤明确列出的执行者 |
@@ -126,6 +126,20 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 ```
 
 只登记操作、检查点和批次回执，序号区间为 NULL，无 WS/SSE 事件。此操作仍须封口才允许步骤完成。若 Agent 在原批 ACK 不确定时把几批拼成新大批，将无法按原始幂等边界重取回执；应重发精确原批。单个缺号的修复不是重新提交整段历史。
+
+**分组整体摘要**（独立示例，不接入月结主线）。主责 Agent 可在新建或更新分组时传 `summary`，非空白字符串，最多 65,536 个 Unicode 码点。已有分组可只传 `groupId` 和 `summary`；省略摘要保持原值，显式传 `null` 清空。非文本、空白或超长摘要返回 400 `INVALID_summary`，整批不提交。分组摘要不修改步骤摘要、进度或任务状态，也不自动汇总。所有有权查看任务的成员都可见。
+
+```json
+{"kind":"STATE_CHANGE","agentId":"tax-lead","assignmentVersion":"1","expectedTaskVersion":"134","eventId":"evt-tax-135","changes":[{"type":"group.upsert","data":{"groupId":"tax-normal","title":"正常计税","sortOrder":3,"summary":"正常计税完成：6 个作业全部成功"}}]}
+```
+
+假设原任务版本为 134、任务流游标为 180，成功返回 200：
+
+```json
+{"eventId":"evt-tax-135","taskVersion":"135","assignmentVersion":"1","feedSeq":"181"}
+```
+
+详情 `groups[].summary` 只在有值时返回。任务 topic 的 `group.upsert` 增量保留本次提交的 `data.summary`，包括清空时的 `null`；仅改标题或顺序时不带摘要。无需订阅步骤过程。
 
 ### 2.4 逐张登记人工办理回执
 

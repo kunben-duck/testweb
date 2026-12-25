@@ -255,21 +255,21 @@
 
     <!-- 读取包含移除标记的分组。入参：task_id、group_id。 -->
     <select id="findGroup" resultType="map">
-        SELECT task_id, group_id, title, sort_order, removed_at,
+        SELECT task_id, group_id, title, sort_order, summary, removed_at,
             creation_date, last_update_date
         FROM fin_ex_wb_task_group_t WHERE task_id=#{task_id} AND group_id=#{group_id}
     </select>
 
-    <!-- 修改分组或记录移除，不变更步骤历史。入参：task_id、group_id、title、sort_order、removed_at、creation_date、last_update_date。 -->
+    <!-- 修改分组或记录移除，不变更步骤历史。入参：task_id、group_id、title、sort_order、summary、removed_at、creation_date、last_update_date。 -->
     <insert id="saveGroup">
         INSERT INTO fin_ex_wb_task_group_t (
-            task_id, group_id, title, sort_order, removed_at,
+            task_id, group_id, title, sort_order, summary, removed_at,
             creation_date, last_update_date)
         VALUES (
-            #{task_id}, #{group_id}, #{title}, #{sort_order}, #{removed_at},
+            #{task_id}, #{group_id}, #{title}, #{sort_order}, #{summary,jdbcType=VARCHAR}, #{removed_at},
             #{creation_date}, #{last_update_date})
-        ON DUPLICATE KEY UPDATE title = EXCLUDED.title, sort_order = EXCLUDED.sort_order, removed_at = EXCLUDED.removed_at,
-            last_update_date = EXCLUDED.last_update_date
+        ON DUPLICATE KEY UPDATE title = EXCLUDED.title, sort_order = EXCLUDED.sort_order,
+            summary = EXCLUDED.summary, removed_at = EXCLUDED.removed_at, last_update_date = EXCLUDED.last_update_date
     </insert>
 
     <!-- 检查最终计划中分组是否仍含活动步骤。入参：task_id、group_id。 -->

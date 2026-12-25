@@ -366,6 +366,31 @@ class WorkbenchTaskWorkflowTest {
     }
 
     @Test
+    void groupSummaryUsesStepTextLimitsAndIsNotAcceptedByRemoval() {
+        String id = create.create(createBody()).response().path("taskId").textValue();
+        var request = batch("tax", "1", """
+                [{"type":"group.upsert","data":{"groupId":"tax","title":"正常计税","sortOrder":3}}]
+                """);
+        var data = (ObjectNode) request.at("/changes/0/data");
+        data.put("summary", 123);
+        assertFault(400, "INVALID_summary", () -> sync.sync(id, request));
+        for (String invalid : List.of("  ", "计".repeat(65537))) {
+            data.put("summary", invalid);
+            assertFault(400, "INVALID_summary", () -> sync.sync(id, request));
+        }
+        verify(store, never()).saveGroup(any());
+        String limit = "计".repeat(65535) + "𠮷";
+        data.put("summary", limit);
+        sync.sync(id, request);
+        assertThat(json.parse((String) events.get("tax").get("changes_json")).at("/0/data/summary").textValue())
+                .isEqualTo(limit);
+        var remove = batch("delete", "2", """
+                [{"type":"group.removed","data":{"groupId":"tax","summary":null}}]
+                """);
+        assertFault(400, "INVALID_summary", () -> sync.sync(id, remove));
+    }
+
+    @Test
     void aTaskTransitionToEitherTerminalStateMustCloseItsBatch() {
         var id = create.create(createBody()).response().path("taskId").textValue();
         sync.sync(id, batch("start", "1", "[{\"type\":\"task.updated\",\"data\":{\"status\":\"RUNNING\"}}]"));

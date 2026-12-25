@@ -14,6 +14,8 @@ const ref = name => ({ $ref: '#/components/schemas/' + name });
 const enums = (...values) => ({ ...str, enum: values });
 const one = (...schemas) => ({ oneOf: schemas });
 const nullable = schema => ({ ...schema, nullable: true });
+const groupSummary = {...text, pattern:'\\S', maxLength:65536,
+  description:'主责 Agent 提供的分组整体摘要，独立于组内步骤摘要和完成进度。'};
 const named = obj({ id, name:text }), display = obj({ name:text }), creator = obj({ type: enums('PRODUCT','USER'), id, name:text });
 const taskStatus = enums('PENDING','RUNNING','WAITING_HUMAN','PAUSED','FAILED','COMPLETED','TERMINATED');
 const stepStatus = enums(...taskStatus.enum, 'SKIPPED');
@@ -101,7 +103,9 @@ const schema = {
     ['taskId','status','taskVersion','assignmentVersion','feedSeq']),
   Change: {allOf:[ref('RelaxedChange'), {properties:{data:{...strictInlineAudience,anyOf:[noCompletionFields,{...completedStatus,required:['status']}]}}}]},
   RelaxedChange: one(change('task.updated', { ...obj(edit, []), minProperties:1 }), change('task.assigned',obj({responsibleAgent:named})),
-    change('task.deleted',obj({requestId:id})), change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer},['groupId'])),
+    change('task.deleted',obj({requestId:id})),
+    change('group.upsert',obj({groupId:id,title:stepTitle,sortOrder:integer,
+      summary:nullable({...groupSummary,description:groupSummary.description+'省略保留原值，显式 null 清空。'})},['groupId'])),
     change('group.removed',obj({groupId:id})),
     change('step.upsert',{...obj(stepPatch,['stepId']),...effectiveCompletion}),
     change('step.updated',{...obj({...stepPatch, humanConfirmations:{...nonempty(inlineConfirmation),
@@ -133,7 +137,8 @@ const schema = {
     recommendedSkills:arr(display), tags:arr(str), extensions:dict, description:str, statusDescription:str, progressSummary:str,
     businessCode:str, ...plan, remainingSeconds:integer, startedAt:date, finishedAt:date, elapsedSeconds:integer,
     taskVersion:positive, assignmentVersion:positive, feedSeq:positive,lastTaskOutputSeq:seq,
-    groups:arr(obj({groupId:id,title:stepTitle,sortOrder:integer,progress})), steps:arr(ref('Step')),
+    groups:arr(obj({groupId:id,title:stepTitle,sortOrder:integer,progress,summary:groupSummary},
+      ['groupId','title','sortOrder'])), steps:arr(ref('Step')),
     currentStepIds:arr(id), allowedActions:arr(action), taskProcess:ref('TaskProcess')},
     [...Object.keys(publicTask),'taskVersion','assignmentVersion','feedSeq','lastTaskOutputSeq','groups','steps','currentStepIds','allowedActions']),
   Step:obj({stepId:id,groupId:nullable(id),title:stepTitle,description:nullable(str),sortOrder:integer,...wait,lastOutputSeq:seq,summary:nullable(str),
