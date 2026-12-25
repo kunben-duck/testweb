@@ -38,12 +38,12 @@ class WorkbenchTaskWorkflowTest {
     private final WorkbenchTaskJson json = new WorkbenchTaskJson(new ObjectMapper());
     private final WorkbenchTaskSignals signals = mock(WorkbenchTaskSignals.class);
     private final WorkbenchTaskLedger ledger = new WorkbenchTaskLedger(store, signals, json);
-    private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store,json);
+    private final WorkbenchProperties properties = new WorkbenchProperties();
+    private final WorkbenchTaskExtensions extensions = new WorkbenchTaskExtensions(store, json, properties);
     private final WorkbenchTaskAccess access = mock(WorkbenchTaskAccess.class);
     private final UserNotificationPublisher notifications = mock(UserNotificationPublisher.class);
     private final WorkbenchTaskCreation create = new WorkbenchTaskCreation(store, access, extensions, ledger, json,
             notifications);
-    private final WorkbenchProperties properties = new WorkbenchProperties();
     private final WorkbenchTaskStateChanges sync = new WorkbenchTaskStateChanges(store, ledger, extensions,
             new WorkbenchPlanChanges(store, json), json, mock(WorkbenchTaskOutputs.class), properties);
     private Map<String,Object> snapshot;
@@ -224,6 +224,48 @@ class WorkbenchTaskWorkflowTest {
 
         assertThat(sync.sync(id, update).required("taskVersion").textValue()).isEqualTo("3");
         assertThat(snapshot).containsEntry("status", "RUNNING");
+    }
+
+    @Test
+    void relaxedExtensionsWithoutDictionaryKeepShapeLimitsAndSkipIndexWrites() {
+        when(store.schema(any())).thenReturn(null);
+        var body = createBody().put("tenantId", TENANT);
+        var values = body.putObject("extensions").put("company_code", "0021");
+        assertFault(400, "INVALID_SCHEMA_REQUIRED", () -> create.create(body));
+        properties.setRelaxedWorkflowValidation(true);
+        assertFault(400, "INVALID_extensions", () -> create.create(createBody().put("extensions", "invalid")));
+        String id = create.create(body).response().required("taskId").asText();
+        assertThat(snapshot.get("extensions_json")).isEqualTo(values.toString());
+        var update = batch("fields", "1", """
+                [{"type":"task.updated","data":{"extensions":{}}}]
+                """);
+        var fields = update.withObject("/changes/0/data/extensions");
+        for (int i = 0; i < 65; i++) fields.put("field" + i, i);
+        assertFault(400, "INVALID_extensions", () -> sync.sync(id, update));
+        fields.remove("field64");
+        sync.sync(id, update);
+        assertThat(snapshot.get("extensions_json")).isEqualTo(fields.toString());
+        verify(store, never()).pinTaskSchema(any());
+        verify(store, never()).indexValue(any());
+        verify(store, never()).clearValues(any());
+    }
+
+    @Test
+    void relaxedModeStillValidatesRegisteredFieldsAndFailsIfThePinnedVersionIsMissing() {
+        properties.setRelaxedWorkflowValidation(true);
+        var body = createBody();
+        body.putObject("extensions").put("currency", "USD");
+        assertFault(400, "INVALID_UNREGISTERED_FIELD", () -> create.create(body));
+        when(store.schema(any())).thenReturn(Map.of("schema_version", "1",
+                "definition_json", "{\"currency\":{\"type\":\"TEXT\"}}"));
+        String id = create.create(body).response().required("taskId").asText();
+        assertThat(snapshot).containsEntry("schema_version", "1");
+        verify(store).indexValue(any());
+        when(store.schema(any())).thenReturn(null);
+        var update = batch("new-currency", "1", """
+                [{"type":"task.updated","data":{"extensions":{"currency":"EUR"}}}]
+                """);
+        assertFault(400, "INVALID_SCHEMA_REQUIRED", () -> sync.sync(id, update));
     }
 
     @Test

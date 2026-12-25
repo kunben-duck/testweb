@@ -7,6 +7,7 @@ package com.huawei.it.ex.one.application.service.workbench;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -120,6 +121,46 @@ class WorkbenchTenantIsolationDatabaseTest {
             assertThatThrownBy(() -> queries.detail(westOwner, eastId, null)).hasMessage("TASK_RESOURCE_NOT_FOUND");
             assertThatThrownBy(() -> ingress.sync(westId, f.request("02").put("tenantId", "east")))
                     .isInstanceOfSatisfying(WorkbenchTaskFault.class, e -> assertThat(e.status()).isEqualTo(400));
+        }
+    }
+
+    @Test
+    void relaxedChatStoresUnindexedExtensionsUntilTheTenantPublishesItsOwnDictionary() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            var create = f.app.getBean(WorkbenchTaskCreation.class);
+            var ingress = f.app.getBean(WorkbenchTaskIngress.class);
+            var queries = f.app.getBean(WorkbenchTaskQueries.class);
+            var owner = new UserContext("east", "u-lin", "Lin");
+            register(f, "west", "unregistered", "9");
+            f.jdbc.update("INSERT INTO fin_ex_chat_session_t VALUES ('session_vat','east','u-lin','ACTIVE')");
+            var request = unregisteredRequest(f, "east").put("channel", "CHAT").put("sessionId", "session_vat");
+            request.remove(List.of("owner", "creator"));
+            var original = request.putObject("extensions").put("company_code", "0021")
+                    .put("tax_period", "2027-03").put("tax_scenario", "VAT");
+            assertThatThrownBy(() -> create.create(request)).hasMessage("INVALID_SCHEMA_REQUIRED");
+
+            f.app.getBean(WorkbenchProperties.class).setRelaxedWorkflowValidation(true);
+            var ack = create.create(request);
+            String task = ack.response().required("taskId").asText();
+            assertThat(create.create(request).created()).isFalse();
+            assertThat(queries.detail(owner, task, null).required("extensions")).isEqualTo(original);
+            var update = f.request("03").put("eventId", "change-period");
+            var data = update.putArray("changes").addObject().put("type", "task.updated").putObject("data");
+            var fields = data.putObject("extensions").put("tax_period", "2027-04");
+            assertThat(ingress.sync(task, update).required("taskVersion").asText()).isEqualTo("2");
+            assertThat(queries.detail(owner, task, null).required("extensions")).isEqualTo(fields);
+            assertThat(f.jdbc.queryForObject("SELECT schema_version FROM fin_ex_wb_task_t WHERE task_id=?", String.class, task)).isNull();
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_wb_task_ext_value_t WHERE task_id=?", Integer.class, task)).isZero();
+
+            register(f, "east", "unregistered", "1");
+            update.put("eventId", "bind-dictionary").put("expectedTaskVersion", "2");
+            assertThatThrownBy(() -> ingress.sync(task, update)).hasMessage("INVALID_UNREGISTERED_FIELD");
+            fields.removeAll().put("currency", 123);
+            assertThatThrownBy(() -> ingress.sync(task, update)).hasMessage("INVALID_extensionText");
+            fields.put("currency", "CNY");
+            assertThat(ingress.sync(task, update).required("taskVersion").asText()).isEqualTo("3");
+            assertThat(f.jdbc.queryForMap("SELECT schema_version, text_value FROM fin_ex_wb_task_ext_value_t WHERE task_id=?", task))
+                    .containsEntry("schema_version", "1").containsEntry("text_value", "CNY");
         }
     }
 

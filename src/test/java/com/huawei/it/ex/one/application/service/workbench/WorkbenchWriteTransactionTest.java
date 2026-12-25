@@ -559,7 +559,8 @@ class WorkbenchWriteTransactionTest {
     private Services services(SqlSession session) {
         var store = session.getMapper(WorkbenchMapper.class);
         var ledger = new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json);
-        var extensions = new WorkbenchTaskExtensions(store, json);
+        var properties = new WorkbenchProperties();
+        var extensions = new WorkbenchTaskExtensions(store, json, properties);
         var access = mock(WorkbenchTaskAccess.class);
         when(access.enabled()).thenReturn(true);
         // The race starts after successful identity verification; do not simulate authentication over the network.
@@ -569,7 +570,7 @@ class WorkbenchWriteTransactionTest {
         return new Services(new WorkbenchTaskCreation(store, access, extensions, ledger, json,
                 mock(UserNotificationPublisher.class)),
                 new WorkbenchTaskStateChanges(store, ledger, extensions, new WorkbenchPlanChanges(store, json), json,
-                        outputs(session), new WorkbenchProperties()));
+                        outputs(session), properties));
     }
 
     private record Services(WorkbenchTaskCreation creation, WorkbenchTaskStateChanges state) { }

@@ -6,6 +6,7 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.port.workbench.WorkbenchTaskRepository;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -22,17 +23,21 @@ import java.util.Map;
 public class WorkbenchTaskExtensions {
     private final WorkbenchTaskRepository repository;
     private final WorkbenchTaskJson json;
+    private final WorkbenchProperties properties;
 
-    public WorkbenchTaskExtensions(WorkbenchTaskRepository repository, WorkbenchTaskJson json) {
+    public WorkbenchTaskExtensions(WorkbenchTaskRepository repository, WorkbenchTaskJson json, WorkbenchProperties properties) {
         this.repository = repository;
         this.json = json;
+        this.properties = properties;
     }
 
+    // null 表示没有字典。已发布的空字典仍须校验字段，不能作为无字典处理。
     ObjectNode dictionary(Map<String, Object> task, JsonNode values) {
         var schema = repository.schema(task);
         if (schema == null) {
-            if (values != null && !values.isEmpty()) throw WorkbenchTaskJson.bad("SCHEMA_REQUIRED");
-            return json.object();
+            boolean allowUnbound = properties.isRelaxedWorkflowValidation() && task.get("schema_version") == null;
+            if (!allowUnbound && values != null && !values.isEmpty()) throw WorkbenchTaskJson.bad("SCHEMA_REQUIRED");
+            return null;
         }
         task.put("schema_version", schema.get("schema_version"));
         return json.read((String) schema.get("definition_json"));
@@ -45,7 +50,7 @@ public class WorkbenchTaskExtensions {
         }
         boolean needsVersion = task.get("schema_version") == null;
         ObjectNode fields = dictionary(task, values);
-        if (needsVersion && repository.pinTaskSchema(task) != 1) {
+        if (fields != null && needsVersion && repository.pinTaskSchema(task) != 1) {
             throw new IllegalStateException("Could not pin the dictionary for the locked task");
         }
         replace(task, fields, values);
@@ -55,6 +60,8 @@ public class WorkbenchTaskExtensions {
         if (!values.isObject() || values.size() > 64) {
             throw WorkbenchTaskJson.bad("extensions");
         }
+        // patchTask 已保留 extensions_json，只有绑定字典的任务才写类型索引。
+        if (fields == null) return;
         repository.clearValues(task);
         values.fields().forEachRemaining(entry -> {
             var def = fields.path(entry.getKey());

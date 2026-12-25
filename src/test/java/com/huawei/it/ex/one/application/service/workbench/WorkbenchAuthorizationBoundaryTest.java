@@ -189,7 +189,7 @@ class WorkbenchAuthorizationBoundaryTest {
                  "participants":[{"id":"user","name":"User"},{"id":"reviewer","name":"Reviewer"}],"executingAgents":[]}
                 """);
         var store = mock(WorkbenchTaskRepository.class);
-        var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
+        var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json, config),
                 new WorkbenchTaskLedger(store, mock(WorkbenchTaskSignals.class), json), json,
                 notifications);
         assertThatThrownBy(() -> create.create(body)).hasMessage("INVALID_sessionId");
@@ -238,7 +238,7 @@ class WorkbenchAuthorizationBoundaryTest {
                 """).put("taskCreationContext", access.issue(request));
         var store = mock(WorkbenchTaskRepository.class);
         var signals = mock(WorkbenchTaskSignals.class);
-        var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json),
+        var create = new WorkbenchTaskCreation(store, access, new WorkbenchTaskExtensions(store, json, config),
                 new WorkbenchTaskLedger(store, signals, json), json, notifications);
         when(store.creationReceipt(any())).thenReturn(null);
         when(store.lockSourceSession(any())).thenReturn(Map.of("tenant_id", user.tenantId(), "user_id", "user"));

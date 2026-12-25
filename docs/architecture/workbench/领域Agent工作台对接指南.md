@@ -50,11 +50,13 @@
 | `participants`、`collaboratingAgents`、`recommendedSkills` | array | 分别列出参与用户、协作 Agent 和推荐技能。任务责任人已在 `owner` 中指定。 |
 | `plannedStart`、`plannedEnd` | string 或 null | 北京时间，格式 `YYYY-MM-DDTHH:mm`，例如 `2026-12-02T09:00`。起止可独立省略，同时提供时开始不得晚于截止。 |
 | `taskContext` | object 或 null | 产品自定义业务上下文。 |
-| `extensions` | object | 可省略或传 `{}`。有字段时最多 64 个键，按该租户及应用的字典校验。支持 TEXT、NUMBER、BOOLEAN、TIME；某个已登记键取 null 时不生成该键的查询值。 |
+| `extensions` | object | 可省略或传 `{}`。最多 64 个键。有字典时按该租户及应用的字典校验。支持 TEXT、NUMBER、BOOLEAN、TIME；某个已登记键取 null 时不生成该键的查询值。 |
 
 普通任务显式传 `tenantId`，并省略 `extensions` 或传 `{}`，即可在没有预置应用字典或租户映射的情况下建单。旧的独立建单方若省略 `tenantId`，服务按 `appId` 查既有字典登记。同一租户的多个字典版本视作一个归属；查不到归属返回 `400 INVALID_TENANT_ID`，有多个不同归属返回 `409 APP_TENANT_AMBIGUOUS`。两种情况均可改传实际租户。
 
-建单时若已有字典，任务绑定该租户和应用当时最新的已发布版本。普通任务若尚未绑定字典，可稍后在首次写入非空扩展时绑定。提交了扩展字段却没有字典，返回 `400 INVALID_SCHEMA_REQUIRED`；字典中无该字段，返回 `400 INVALID_UNREGISTERED_FIELD`。已绑定的任务继续使用原版本。
+建单时若已有字典，任务绑定该租户和应用当时最新的已发布版本。已绑定的任务继续使用原版本。字典中无该字段时，两种模式均返回 `400 INVALID_UNREGISTERED_FIELD`。
+
+建单和 `task.updated` 写入非空 `extensions` 时，若任务未绑定字典且该租户和应用没有字典，严格模式返回 `400 INVALID_SCHEMA_REQUIRED`。联调模式原样保存扩展对象，任务详情可读，但不能按这些字段筛选或排序。后续发布字典后，下次成功写入非空扩展时绑定最新版本并建立索引。
 
 ### 建单回执与重试
 
@@ -123,11 +125,11 @@
 
 ### 联调环境跳过流程前置条件
 
-工作台服务端配置为 `financeex.workbench.relaxed-workflow-validation`，默认值为 `false`（严格模式）。联调部署的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 并重启后生效。开关作用于该部署的 `STATE_CHANGE` 回调，以及步骤 `OUTPUT_FRAMES` 中人工卡接收人的校验，沿用原接口和回执格式，正文无需添加开关字段。第 4 节的完整联调流程可在默认模式执行。
+工作台服务端配置为 `financeex.workbench.relaxed-workflow-validation`，默认值为 `false`（严格模式）。联调部署的所有实例设置 `FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION=true` 并重启后生效。开关适用于建单时的扩展字段校验、`STATE_CHANGE` 回调以及步骤 `OUTPUT_FRAMES` 中人工卡接收人的校验，沿用原接口和回执格式，正文无需添加开关字段。第 4 节的完整联调流程可在默认模式执行。
 
 - **普通进度。** 整批仅含 `task.updated`、`step.updated`、`step.upsert`、`group.upsert` 时，可省略 `expectedTaskVersion`，也可传不高于当前版本的正整数字符串。若涉及 `owner`、`participants`、`executingAgents`、`collaboratingAgents`、`humanConfirmations`，或显式上报 `TERMINATED`，整批仍须传当前版本。交接、删除、移除和逐卡回执也须传当前版本。所有新批均须传当前 `assignmentVersion`。
 - **步骤与任务完成。** 可从非终态直接上报合法目标状态，例如步骤从 `PENDING` 直接转为 `COMPLETED`，可省略 `summary`。任务可先于仍在运行的步骤完成。服务将相应范围内尚在运行的输出操作记为 `INTERRUPTED`，保留子步骤各自上报的状态。用新的 `eventId` 补报实际结果，重复原意图则使用原事件号和原请求。
-- **完成后补报。** 已完成任务可通过 `task.updated` 补名称、描述、进展摘要或状态说明。同批后续项或后续批可用 `step.updated` 补已有步骤的摘要、状态说明、终态或完成结果。只有更新后状态为 `COMPLETED` 的步骤可写 `resultUrl` 和 `executionDetails`。终态不能重开。发卡仍须进入或维持真实的 `WAITING_HUMAN` 轮次。上报授权、幂等及建单规则不变。
+- **完成后补报。** 已完成任务可通过 `task.updated` 补名称、描述、进展摘要或状态说明。同批后续项或后续批可用 `step.updated` 补已有步骤的摘要、状态说明、终态或完成结果。只有更新后状态为 `COMPLETED` 的步骤可写 `resultUrl` 和 `executionDetails`。终态不能重开。发卡仍须进入或维持真实的 `WAITING_HUMAN` 轮次。上报授权和幂等规则不变。
 - **人工卡接收人。** 对 `step.updated` 的 `data.humanConfirmations` 和步骤输出帧 `HUMAN/UPSERT`，`visibleUserIds` 缺失、为 null、非数组或为空数组均按无人可见保存。混合名单只保留当前责任人和参与人的字符串 ID，不会因为某个无效值回滚整批。未授权成员仍只能收到刷新提示。需要展示时，在本轮等待内用新事件号或新输出批重新上报同一未办理卡的完整内容和正确名单。SaaS 卡、发卡 Agent 与等待轮次校验不变。
 
 ### 可更新对象与字段
@@ -950,7 +952,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 
 ### 6.1　请求入口与建单
 
-两个接口均使用 `Content-Type: application/json`。媒体类型不匹配可在进入业务处理前收到 HTTP 415。下列校验在默认模式和联调模式均生效。字段名和错误码区分大小写，例如 `INVALID_agentId` 与 `INVALID_TENANT_ID`。
+两个接口均使用 `Content-Type: application/json`。媒体类型不匹配可在进入业务处理前收到 HTTP 415。除扩展字段的无字典情形外，下列校验在默认模式和联调模式均生效。字段名和错误码区分大小写，例如 `INVALID_agentId` 与 `INVALID_TENANT_ID`。
 
 | 校验点 | 触发条件与处理 |
 | --- | --- |
@@ -960,7 +962,7 @@ M 完成后的整单任务版本和任务流序号均为 `"13"`。步骤 `s-chec
 | 创建者与租户 | `creator.type` 限 `PRODUCT` 或 `USER`，其他值返回 `400 INVALID_creator`。`PRODUCT` 的 `creator.id` 须等于 `appId`，误填租户 ID 会返回 `403 TASK_ACCESS_DENIED`。独立渠道显式传 SDK 的 `tenantId`；值无效或省略后按应用查不到租户返回 `400 INVALID_TENANT_ID`，查到多个不同租户返回 `409 APP_TENANT_AMBIGUOUS`。 |
 | CHAT 建单参数 | 仅 CHAT 接收 `sessionId` 和兼容字段 `taskCreationContext`。同时提交时以 `sessionId` 为准。两者均未提交或会话 ID 格式有误返回 `400 INVALID_sessionId`。仅提交旧凭据时仍校验签名、有效期、应用、用户和 Agent/Skill 绑定。 |
 | CHAT 来源会话 | 显式提供 owner 或 creator 时，其 ID 必须匹配会话用户；Creator 类型只能是 USER。会话不存在、已删除或不属于所填用户时返回 `404 TASK_RESOURCE_NOT_FOUND`。显式租户与会话租户不符返回 `403 TASK_ACCESS_DENIED`。另一建单请求重复绑定同一会话返回 `409 SESSION_ALREADY_LINKED`。 |
-| 扩展字段 | `extensions` 可省略或填 `{}`。传入时须为对象，最多 64 个键，类型或数量超限可返回 `400 INVALID_extensions`。无对应字典返回 `400 INVALID_SCHEMA_REQUIRED`，键未登记返回 `400 INVALID_UNREGISTERED_FIELD`。已登记键可传 null。TEXT 须为至多 300 个码点的字符串，NUMBER 为 JSON 数值，BOOLEAN 为 JSON 布尔值，TIME 为可解析的时间点（如 `2026-12-07T01:20:00Z`）。字典的类型定义本身不受支持时返回 `400 INVALID_extensionType`；字段值类型不符分别返回 `400 INVALID_extensionText`、`INVALID_extensionNumber`、`INVALID_extensionBoolean`、`INVALID_extensionTime`。 |
+| 扩展字段 | `extensions` 可省略或填 `{}`。传入时须为对象，最多 64 个键，类型或数量超限可返回 `400 INVALID_extensions`。严格模式下非空扩展缺少对应字典返回 `400 INVALID_SCHEMA_REQUIRED`。有字典时两种模式均校验字段和类型，键未登记返回 `400 INVALID_UNREGISTERED_FIELD`。已登记键可传 null。TEXT 须为至多 300 个码点的字符串，NUMBER 为 JSON 数值，BOOLEAN 为 JSON 布尔值，TIME 为可解析的时间点（如 `2026-12-07T01:20:00Z`）。字典的类型定义本身不受支持时返回 `400 INVALID_extensionType`；字段值类型不符分别返回 `400 INVALID_extensionText`、`INVALID_extensionNumber`、`INVALID_extensionBoolean`、`INVALID_extensionTime`。 |
 | 计划时间与幂等 | `plannedStart`、`plannedEnd` 可独立省略或传 null。格式或日期错误返回 `400 INVALID_PLAN_TIME`；合并已有值后开始晚于结束返回 `400 INVALID_PLAN_INTERVAL`。同一租户、应用、`requestId` 的内容须一致，重试返回原建单回执和 HTTP 200；键已接受又改变内容，返回 `409 CREATE_KEY_CONFLICT`。 |
 
 ### 6.2　状态更新的上报权限、版本与事件号

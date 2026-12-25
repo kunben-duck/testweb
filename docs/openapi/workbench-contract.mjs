@@ -190,11 +190,11 @@ const [waitWithCards, waitWithCardsAck, addWaitCard, addWaitCardAck] = blocks(se
 const [handledRequest, handledAck] = blocks(sections['human-card-receipt']);
 const [confirmationsPage] = blocks(sections['human-confirmations']);
 const [terminated, terminatedAck, deleted, deletedAck] = blocks(sections['control-report']);
-operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。owner 和 creator 均可省略，由来源会话用户确定。显式提交须匹配该用户，creator.type 为 USER；只填一项时复用其显示名，都不填时以用户 ID 展示。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。普通建单无需登记字典，非空 extensions 要求登记相应字段。各渠道按租户、appId、requestId 去重。',[],
+operation('/v1/internal/tasks','post','createWorkbenchTask','创建任务','CHAT 建单将本轮 Agent 请求中的 chatSessionId 作为 sessionId 提交，使用来源会话的用户租户。owner 和 creator 均可省略，由来源会话用户确定。显式提交须匹配该用户，creator.type 为 USER；只填一项时复用其显示名，都不填时以用户 ID 展示。tenantId 可省略，若传入须与会话租户一致。省略 sessionId 时兼容原 Run 签发的 taskCreationContext。AGENT、EXTERNAL、SCHEDULED 直接传 tenantId。旧请求省略时按 appId 使用已有登记的唯一租户。extensions 最多 64 个键，非空时默认须登记字段。开启 financeex.workbench.relaxed-workflow-validation 后，该租户和应用无字典时原样保存扩展对象，详情可读，不建扩展索引。有字典时仍校验字段和类型并建索引。各渠道按租户、appId、requestId 去重。',[],
   body(ref('Create'),examplesFor(created,'request')),{201:response('已创建',ref('CreateAck'),createAcks),200:response('原始建单回执',ref('CreateAck'),createAcks),
-    400:response('租户无效或无法解析（INVALID_TENANT_ID）、非空扩展字段缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
+    400:response('租户无效或无法解析（INVALID_TENANT_ID）、严格模式下非空扩展缺少字典（INVALID_SCHEMA_REQUIRED）或字段校验失败',ref('Error')),
     409:response('建单键或会话关联冲突，或省略 tenantId 的独立建单具有多个登记归属（APP_TENANT_AMBIGUOUS）',ref('Error'))},[403,404]);
-operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派和 assignmentVersion。默认按 StateBatch 校验 expectedTaskVersion；仅开启服务端联调配置的部署接受 RelaxedStateBatch。',[],
+operation('/v1/internal/tasks/{taskId}/sync','post','syncWorkbenchTask','提交一个业务批或输出批','按 taskId 锁定任务，使用已保存的租户处理状态或输出批。请求体禁止传 tenantId。原批重试返回原 ACK。新批校验业务 Agent、主责或步骤指派和 assignmentVersion。默认按 StateBatch 校验 expectedTaskVersion；仅开启服务端联调配置的部署接受 RelaxedStateBatch。task.updated 的 extensions 沿用建单校验。联调模式下，任务未绑定版本且应用无字典时只保存原值。字典发布后，下次成功写入非空扩展时绑定最新版本并建索引。已绑定的任务沿用原版本。',[],
   body(one({anyOf:[ref('StateBatch'),ref('RelaxedStateBatch')]},{anyOf:[ref('OutputBatch'),ref('RelaxedStepOutputBatch')]}),{...examplesFor(sync,'request'),...alternatives,terminated,deleted,handled:handledRequest,completedWithResult,waitWithCards,addWaitCard}),
   {200:response('已提交的批次水位',one(ref('StateAck'),ref('OutputAck')),{...examplesFor(sync,'response'),
     terminated:terminatedAck,deleted:deletedAck,handled:handledAck,completedWithResult:completedWithResultAck,waitWithCards:waitWithCardsAck,addWaitCard:addWaitCardAck,...alternativeAcks}),

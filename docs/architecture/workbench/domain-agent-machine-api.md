@@ -15,7 +15,7 @@
 
 | 位置 | 参数 | 必填 | 要求 |
 |---|---|---|---|
-| 传输 | 服务 HTTPS 地址 | 是 | 使用部署方提供的地址，开通两个路径；工作台默认关闭。普通建单无需预先登记应用或字典；使用扩展字段前，在相应租户和应用下登记字段定义。 |
+| 传输 | 服务 HTTPS 地址 | 是 | 使用部署方提供的地址，开通两个路径；工作台默认关闭。普通建单无需预先登记应用或字典；严格模式下，使用扩展字段前须在相应租户和应用下登记字段定义。 |
 | HTTP 头 | `Content-Type: application/json` | 是 | 请求体为一个 JSON 对象；不是表单，也不传 `data: …` 格式的 SSE 文本。 |
 | 路径 | `taskId` | 只在同步时必填 | 原样使用建单 ACK 的 ID；不能用 requestId、Run ID 或 sessionId 替代。 |
 
@@ -58,7 +58,7 @@
 | tags | string 数组 | 否 | 最多 128 项，元素非空白；重复标签保留首次顺序。 |
 | plannedStart / plannedEnd | string 或 null | 否 | 北京时间，严格 `YYYY-MM-DDTHH:mm`，不带秒或时区后缀；都有值时开始不能晚于结束。步骤同规则。 |
 | taskContext | object 或 null | 否 | 任务业务上下文；不是 CHAT 凭据，勿填 Cookie、登录令牌等秘密。 |
-| extensions | object | 否 | 可省略或传 {}，此时无需字典。有字段时须在该租户的应用字典中登记，≤64 个键。普通任务若尚无绑定版本，后续首次写入非空扩展时绑定当时最新的已发布版本。字典类型 `TEXT`（字符串≤300）、`NUMBER`（JSON 数字）、`BOOLEAN`（布尔）、`TIME`（可解析为 Instant 的时间，例如 `2026-11-30T01:00:00Z`）；可传字段值 null，此值不建查询索引。 |
+| extensions | object | 否 | 可省略或传 {}，此时无需字典。最多 64 个键。建单与 `task.updated` 默认要求非空扩展有字典。开启 `financeex.workbench.relaxed-workflow-validation` 后，未绑定字典的任务在该租户和应用无字典时原样保存扩展对象，详情可读，不建扩展索引。发布字典后，下次成功写入非空扩展时绑定最新版本。有字典时两种模式均按登记的字段和类型校验并建索引。字典类型 `TEXT`（字符串≤300）、`NUMBER`（JSON 数字）、`BOOLEAN`（布尔）、`TIME`（可解析为 Instant 的时间，例如 `2026-11-30T01:00:00Z`）；可传字段值 null，此值不建查询索引。 |
 
 ### 2.2 成功响应
 
@@ -1373,7 +1373,7 @@ HTTP 200：
 | HTTP / code | 典型原因 | 调用方处理 |
 |---|---|---|
 | 400 INVALID_TENANT_ID | 独立建单未传 tenantId 且无兼容登记，或所传值不合法 | 提交 SDK 实际使用的非空白租户字符串。 |
-| 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 提交了非空 extensions，但缺少应用字段字典或字段未登记 | 发布相应字段定义，或移除这些扩展字段。 |
+| 400 INVALID_SCHEMA_REQUIRED / INVALID_UNREGISTERED_FIELD | 严格模式下非空扩展缺少应用字典，或任一模式下已有字典未登记所传字段 | 发布相应字段定义，或移除这些扩展字段。 |
 | 400 INVALID_MIXED_BATCH、INVALID_INITIAL_STATUS、INVALID_PLAN_INTERVAL | 混合两种回调、新建就报完成、计划时间倒置 | 改正请求。交接必须在最后、删除必须单独成批。 |
 | 403 TASK_ACCESS_DENIED | 非主责改计划、过期授权执行者写步骤、CHAT 绑定不符（例如请求 tenantId 与来源会话租户不一致）或缺删除证明等 | 核对实际责任、凭据或授权，不换个 agentId 冒名重试。 |
 | 404 TASK_RESOURCE_NOT_FOUND | 路径中的任务或新变化引用的计划对象不存在 | 核对建单回执中的 taskId 和计划对象 ID。 |
