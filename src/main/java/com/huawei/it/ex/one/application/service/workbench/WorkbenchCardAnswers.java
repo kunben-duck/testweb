@@ -6,6 +6,7 @@ package com.huawei.it.ex.one.application.service.workbench;
 
 import static com.huawei.it.ex.one.application.service.workbench.WorkbenchTaskJson.args;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatMessage;
 import com.huawei.it.ex.one.domain.chat.ChatMessagePart;
@@ -33,10 +34,12 @@ public class WorkbenchCardAnswers {
     private static final String SCENE = "diyCardScene";
     private final WorkbenchCardAnswerStore store;
     private final WorkbenchTaskJson json;
+    private final WorkbenchProperties properties;
 
-    public WorkbenchCardAnswers(WorkbenchCardAnswerStore store, WorkbenchTaskJson json) {
+    public WorkbenchCardAnswers(WorkbenchCardAnswerStore store, WorkbenchTaskJson json, WorkbenchProperties properties) {
         this.store = store;
         this.json = json;
+        this.properties = properties;
     }
 
     public record Queued() { }
@@ -112,14 +115,12 @@ public class WorkbenchCardAnswers {
         return row.get("title") instanceof String title ? title : "工作台待办";
     }
 
-    // A receipt is a complete replacement scene, never a patch against the editable form.
+    // Older Part snapshots contain only the receipt. Rebuild from the same authorized card as step history.
     private ObjectNode scene(Map<String, Object> row) {
-        if (row.get("answer_payload_json") instanceof String stored) {
-            return WorkbenchTaskJson.object(json.readCardData(stored).get(SCENE));
-        }
         if ("PENDING".equals(row.get("card_status"))) return json.readCardData((String) row.get("data_json"));
         if ("HANDLED".equals(row.get("card_status")) && row.get("result_data_json") instanceof String result) {
-            return json.readCardData(result);
+            return WorkbenchTaskJson.mergeCardReceipt(json.readCardData((String) row.get("data_json")),
+                    json.readCardData(result));
         }
         return json.object();
     }
@@ -131,8 +132,13 @@ public class WorkbenchCardAnswers {
         payload.put("cardType", SCENE);
         payload.put("cardSources", List.of(SCENE));
         payload.put(SCENE, scene(row));
-        payload.put("workbenchStatus", row.get("card_status"));
-        payload.put("canHandle", "PENDING".equals(row.get("card_status")));
+        var status = row.get("card_status");
+        String url = properties.getChatCardUrl();
+        if (("PENDING".equals(status) || "HANDLED".equals(status)) && WorkbenchStepCards.trusted(url)) {
+            payload.put("cardUrl", url);
+        }
+        payload.put("workbenchStatus", status);
+        payload.put("canHandle", "PENDING".equals(status));
         if (row.get("result_summary") != null) payload.put("resultSummary", row.get("result_summary"));
         return payload;
     }

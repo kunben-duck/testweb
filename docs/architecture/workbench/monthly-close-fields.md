@@ -657,9 +657,9 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 
 前五列联合主键，前四列外键关联人工卡；非空消息 ID 唯一。按到期时间索引扫描。关联与卡片同事务登记，提交后按会话锁、关联行锁的顺序投递，忙会话延迟新增消息。一次等待的一张卡在每个已绑定且有权的私聊中只生成一个 assistant 节点，不创建用户消息或 Run。
 
-投递事务将完整卡面写进 `fin_ex_chat_message_part_t.payload_json`，同时记录消息 ID 与指纹。待办的 `diyCardScene` 直接取 `data`，办理后用 `resultData` 整体替换，缺失则清空卡面；不合并旧表单。更新不改变消息 ID、Part ID、时间或叶节点。提交后通过用户通知传递 ID；WS 在当前用户权限下查询该回答并发送 `session.card.updated`。工作台的办理历史查询独立保留原有展示规则。
+投递事务将完整卡面写进 `fin_ex_chat_message_part_t.payload_json`，同时记录消息 ID 与指纹。待办的 `diyCardScene` 直接取 `data`。办结后将 `resultData` 递归合入该轮最后一次发卡的 `data`，与步骤历史共用合并规则；未提供结果时会话卡面为空对象。更新不改变消息 ID、Part ID、时间或叶节点。提交后通过用户通知传递 ID；WS 在当前用户权限下查询该回答并发送 `session.card.updated`。
 
-内部物理 Part 用 `source_type=workbench.human.reference` 且无 Run 标识，普通聊天读取屏蔽其私有载荷。本人历史和 WS 读取时按会话归属、成员、卡面受众与当前授权重新校验，向外展示为 `sourceType=diyCardScene` 的可见 CARD。若有待投递更新，读取最新授权数据，不读取旧表单。换轮、撤回、成员移除和交接均重验，不把表单复制到分享、分支或模型记忆。
+内部物理 Part 用 `source_type=workbench.human.reference` 且无 Run 标识，普通聊天读取屏蔽其私有载荷。本人历史和 WS 读取时按会话归属、成员、卡面受众与当前授权重新校验，向外展示为 `sourceType=diyCardScene` 的可见 CARD。读取时直接从已授权的人工卡和回执组装卡面，不依赖旧 Part 快照或异步投递进度。换轮、撤回、成员移除和交接均重验，不把表单复制到分享、分支或模型记忆。
 
 月结主例在 05 收卡、08 才绑定会话，故该例不回填此表。若 05 前已绑定，登记行例如：
 

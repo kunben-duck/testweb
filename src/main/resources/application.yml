@@ -55,6 +55,8 @@ financeex:
     enabled: ${FINANCEEX_WORKBENCH_ENABLED:false}
     relaxed-workflow-validation: ${FINANCEEX_WORKBENCH_RELAXED_WORKFLOW_VALIDATION:false}
     signing-key: ${FINANCEEX_WORKBENCH_SIGNING_KEY:}
+    # 绑定会话的待办和已办卡片渲染地址；留空时不返回 cardUrl，不使用 Agent 上报的地址。
+    chat-card-url: ${FINANCEEX_WORKBENCH_CHAT_CARD_URL:}
     agent-skill-mappings: {}
     # 负责人姓名查询的完整 POST 地址，留空时使用原名。鉴权复用 intent-service。
     owner-name-url: ${FINANCEEX_WORKBENCH_OWNER_NAME_URL:}

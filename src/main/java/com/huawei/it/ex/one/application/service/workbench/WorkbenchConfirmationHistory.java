@@ -71,26 +71,11 @@ final class WorkbenchConfirmationHistory {
             if ("HANDLED".equals(row.get("card_status"))) {
                 text(result, row, "handled_by", "handledBy", "result_summary", "resultSummary");
                 if (row.get("result_data_json") instanceof String encoded) {
-                    result.set("resultData", mergeReceipt(data, json.readCardData(encoded)));
+                    result.set("resultData", WorkbenchTaskJson.mergeCardReceipt(data, json.readCardData(encoded)));
                 }
                 if (row.get("handled_at") != null) result.put("handledAt", instant(row.get("handled_at")).toString());
             }
         }
         return result;
-    }
-
-    private static ObjectNode mergeReceipt(ObjectNode cardData, ObjectNode receipt) {
-        ObjectNode merged = cardData.objectNode();
-        merged.setAll(cardData);
-        for (var entry : receipt.properties()) {
-            String key = entry.getKey();
-            var value = entry.getValue();
-            if (cardData.get(key) instanceof ObjectNode original && value instanceof ObjectNode answer) {
-                merged.set(key, mergeReceipt(original, answer));
-            } else {
-                merged.set(key, value);
-            }
-        }
-        return merged;
     }
 }

@@ -16,6 +16,7 @@ public class WorkbenchProperties {
     private boolean enabled;
     private boolean relaxedWorkflowValidation;
     private String signingKey;
+    private String chatCardUrl;
     private Map<String, Map<String, String>> agentSkillMappings = Map.of();
     private int maxBatchBytes = 5 * 1024 * 1024;
     private int maxFrames = 128;
@@ -33,6 +34,8 @@ public class WorkbenchProperties {
     public void setRelaxedWorkflowValidation(boolean enabled) { this.relaxedWorkflowValidation = enabled; }
     public String getSigningKey() { return signingKey; }
     public void setSigningKey(String signingKey) { this.signingKey = signingKey; }
+    public String getChatCardUrl() { return chatCardUrl; }
+    public void setChatCardUrl(String chatCardUrl) { this.chatCardUrl = chatCardUrl; }
     public Map<String, Map<String, String>> getAgentSkillMappings() { return agentSkillMappings; }
     public void setAgentSkillMappings(Map<String, Map<String, String>> mappings) { this.agentSkillMappings = mappings; }
     public int getMaxBatchBytes() { return maxBatchBytes; }

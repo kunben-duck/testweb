@@ -3213,7 +3213,7 @@ Relay 映射规则：
 
 打开卡片时按对应 ID 调用现有详情接口，以接口返回的可见范围为准。全局 WS 仍通过 `task.created` 和 `activity.created` 通知资源创建，前端无需据此再向对话插入卡片。
 
-**异步待办与当前 Run 的任务卡片不同。** 绑定会话会收到一条独立 assistant 回答，不依赖 Run topic。订阅用户通知后，收到 `session.card.updated` 时按 `data.sessionId` 和 `data.messageId` 插入或替换 `data.message`，不重复追加。可见的 `CARD` Part 位于 `answer` 频道。其 `payload.diyCardScene` 直接取待办 `data`，办理后整体替换为回执的 `resultData`，不合并。检查同级 `workbenchStatus` 和 `canHandle`。若 `unavailable=true`，立即清除旧卡面；只收到 ID 或断线重连时重读历史。完整报文见[工作台前端联调说明](architecture/workbench/workbench-frontend-integration.md)。
+**异步待办与当前 Run 的任务卡片不同。** 绑定会话会收到一条独立 assistant 回答，不依赖 Run topic。订阅用户通知后，收到 `session.card.updated` 时按 `data.sessionId` 和 `data.messageId` 插入或替换 `data.message`，不重复追加。可见的 `CARD` Part 位于 `answer` 频道。其 `payload.diyCardScene` 直接取待办 `data`，办理后由服务端将 `resultData` 递归合入本轮最新 `data`。回执传空对象保留原卡，未传结果时会话卡面为空对象。渲染地址使用服务端配置的同级 `payload.cardUrl`，字段可省略。只有同级 `workbenchStatus=PENDING` 且 `canHandle=true` 时才允许办理。若 `unavailable=true`，立即清除旧卡面；只收到 ID 或断线重连时重读历史。完整报文见[工作台前端联调说明](architecture/workbench/workbench-frontend-integration.md)。
 
 ### 本次执行耗时
 

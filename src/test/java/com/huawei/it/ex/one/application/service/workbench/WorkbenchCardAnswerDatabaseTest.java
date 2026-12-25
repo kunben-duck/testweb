@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.ChatStreamProperties;
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.integration.conversation.ChatInteractionRequestRepository;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
@@ -50,6 +51,8 @@ import java.util.Optional;
 
 @EnabledIfSystemProperty(named = "workbench.monthly.postgres", matches = "true")
 class WorkbenchCardAnswerDatabaseTest {
+    private static final String CARD_URL = "https://finance.example/render/chat.js";
+    private static final String AGENT_URL = "https://finance.example/render/step.js";
     private final List<ChatMessage> saved = new ArrayList<>();
     private final ChatRunRepository runs = mock(ChatRunRepository.class);
     private final UserNotificationPublisher notifications = mock(UserNotificationPublisher.class);
@@ -61,7 +64,7 @@ class WorkbenchCardAnswerDatabaseTest {
     private String task;
 
     @Test
-    void onePrivateAnswerReplacesTheStoredSceneOnRevisionAndReceiptWithoutMovingTheLeaf() throws Exception {
+    void onePrivateAnswerMergesTheReceiptIntoTheLatestRevisionWithoutMovingTheLeaf() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepare(f);
             var initial = waitCard("wait-1", "2", "draft");
@@ -95,7 +98,7 @@ class WorkbenchCardAnswerDatabaseTest {
             ingress.sync(task, handled);
             worker.drain();
             assertThat(saved).containsExactly(answer);
-            assertScene("HANDLED", "{\"approved\":true,\"remark\":null,\"rows\":[1,2]}");
+            assertScene("HANDLED", "{\"ref\":\"latest\",\"approved\":true,\"remark\":null,\"rows\":[1,2]}");
             assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_chat_message_part_t", Integer.class)).isOne();
             verify(notifications, times(3)).publish(eq(new UserNotificationRecipient("demo", "u-zhou")),
                     eq(new UserNotification("session.card.updated", Map.of("sessionId", "personal", "messageId", answer.id()))));
@@ -103,6 +106,83 @@ class WorkbenchCardAnswerDatabaseTest {
             f.jdbc.update("DELETE FROM fin_ex_wb_task_member_t WHERE task_id=? AND user_id='u-zhou'", task);
             assertThat(cards.enrich(ZHOU, "personal", saved).getFirst()).isSameAs(answer);
             assertThat(push().data()).containsEntry("unavailable", true).doesNotContainKey("message");
+        }
+    }
+
+    @Test
+    void partialReceiptMatchesStepHistoryBeforeAndAfterDeliveryAndForOldMessageSnapshots() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            var wait = waitCard("wait-1", "2", "J17");
+            f.app.getBean(WorkbenchProperties.class).setChatCardUrl(CARD_URL);
+            ((ObjectNode) wait.at("/changes/0/data/humanConfirmations/0")).put("cardUrl", AGENT_URL);
+            var original = (ObjectNode) wait.at("/changes/0/data/humanConfirmations/0/data");
+            original.putObject("invoice").put("name", "VAT").put("status", "pending");
+            original.put("remark", "draft").putArray("buttons").add("approve");
+            ingress.sync(task, wait);
+            worker.drain();
+
+            var handled = f.request("07").put("eventId", "receipt").put("expectedTaskVersion", "3");
+            var receipt = handled.putArray("changes").addObject().put("type", "step.card_handled").putObject("data")
+                    .put("stepId", "s1").put("cardId", "invoice").put("waitEventId", "wait-1")
+                    .put("receiptId", "record").putObject("resultData");
+            receipt.putObject("invoice").put("status", "approved");
+            receipt.putNull("remark").putArray("buttons");
+            ingress.sync(task, handled);
+
+            var options = new WorkbenchTaskQueries.StepProcessOptions(null, 10, "humanConfirmations", null, 10);
+            var item = f.app.getBean(WorkbenchTaskQueries.class).stepProcess(ZHOU, task, "s1", options)
+                    .at("/humanConfirmations/history/items/0");
+            assertThat(item.required("cardUrl").textValue()).isEqualTo(AGENT_URL);
+            assertThat(item.path("displayData")).isEqualTo(original);
+            var merged = item.required("resultData");
+            assertThat(merged).isEqualTo(f.app.getBean(WorkbenchTaskJson.class).read("""
+                    {"ref":"J17","invoice":{"name":"VAT","status":"approved"},"remark":null,"buttons":[]}
+                    """));
+            assertReadOnlyScene(merged);
+            worker.drain();
+            assertScene("HANDLED", merged.toString(), CARD_URL);
+            // A pre-upgrade Part holds only the raw receipt, even though delivery has finished.
+            var legacy = f.app.getBean(WorkbenchTaskJson.class).object().set("diyCardScene", receipt);
+            f.jdbc.update("UPDATE fin_ex_chat_message_part_t SET payload_json=? WHERE id=?",
+                    legacy.toString(), saved.getFirst().parts().getFirst().id());
+            assertReadOnlyScene(merged);
+        }
+    }
+
+    private void assertReadOnlyScene(JsonNode expected) {
+        var part = cards.enrich(ZHOU, "personal", saved).getFirst().parts().getFirst();
+        assertThat(part.payload()).containsEntry("workbenchStatus", "HANDLED")
+                .containsEntry("cardUrl", CARD_URL)
+                .containsEntry("canHandle", false).containsEntry("diyCardScene", expected);
+        var message = (JsonNode) push().data().get("message");
+        assertThat(message.at("/parts/0/payload/cardUrl").textValue()).isEqualTo(CARD_URL);
+        assertThat(message.at("/parts/0/payload/diyCardScene")).isEqualTo(expected);
+        assertThat(message.at("/parts/0/payload/canHandle").booleanValue()).isFalse();
+    }
+
+    @Test
+    void privateAnswerUsesOnlyConfiguredRendererEvenWhenAgentSuppliesAnotherUrl() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            var initial = waitCard("wait-1", "2", "J17");
+            ((ObjectNode) initial.at("/changes/0/data/humanConfirmations/0")).put("cardUrl", AGENT_URL);
+            ingress.sync(task, initial);
+            worker.drain();
+            assertScene("PENDING", "{\"ref\":\"J17\"}");
+
+            f.app.getBean(WorkbenchProperties.class).setChatCardUrl(CARD_URL);
+            var revision = waitCard("change-url", "3", "J17");
+            ((ObjectNode) revision.at("/changes/0/data/humanConfirmations/0")).put("cardUrl", AGENT_URL);
+            ingress.sync(task, revision);
+            worker.drain();
+            assertScene("PENDING", "{\"ref\":\"J17\"}", CARD_URL);
+
+            ingress.sync(task, waitCard("update", "4", "J18"));
+            worker.drain();
+            assertScene("PENDING", "{\"ref\":\"J18\"}", CARD_URL);
+            assertThat(saved).hasSize(1);
+            verify(notifications, times(3)).publish(any(), any());
         }
     }
 
@@ -135,13 +215,14 @@ class WorkbenchCardAnswerDatabaseTest {
     void earlyFrameNeedsItsActualWaitAndClosingItOnlyRefreshesTheSameAnswer() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepare(f);
+            f.app.getBean(WorkbenchProperties.class).setChatCardUrl(CARD_URL);
             for (String id : List.of("04", "05", "06")) ingress.sync(task, f.request(id));
             worker.drain();
             assertThat(saved).isEmpty();
             ingress.sync(task, f.request("07"));
             worker.drain();
             assertThat(saved).hasSize(1);
-            assertScene("PENDING", "{\"caseRef\":\"case-17\"}");
+            assertScene("PENDING", "{\"caseRef\":\"case-17\"}", CARD_URL);
             ingress.sync(task, f.request("10"));
             worker.drain();
             assertThat(saved).hasSize(1);
@@ -225,11 +306,17 @@ class WorkbenchCardAnswerDatabaseTest {
     }
 
     private void assertScene(String status, String json) {
+        assertScene(status, json, null);
+    }
+
+    private void assertScene(String status, String json, String cardUrl) {
         var codec = fixture.app.getBean(WorkbenchTaskJson.class);
         var expected = codec.read(json);
         var stored = codec.read(fixture.jdbc.queryForObject(
                 "SELECT payload_json FROM fin_ex_chat_message_part_t WHERE id=?", String.class, saved.getFirst().parts().getFirst().id()));
         assertThat(stored.path("diyCardScene")).isEqualTo(expected);
+        assertThat(stored.has("cardUrl")).isEqualTo(cardUrl != null);
+        assertThat(stored.path("cardUrl").textValue()).isEqualTo(cardUrl);
         assertThat(stored.path("workbenchStatus").asText()).isEqualTo(status);
         var raw = chatStore.findByOwnerAndId("demo", "u-zhou", saved.getFirst().id()).orElseThrow();
         assertThat(raw.parts().getFirst().payload()).isEmpty();

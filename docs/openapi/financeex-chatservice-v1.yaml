@@ -2509,7 +2509,8 @@ components:
                     sourceType: diyCardScene
                     cardType: diyCardScene
                     cardSources: [diyCardScene]
-                    diyCardScene: {approved: true}
+                    cardUrl: https://finance.example.invalid/cards/workbench.js
+                    diyCardScene: {ref: J17, options: [通过, 退回], approved: true}
                     workbenchStatus: HANDLED
                     canHandle: false
                     resultSummary: 复核通过
@@ -5343,7 +5344,11 @@ components:
       description: |
         best-effort 用户级提示，不提供离线补发或 Run 序号。16KiB 限制针对内部发布的通知，非 WS 补充后的回答。
         session.card.updated 的 data 含 sessionId、messageId 和授权后的 message，按消息 ID 原位替换。
-        CARD Part 的 payload.diyCardScene 从待办 data 整体替换为办结 resultData，不合并，缺失则为空对象。
+        CARD Part 的 payload.diyCardScene 在待办时为 data，办结时将 resultData 递归合入本轮最新 data。
+        同名数组整体替换，显式 null 保留。回执传空对象保留原卡，未传 resultData 时会话卡面为空对象。
+        待办和已办可返回与 diyCardScene 同级的 payload.cardUrl，仅来自服务端配置。
+        未配置有效地址、已撤回或未经确认关闭时省略 cardUrl，不取步骤卡或自定义数据中的地址。
+        仅当 workbenchStatus=PENDING 且 canHandle=true 时可办理。
         unavailable=true 时移除旧卡面；仅有两个 ID 时从会话历史补读。无需订阅新 Run。
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，
         status为COMPLETED、FAILED或CANCELLED，超时为FAILED。task.created 的 data 包含 taskId。

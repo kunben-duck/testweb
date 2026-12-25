@@ -219,7 +219,7 @@
     <!-- 只读取当前私聊对应的授权卡面。入参：tenant、user、sessionId、audience、ids（历史页）或完整投递键。 -->
     <select id="answerCards" resultType="map">
         WITH links AS (
-            SELECT m.task_id,m.step_id,m.wait_event_id,m.card_id,m.message_id,m.session_id,m.deliver_after
+            SELECT m.task_id,m.step_id,m.wait_event_id,m.card_id,m.message_id,m.session_id
             FROM fin_ex_wb_task_card_msg_t m JOIN fin_ex_wb_task_session_t b
                 ON b.task_id=m.task_id AND b.session_id=m.session_id
             JOIN fin_ex_chat_session_t cs ON cs.id=b.session_id AND cs.tenant_id=b.tenant_id
@@ -240,7 +240,6 @@
         SELECT l.message_id,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json
         <if test="ids != null">
             ,p.id AS part_id,p.part_order,p.created_at AS part_created_at,
-            CASE WHEN l.deliver_after IS NULL THEN p.payload_json ELSE NULL END AS answer_payload_json,
             a.parent_message_id,a.node_order,a.tree_depth,a.sibling_index,a.channel,a.created_at
         </if>
         FROM links l JOIN visible_cards v ON l.task_id=v.task_id AND l.step_id=v.step_id

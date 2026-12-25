@@ -20,6 +20,12 @@
 
 任务 topic 的 offset 是 feedSeq，步骤 topic 的 offset 是本步骤 outputSeq。后端按当前用户过滤帧和 Parts，前端按数值游标处理卡片增删并匹配本轮 waitEventId。无内容刷新保留原 offset；重建时清除旧入口，读取同一快照的授权过程后再续订。
 
+## 会话待办卡渲染地址
+
+配置中心设置 `financeex.workbench.chat-card-url=https://finance.example.invalid/cards/workbench.js`，或设置环境变量 `FINANCEEX_WORKBENCH_CHAT_CARD_URL`。示例地址需替换成实际的可信 HTTPS 渲染地址，各实例使用相同配置并重启生效。
+
+仅工作台绑定会话中的待办和已办消息返回 `parts[].payload.cardUrl`，与 `diyCardScene` 同级。未配置、地址不符合校验规则、卡片撤回或未经确认关闭时不返回该字段。该地址不取自 Agent，和步骤详情中的卡片地址、普通对话的移动端补齐配置相互独立。
+
 ## 任务负责人姓名查询
 
 任务列表和详情在读取任务后，用当前登录人的身份查询负责人姓名。仅更新响应中的 `owner.name`，不改写任务表、创建人和参与人。

@@ -596,6 +596,7 @@
         "visible":true,"displayHint":"inline","status":"INFO",
         "payload":{
           "source":"domain-agent","sourceType":"diyCardScene","cardType":"diyCardScene","cardSources":["diyCardScene"],
+          "cardUrl":"https://finance.example.invalid/cards/workbench.js",
           "diyCardScene":{"ref":"J17","options":["通过","退回"]},
           "workbenchStatus":"PENDING","canHandle":true
         }
@@ -606,8 +607,8 @@
 ```
 
 **原位更新。** 卡片自行向业务产品提交，聊天前端不向 ChatService 递交答案。Agent 办结回报只带
-`resultData={"approved":true}` 和摘要时，原消息变为下例。**整个替换** `payload.diyCardScene`，
-不保留旧的 `options` 或 `ref`，不从步骤页的合并结果反推聊天卡面。
+`resultData={"approved":true}` 和摘要时，原消息变为下例。服务端已将回执合入该轮该卡最新的 `data`，
+保留原有的 `ref` 和 `options`。前端直接展示新的 `payload.diyCardScene`，不要再次合并；即使保留选项也只能只读展示。
 
 ```json
 {
@@ -624,7 +625,8 @@
         "visible":true,"displayHint":"inline","status":"INFO",
         "payload":{
           "source":"domain-agent","sourceType":"diyCardScene","cardType":"diyCardScene","cardSources":["diyCardScene"],
-          "diyCardScene":{"approved":true},
+          "cardUrl":"https://finance.example.invalid/cards/workbench.js",
+          "diyCardScene":{"ref":"J17","options":["通过","退回"],"approved":true},
           "workbenchStatus":"HANDLED","canHandle":false,"resultSummary":"复核通过"
         }
       }]
@@ -634,9 +636,10 @@
 ```
 
 1. 按 `sessionId + messageId` 定位。首次收到的回答在当前路径末尾展示；已有回答按原位置和 `partId` 更新，不追加、不切换历史分支。私聊有正在运行的对话或待回答的聊天问卷时，新增回答等会话空闲后再投递。新等待轮次的同名卡是新回答。
-2. `payload.diyCardScene` 就是 Agent 自定义的 JSON 对象，不再拆一层 `data`。只在 `payload.workbenchStatus=PENDING` 且 `payload.canHandle=true` 时允许办理。办结未传结果、撤回（`WITHDRAWN`）、等待结束未确认（`CLOSED_UNCONFIRMED`）时卡面为 `{}`，不恢复旧表单。Part 的 `status=INFO` 不是待办状态。
+2. 只在 `payload.workbenchStatus=PENDING` 且 `payload.canHandle=true` 时允许办理。Part 的 `status=INFO` 不是待办状态。提供 `resultData` 时，已办 `payload.diyCardScene` 与步骤历史的 `resultData` 一致：同名对象递归合并，数组整体替换，显式 null 保留。传空对象保留原卡；省略结果、撤回（`WITHDRAWN`）、等待结束未确认（`CLOSED_UNCONFIRMED`）时会话卡面为 `{}`。
 3. 撤权可能收到 `{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_invoice","unavailable":true}}}`。立即清除旧卡面和入口，历史中不可见的 Part 也不渲染。分享、分支副本和运营代查不取得私人表单。
 4. 若通知只有两个 ID，调用 `GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_invoice&limit=1` 补读。断线或重新打开会话时按 `GET /v1/chat/sessions/session_zhou/messages?limit=50` 正常加载当前路径。以授权后的历史为准，不依赖通知补发或 Run Resume。
+5. 会话渲染地址只读 `parts[].payload.cardUrl`，与 `diyCardScene` 同级。待办和已办使用服务端统一配置，不读取业务 JSON 中的同名键或步骤页的地址。未配置有效地址、已撤回或未经确认关闭时省略该字段，按原方式展示。
 
 ### 3.2 分组整体摘要
 

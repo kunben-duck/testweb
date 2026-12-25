@@ -68,7 +68,7 @@ notificationPublisher.publish(
 
 ## 通知与处理
 
-**绑定会话的工作台待办回答新增或刷新。** Redis 内部只传会话和消息 ID。WS 在登录用户权限下读取最新回答，将 `data.message` 随通知发送。待办卡的 `payload.diyCardScene` 等于 Agent 上报的 `data`，办结后等于 `resultData`，不合并旧表单。完整示例见[私聊待办回答](architecture/workbench/workbench-frontend-integration.md#31-在绑定的私聊中展示同一张待办)。队列满或临时读取失败时可能只收到以下两个 ID：
+**绑定会话的工作台待办回答新增或刷新。** Redis 内部只传会话和消息 ID。WS 在登录用户权限下读取最新回答，将 `data.message` 随通知发送。待办卡的 `payload.diyCardScene` 等于 Agent 上报的 `data`，办结后将 `resultData` 递归合入本轮最新 `data`。传空对象保留原卡，未传结果时会话卡面为空对象。已办卡始终只读。待办和已办可携带同级 `payload.cardUrl`，只使用服务端配置的渲染地址。完整示例见[私聊待办回答](architecture/workbench/workbench-frontend-integration.md#31-在绑定的私聊中展示同一张待办)。队列满或临时读取失败时可能只收到以下两个 ID：
 
 ```json
 {"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_invoice"}}}

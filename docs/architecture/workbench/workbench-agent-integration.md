@@ -269,16 +269,19 @@ HTTP 200。
 
 **聊天卡面直接使用原始对象。** 例如待办 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，
 聊天回答的 `parts[].payload.diyCardScene` 就是该对象，不需要再包一层 `diyCardScene`。
+会话中待办、已办的渲染地址 `parts[].payload.cardUrl` 由 EX 统一配置，和 `diyCardScene` 同级。
+Agent 无需为会话提供地址；步骤卡顶层的 `cardUrl` 仍只用于工作台步骤展示，不作为会话地址的回退值。
 表单由卡片前端向业务产品提交，办理成功后由 Agent 回报，例如：
 
 ```json
 {"kind":"STATE_CHANGE","eventId":"handled-review-17","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-review-1","cardId":"review-17","receiptId":"receipt-J17","resultSummary":"复核通过","resultData":{"approved":true}}}]}
 ```
 
-办结后，原回答的 `payload.diyCardScene` 整体替换为 `{"approved":true}`，不会保留 `options` 或 `ref`。
-请在 `resultData` 中提供已办卡渲染需要的完整对象，不能只传差异。省略或传 `{}` 时聊天已办卡面为 `{}`。
-`resultSummary`、`workbenchStatus`、`canHandle` 与卡面同级，不写入自定义对象。
-这是会话历史的展示规则，工作台步骤历史接口仍按原规则展示原卡及合并结果。
+办结后，原回答的 `payload.diyCardScene` 为 `{"ref":"J17","options":["通过","退回"],"approved":true}`。
+Agent 可只传变化字段。只要提供 `resultData`，会话历史、实时通知和步骤历史的已办结果就按同一规则生成：
+以该轮该卡最后一次保存的 `data` 为基础，同名对象递归合并，数组整体替换，其他同名值以回执为准，保留显式 null。
+传 `{}` 保留原卡；完全省略 `resultData` 时，会话卡面仍为 `{}`，步骤历史保留 `displayData`，不生成 `resultData`。
+`resultSummary`、`workbenchStatus`、`canHandle` 与卡面同级。已办卡只读，不能根据自定义选项判断是否可办理。
 
 ## 月结写入：每一批的原请求和回执
 

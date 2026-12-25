@@ -36,6 +36,23 @@ public final class WorkbenchTaskJson {
             throw new IllegalStateException("Invalid persisted card JSON", ex);
         }
     }
+
+    // Keep the original displayData intact. Arrays and explicit nulls replace the corresponding form value.
+    static ObjectNode mergeCardReceipt(ObjectNode cardData, ObjectNode receipt) {
+        ObjectNode merged = cardData.objectNode();
+        merged.setAll(cardData);
+        for (var entry : receipt.properties()) {
+            String key = entry.getKey();
+            var value = entry.getValue();
+            if (cardData.get(key) instanceof ObjectNode original && value instanceof ObjectNode answer) {
+                merged.set(key, mergeCardReceipt(original, answer));
+            } else {
+                merged.set(key, value);
+            }
+        }
+        return merged;
+    }
+
     public JsonNode parse(String value) {
         try { return mapper.readTree(value); }
         catch (JsonProcessingException ex) { throw new IllegalStateException("Invalid persisted task JSON", ex); }

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.huawei.it.ex.one.application.config.WorkbenchProperties;
 import com.huawei.it.ex.one.application.facade.ChatSessionFacade;
 import com.huawei.it.ex.one.application.service.chat.ChatFeedbackApplicationService;
 import com.huawei.it.ex.one.application.service.chat.ChatRunApplicationService;
@@ -29,12 +30,82 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.env.MockEnvironment;
 
+import java.io.IOException;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 class WorkbenchCardAnswerHistoryTest {
+    @Test
+    void chatCardUrlIsOptionalAndBindsFromEnvironmentOrFullPropertyName() throws IOException {
+        var env = new MockEnvironment();
+        new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yml"))
+                .forEach(env.getPropertySources()::addLast);
+        assertThat(Binder.get(env).bind("financeex.workbench", WorkbenchProperties.class).get().getChatCardUrl())
+                .isNullOrEmpty();
+        env.setProperty("FINANCEEX_WORKBENCH_CHAT_CARD_URL", "https://example.org/env.js");
+        assertThat(Binder.get(env).bind("financeex.workbench", WorkbenchProperties.class).get().getChatCardUrl())
+                .isEqualTo("https://example.org/env.js");
+        env.setProperty("financeex.workbench.chat-card-url", "https://example.org/property.js");
+        assertThat(Binder.get(env).bind("financeex.workbench", WorkbenchProperties.class).get().getChatCardUrl())
+                .isEqualTo("https://example.org/property.js");
+    }
+
+    @Test
+    void handledSnapshotsKeepOriginalFieldsForEmptyAndPartialResultsButNotForMissingResults() {
+        var db = mock(WorkbenchCardAnswerStore.class);
+        var json = new WorkbenchTaskJson(new ObjectMapper());
+        var answers = new WorkbenchCardAnswers(db, json, new WorkbenchProperties());
+        var delivery = new HashMap<String, Object>(Map.of("tenant_id", "t", "user_id", "u", "session_id", "s"));
+        var row = new HashMap<String, Object>(Map.of("card_status", "HANDLED", "result_summary", "Approved",
+                "data_json", "{\"ref\":\"J17\",\"invoice\":{\"amount\":123,\"approved\":false}}"));
+        when(db.answerCards(any())).thenReturn(List.of(row));
+
+        assertThat(json.read(answers.snapshot(delivery).payloadJson()).required("diyCardScene")).isEmpty();
+        row.put("result_data_json", "{}");
+        assertThat(json.read(answers.snapshot(delivery).payloadJson()).required("diyCardScene"))
+                .isEqualTo(json.read((String) row.get("data_json")));
+        row.put("result_data_json", "{\"invoice\":{\"approved\":true}}");
+        var payload = json.read(answers.snapshot(delivery).payloadJson());
+        assertThat(payload.required("diyCardScene")).isEqualTo(json.read(
+                "{\"ref\":\"J17\",\"invoice\":{\"amount\":123,\"approved\":true}}"));
+        assertThat(payload.path("canHandle").booleanValue()).isFalse();
+        assertThat(payload.path("resultSummary").textValue()).isEqualTo("Approved");
+    }
+
+    @Test
+    void onlyTrustedChatConfigurationCanSetTheRendererAndOnlyOnPendingOrHandledCards() {
+        var db = mock(WorkbenchCardAnswerStore.class);
+        var json = new WorkbenchTaskJson(new ObjectMapper());
+        var config = new WorkbenchProperties();
+        var answers = new WorkbenchCardAnswers(db, json, config);
+        var delivery = new HashMap<String, Object>(Map.of("tenant_id", "t", "user_id", "u", "session_id", "s"));
+        var row = new HashMap<String, Object>(Map.of("card_status", "PENDING", "card_url", "https://agent.example/step",
+                "data_json", "{\"cardUrl\":\"https://agent.example/inner\"}", "result_data_json", "{}"));
+        when(db.answerCards(any())).thenReturn(List.of(row));
+        for (String url : List.of("", " ", "http://example.org/card", "https://example.org/card?token=blocked")) {
+            config.setChatCardUrl(url);
+            assertThat(json.read(answers.snapshot(delivery).payloadJson()).has("cardUrl")).isFalse();
+        }
+        config.setChatCardUrl("https://example.org/chat.js");
+        for (String status : List.of("PENDING", "HANDLED", "WITHDRAWN", "CLOSED_UNCONFIRMED")) {
+            row.put("card_status", status);
+            var payload = json.read(answers.snapshot(delivery).payloadJson());
+            if ("PENDING".equals(status) || "HANDLED".equals(status)) {
+                assertThat(payload.required("cardUrl").textValue()).isEqualTo(config.getChatCardUrl());
+                assertThat(payload.at("/diyCardScene/cardUrl").textValue()).isEqualTo("https://agent.example/inner");
+            } else {
+                assertThat(payload.has("cardUrl")).isFalse();
+            }
+        }
+    }
+
     @Test
     void privateHistoryResolvesReferencesInOneBatchAndDoesNotExposeThemToOperationsOrCache() {
         var user = new UserContext("t", "u", "u");
@@ -47,7 +118,9 @@ class WorkbenchCardAnswerHistoryTest {
         var controller = new ChatSessionController(facade, mock(ChatFeedbackApplicationService.class),
                 mock(ChatRunApplicationService.class), () -> user, new PermissionChecker(),
                 new ChatMessageVersionViewAssembler(), new IntentFeedbackViewAssembler(history));
-        controller.setWorkbenchCardAnswers(new WorkbenchCardAnswers(db, new WorkbenchTaskJson(new ObjectMapper())));
+        var config = new WorkbenchProperties();
+        config.setChatCardUrl("https://example.org/chat.js");
+        controller.setWorkbenchCardAnswers(new WorkbenchCardAnswers(db, new WorkbenchTaskJson(new ObjectMapper()), config));
         var ordinary = new ChatMessage("a", "t", "u", "s", null, 1L, 0, 0, "assistant",
                 "answer", null, "r", "NORMAL", false, null, null, null, null, null, now);
         var draft = WorkbenchCardAnswers.reference();
@@ -73,6 +146,7 @@ class WorkbenchCardAnswerHistoryTest {
             assertThat(view.visible()).isTrue();
             assertThat(view.channel()).isEqualTo("answer");
             assertThat(view.sourceType()).isEqualTo("diyCardScene");
+            assertThat(view.payload()).containsEntry("cardUrl", config.getChatCardUrl());
             var scene = (JsonNode) view.payload().get("diyCardScene");
             assertThat(scene.at("/ref").asInt()).isEqualTo(123);
             assertThat(scene.has("data")).isFalse();
