@@ -246,6 +246,7 @@
             <if test="ids != null or group_id == null">
                 SELECT l.message_id,l.session_id,l.task_id,NULL AS group_id,NULL AS summary,
                        v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
+                       v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at,
                        'workbench.human.reference' AS reference_type
                 FROM links l JOIN visible_cards v ON l.task_id=v.task_id AND l.step_id=v.step_id
                     AND l.wait_event_id=v.wait_event_id AND l.card_id=v.card_id
@@ -254,6 +255,8 @@
             <if test="ids != null or group_id != null">
                 SELECT m.message_id,m.session_id,m.task_id,g.group_id,g.summary,g.title,
                        NULL AS card_status,NULL AS data_json,NULL AS result_summary,NULL AS result_data_json,
+                       NULL AS card_id,NULL AS wait_event_id,NULL AS app_id,NULL AS card_type,NULL AS card_url,
+                       NULL AS creation_date,NULL AS handled_by,NULL AS handled_at,
                        'workbench.group.reference' AS reference_type
                 FROM fin_ex_wb_task_group_msg_t m JOIN bound_session b ON b.task_id=m.task_id AND b.session_id=m.session_id
                 JOIN fin_ex_wb_task_t t ON t.task_id=m.task_id
@@ -265,7 +268,8 @@
                 </choose>
             </if>
         )
-        SELECT v.message_id,v.task_id,v.group_id,v.summary,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json
+        SELECT v.message_id,v.task_id,v.group_id,v.summary,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
+               v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at
         <if test="ids != null">
             ,p.id AS part_id,p.part_order,p.created_at AS part_created_at,
             a.parent_message_id,a.node_order,a.tree_depth,a.sibling_index,a.channel,a.created_at

@@ -2539,7 +2539,7 @@
                 "format": "uri",
                 "maxLength": 2048,
                 "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
               },
               "cardType": {
                 "type": "string",
@@ -2550,7 +2550,7 @@
               "data": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。"
+                "description": "当前用户获准查看的人工卡原始 data。绑定会话的 diyCardScene 是完整待办单项，本字段在 diyCardScene.data。各字符串保留下游发送的换行、标点和 Markdown 文本。"
               },
               "waitEventId": {
                 "type": "string",
@@ -2701,7 +2701,7 @@
                   "format": "uri",
                   "maxLength": 2048,
                   "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                  "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                  "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
                 },
                 "waitEventId": {
                   "type": "string",
@@ -2743,7 +2743,7 @@
                 "data": {
                   "type": "object",
                   "additionalProperties": true,
-                  "description": "当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。"
+                  "description": "当前用户获准查看的人工卡原始 data。绑定会话的 diyCardScene 是完整待办单项，本字段在 diyCardScene.data。各字符串保留下游发送的换行、标点和 Markdown 文本。"
                 }
               },
               "required": [
@@ -2781,7 +2781,7 @@
                           "format": "uri",
                           "maxLength": 2048,
                           "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                          "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                          "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
                         },
                         "waitEventId": {
                           "type": "string",
@@ -2817,7 +2817,7 @@
                         "displayData": {
                           "type": "object",
                           "additionalProperties": true,
-                          "description": "本轮该卡最后保存的完整发卡 data，包括自定义问题、选项及嵌套字段。"
+                          "description": "本轮该卡最后保存的完整发卡 data。绑定会话的 diyCardScene 为完整历史单项；已办、撤回、未确认关闭均保留 displayData 且只读。"
                         },
                         "status": {
                           "type": "string",
@@ -2871,7 +2871,7 @@
                           "format": "uri",
                           "maxLength": 2048,
                           "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                          "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                          "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
                         },
                         "waitEventId": {
                           "type": "string",
@@ -2907,7 +2907,7 @@
                         "displayData": {
                           "type": "object",
                           "additionalProperties": true,
-                          "description": "本轮该卡最后保存的完整发卡 data，包括自定义问题、选项及嵌套字段。"
+                          "description": "本轮该卡最后保存的完整发卡 data。绑定会话的 diyCardScene 为完整历史单项；已办、撤回、未确认关闭均保留 displayData 且只读。"
                         },
                         "status": {
                           "type": "string",

@@ -39,20 +39,20 @@ const executionDetails = { ...arr(obj({
   title:{...text,pattern:'\\S',maxLength:100}, result:{...text,pattern:'\\S',maxLength:1000}
 },['title'])), maxItems:128, description:'默认在首次 RUNNING → COMPLETED 时冻结有序业务动作，所有当前任务成员可见。联调模式允许在完成时或步骤已完成后补报。' };
 const trustedHttpsUrl = {...text, format:'uri', maxLength:2048, pattern:'^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)'};
-const cardUrl = {...trustedHttpsUrl, description:'选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。'};
+const cardUrl = {...trustedHttpsUrl, description:'步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。'};
 const resultUrl = {...trustedHttpsUrl, description:'步骤完成时可选的业务结果页。联调模式允许补报已完成步骤的结果页。须通过服务端的可信 HTTPS 地址校验，禁止 URL 用户信息、凭据和跳转参数。'};
 const completedStatus = {properties:{status:enums('COMPLETED')}};
 const resultData = {...dict, description:'可选办理结果对象，与 resultSummary 独立。允许 {}，顶层不可为 null 或数组。内部字段及内容由 Agent 定义。查询已办历史时，服务端将其与完整发卡 data 合并。'};
 const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handledAt:{...date,maxLength:64}, handledBy:id,
   resultSummary:{...text,pattern:'\\S',maxLength:1000},resultData}, ['stepId','waitEventId','cardId','receiptId']);
 const humanCardData = {...dict, description:'Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。'};
-const publicHumanCardData = {...dict, description:'当前用户获准查看的人工卡原始 data。JSON 解码后，各字符串保留下游发送的换行、标点和 Markdown 文本。'};
+const publicHumanCardData = {...dict, description:'当前用户获准查看的人工卡原始 data。绑定会话的 diyCardScene 是完整待办单项，本字段在 diyCardScene.data。各字符串保留下游发送的换行、标点和 Markdown 文本。'};
 const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
 const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
 const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
   data:publicHumanCardData}, [...confirmationRequired,'data']);
 const readOnlyCard = {...confirmationBase, canHandle:{type:'boolean',enum:[false]},
-  displayData:{...dict,description:'本轮该卡最后保存的完整发卡 data，包括自定义问题、选项及嵌套字段。'}};
+  displayData:{...dict,description:'本轮该卡最后保存的完整发卡 data。绑定会话的 diyCardScene 为完整历史单项；已办、撤回、未确认关闭均保留 displayData 且只读。'}};
 const requiredHistory = [...confirmationRequired,'displayData'];
 const historyConfirmation = one(
   obj({...readOnlyCard, status:enums('HANDLED'), handledAt:date, handledBy:id, resultSummary:str,

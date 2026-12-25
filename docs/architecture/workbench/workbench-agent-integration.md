@@ -269,21 +269,21 @@ HTTP 200。
 办理成功仍用 `step.card_handled`，不要另发同内容的新卡。更新、办理、撤回和结束等待都刷新原回答；
 新一轮等待复用同一个卡号时是另一条回答。同步 ACK 表示工作台已提交，不代表用户已看到消息。
 
-**聊天卡面直接使用原始对象。** 例如待办 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，
-聊天回答的 `parts[].payload.diyCardScene` 就是该对象，不需要再包一层 `diyCardScene`。
-会话中待办、已办的渲染地址 `parts[].payload.cardUrl` 由 EX 统一配置，和 `diyCardScene` 同级。
-Agent 无需为会话提供地址；步骤卡顶层的 `cardUrl` 仍只用于工作台步骤展示，不作为会话地址的回退值。
+**会话使用步骤接口的完整单卡对象。** 以下用 `scene` 表示 `parts[].payload.diyCardScene`。
+待办对应 `humanConfirmations.pending[]` 的一项，保留 `cardId`、`waitEventId`、`appId`、业务 `cardType`、可选标题和地址、发卡时间、状态及办理权限。
+例如 Agent 发的 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，会话在 `scene.data` 收到该对象。Agent 不要另包一层 `diyCardScene`。
+外层 `payload.cardUrl` 由 EX 统一配置；卡片上报的地址通过校验后保留在 `scene.cardUrl`，不能替代会话渲染入口。
 表单由卡片前端向业务产品提交，办理成功后由 Agent 回报，例如：
 
 ```json
 {"kind":"STATE_CHANGE","eventId":"handled-review-17","agentId":"close-lead","assignmentVersion":"1","expectedTaskVersion":"4","changes":[{"type":"step.card_handled","data":{"stepId":"s1","waitEventId":"wait-review-1","cardId":"review-17","receiptId":"receipt-J17","resultSummary":"复核通过","resultData":{"approved":true}}}]}
 ```
 
-办结后，原回答的 `payload.diyCardScene` 为 `{"ref":"J17","options":["通过","退回"],"approved":true}`。
+办结后，原回答的 `scene` 等于工作台 `humanConfirmations.history.items[]` 的对应单项。原始表单在 `scene.displayData`，`scene.resultData` 为 `{"ref":"J17","options":["通过","退回"],"approved":true}`。
 Agent 可只传变化字段。只要提供 `resultData`，会话历史、实时通知和步骤历史的已办结果就按同一规则生成：
 以该轮该卡最后一次保存的 `data` 为基础，同名对象递归合并，数组整体替换，其他同名值以回执为准，保留显式 null。
-传 `{}` 保留原卡；完全省略 `resultData` 时，会话卡面仍为 `{}`，步骤历史保留 `displayData`，不生成 `resultData`。
-`resultSummary`、`workbenchStatus`、`canHandle` 与卡面同级。已办卡只读，不能根据自定义选项判断是否可办理。
+传 `{}` 保留原卡；省略 `resultData` 时，已办对象仍返回 `displayData`，不生成 `resultData`。有回传时包含 `handledBy`、`handledAt` 和 `resultSummary`。
+已撤回、未确认关闭的历史卡同样保留授权后的 `displayData`。外层继续返回 `workbenchStatus`、`canHandle` 及可选的 `resultSummary`。仅待处理卡可办理，不根据表单内的按钮或业务状态判断。
 
 ## 月结写入：每一批的原请求和回执
 

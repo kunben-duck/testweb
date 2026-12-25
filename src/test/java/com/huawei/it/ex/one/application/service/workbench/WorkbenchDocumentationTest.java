@@ -12,6 +12,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -49,6 +52,34 @@ class WorkbenchDocumentationTest {
         List<JsonNode> result = new ArrayList<>();
         while (matches.find()) result.add(JSON.readTree(matches.group(1)));
         return result;
+    }
+
+    @Test
+    void chatNotificationsAndHistoryDocumentTheSameCardBeforeAndAfterHandling() throws Exception {
+        var options = new LoaderOptions();
+        options.setAllowDuplicateKeys(false);
+        Map<?, ?> spec = new Yaml(new SafeConstructor(options)).load(
+                Files.readString(DOCS.resolve("openapi/financeex-chatservice-v1.yaml")));
+        JsonNode examples = JSON.valueToTree(((Map<?, ?>) spec.get("components")).get("examples"));
+        var manual = examples(Files.readString(WB.resolve("workbench-frontend-integration.md")));
+        var pending = examples.at("/WebSocketSessionCardPending/value");
+        var handled = examples.at("/WebSocketSessionCardUpdated/value");
+        var before = examples.at("/SessionCardPendingHistory/value");
+        var after = examples.at("/SessionCardHandledHistory/value");
+        assertThat(manual).contains(pending, handled, before, after);
+        var first = pending.at("/notification/data/message");
+        var last = handled.at("/notification/data/message");
+        for (String field : List.of("/messageId", "/sessionId", "/parts/0/partId", "/createdAt")) {
+            assertThat(last.requiredAt(field)).isEqualTo(first.requiredAt(field));
+        }
+        assertThat(first.requiredAt("/parts/0/payload")).isEqualTo(before.requiredAt("/items/0/parts/0/payload"));
+        assertThat(last.requiredAt("/parts/0/payload")).isEqualTo(after.requiredAt("/items/0/parts/0/payload"));
+        var form = first.requiredAt("/parts/0/payload/diyCardScene");
+        var receipt = last.requiredAt("/parts/0/payload/diyCardScene");
+        assertThat(form.required("data")).isEqualTo(receipt.required("displayData"));
+        assertThat(form.required("status").textValue()).isEqualTo("PENDING");
+        assertThat(receipt.required("status").textValue()).isEqualTo("HANDLED");
+        assertThat(receipt.requiredAt("/resultData/approved").booleanValue()).isTrue();
     }
 
     @Test

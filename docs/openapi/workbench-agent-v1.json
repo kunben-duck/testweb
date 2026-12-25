@@ -2529,7 +2529,7 @@
                           "format": "uri",
                           "maxLength": 2048,
                           "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                          "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                          "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
                         },
                         "cardType": {
                           "type": "string",
@@ -3155,7 +3155,7 @@
                 "format": "uri",
                 "maxLength": 2048,
                 "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
               },
               "cardType": {
                 "type": "string",
@@ -3300,7 +3300,7 @@
                       "format": "uri",
                       "maxLength": 2048,
                       "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
-                      "description": "选用人工确认项渲染资源的 HTTPS 地址。省略时按 cardType 渲染。"
+                      "description": "步骤人工确认项的 HTTPS 渲染地址。省略时按 cardType 渲染。授权会话在 diyCardScene.cardUrl 保留此地址；外层会话渲染入口 payload.cardUrl 只取 EX 配置。"
                     },
                     "cardType": {
                       "type": "string",

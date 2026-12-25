@@ -84,7 +84,9 @@ class UserNotificationProtocolTest {
     void taskHintsResolveToPrivateAnswersAndFallBackToRefreshWithoutStoppingOtherNotifications() throws Exception {
         var cards = mock(WorkbenchCardAnswers.class);
         var hint = new UserNotification("session.card.updated", Map.of("sessionId", "s", "messageId", "m"));
-        var payload = Map.of("diyCardScene", Map.of("approved", true));
+        var payload = Map.of("diyCardScene", Map.of("cardId", "invoice", "status", "HANDLED",
+                "canHandle", false, "displayData", Map.of("ref", "J17"),
+                "resultData", Map.of("ref", "J17", "approved", true)));
         var answer = Map.of("role", "assistant", "messageId", "m", "parts", List.of(Map.of("payload", payload)));
         var full = new UserNotification("session.card.updated", Map.of("sessionId", "s", "messageId", "m", "message", answer));
         when(cards.notification(user, hint)).thenReturn(full).thenThrow(new IllegalStateException("retry read"));
@@ -102,7 +104,9 @@ class UserNotificationProtocolTest {
         listener.get().accept(hint);
         listener.get().accept(hint);
         var pushed = mapper.readTree(mapper.writeValueAsString(queue.poll(3, TimeUnit.SECONDS)));
-        assertThat(pushed.at("/notification/data/message/parts/0/payload/diyCardScene/approved").asBoolean()).isTrue();
+        var scene = pushed.at("/notification/data/message/parts/0/payload/diyCardScene");
+        assertThat(scene.required("cardId").textValue()).isEqualTo("invoice");
+        assertThat(scene.requiredAt("/resultData/approved").asBoolean()).isTrue();
         assertThat(queue.poll(3, TimeUnit.SECONDS).notification()).isEqualTo(hint);
         listener.get().accept(new UserNotification("session.title.updated", Map.of("sessionId", "s")));
         assertThat(queue.remove().notification().type()).isEqualTo("session.title.updated");

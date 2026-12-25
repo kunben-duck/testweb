@@ -578,68 +578,355 @@
 {"id":"watch-cards","type":"subscribe-user-notifications"}
 ```
 
-**首次展示。** 任务已关联这位用户的私聊，且用户可见本轮待办。Agent 发来的 `data` 是
-`{"ref":"J17","options":["通过","退回"]}`。聊天收到下面的回答。虽然正文为空，仍要显示 `channel=answer` 的可见 Part：
+以下用同一张计税卡片说明一次待办从收到到办理的过程。已绑定且有权限的用户收到独立的 assistant 消息。`content` 为空、`runId` 为 null，仍须展示 `channel=answer` 的可见卡片。下文 `scene` 表示 `parts[].payload.diyCardScene`。
+
+**① 首次推送：待处理。** 读取 `notification.data.message`。`scene` 是工作台 `humanConfirmations.pending[]` 的完整单项，业务字段在 `scene.data`，不再平铺。
 
 ```json
 {
-  "type":"notification",
-  "notification":{"type":"session.card.updated","data":{
-    "sessionId":"session_zhou","messageId":"msg_invoice",
-    "message":{
-      "sessionId":"session_zhou","messageId":"msg_invoice","role":"assistant","runId":null,"content":"",
-      "createdAt":"2026-12-24T02:00:00Z","parentMessageId":"msg_previous","channel":"PC",
-      "nodeOrder":12,"treeDepth":5,"siblingIndex":0,
-      "parts":[{
-        "partId":"part_invoice","messageId":"msg_invoice","partOrder":1,"createdAt":"2026-12-24T02:00:00Z",
-        "partType":"CARD","channel":"answer","sourceType":"diyCardScene","title":"发票复核",
-        "visible":true,"displayHint":"inline","status":"INFO",
-        "payload":{
-          "source":"domain-agent","sourceType":"diyCardScene","cardType":"diyCardScene","cardSources":["diyCardScene"],
-          "cardUrl":"https://finance.example.invalid/cards/workbench.js",
-          "diyCardScene":{"ref":"J17","options":["通过","退回"]},
-          "workbenchStatus":"PENDING","canHandle":true
-        }
-      }]
+  "type": "notification",
+  "notification": {
+    "type": "session.card.updated",
+    "data": {
+      "sessionId": "session_zhou",
+      "messageId": "msg_tax_001",
+      "message": {
+        "sessionId": "session_zhou",
+        "messageId": "msg_tax_001",
+        "role": "assistant",
+        "content": "",
+        "runId": null,
+        "createdAt": "2026-12-25T10:05:02Z",
+        "parentMessageId": "msg_prev",
+        "channel": "PC",
+        "nodeOrder": 12,
+        "treeDepth": 5,
+        "siblingIndex": 0,
+        "parts": [
+          {
+            "partId": "part_tax_001",
+            "messageId": "msg_tax_001",
+            "partOrder": 1,
+            "createdAt": "2026-12-25T10:05:02Z",
+            "partType": "CARD",
+            "sourceType": "diyCardScene",
+            "title": "请确认深圳分公司计税结果",
+            "status": "INFO",
+            "channel": "answer",
+            "visible": true,
+            "displayHint": "inline",
+            "payload": {
+              "source": "domain-agent",
+              "sourceType": "diyCardScene",
+              "cardType": "diyCardScene",
+              "cardSources": [
+                "diyCardScene"
+              ],
+              "cardUrl": "https://example.com/configured-card/index.js",
+              "workbenchStatus": "PENDING",
+              "canHandle": true,
+              "diyCardScene": {
+                "cardId": "card_001",
+                "waitEventId": "evt_wait_001",
+                "appId": "tax",
+                "cardType": "TAX_CONFIRM",
+                "cardUrl": "https://example.com/tax-card/index.js",
+                "title": "请确认深圳分公司计税结果",
+                "createdAt": "2026-12-25T10:05:00Z",
+                "status": "PENDING",
+                "canHandle": true,
+                "data": {
+                  "companyName": "深圳分公司",
+                  "taxAmount": 12800,
+                  "taxPeriod": "2026-12",
+                  "status": "PENDING",
+                  "buttons": [
+                    "确认",
+                    "退回"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
     }
-  }}
+  }
 }
 ```
 
-**原位更新。** 卡片自行向业务产品提交，聊天前端不向 ChatService 递交答案。Agent 办结回报只带
-`resultData={"approved":true}` 和摘要时，原消息变为下例。服务端已将回执合入该轮该卡最新的 `data`，
-保留原有的 `ref` 和 `options`。前端直接展示新的 `payload.diyCardScene`，不要再次合并；即使保留选项也只能只读展示。
+**② 办理前刷新。** `GET /v1/chat/sessions/session_zhou/messages?limit=50` 从 `items[]` 取消息（两份历史示例只列目标消息，省略可选的反馈及版本信息）。消息和 Part 的时间是会话投递时间，`scene.createdAt` 是工作台的发卡时间。
 
 ```json
 {
-  "type":"notification",
-  "notification":{"type":"session.card.updated","data":{
-    "sessionId":"session_zhou","messageId":"msg_invoice",
-    "message":{
-      "sessionId":"session_zhou","messageId":"msg_invoice","role":"assistant","runId":null,"content":"",
-      "createdAt":"2026-12-24T02:00:00Z","parentMessageId":"msg_previous","channel":"PC",
-      "nodeOrder":12,"treeDepth":5,"siblingIndex":0,
-      "parts":[{
-        "partId":"part_invoice","messageId":"msg_invoice","partOrder":1,"createdAt":"2026-12-24T02:00:00Z",
-        "partType":"CARD","channel":"answer","sourceType":"diyCardScene","title":"发票复核",
-        "visible":true,"displayHint":"inline","status":"INFO",
-        "payload":{
-          "source":"domain-agent","sourceType":"diyCardScene","cardType":"diyCardScene","cardSources":["diyCardScene"],
-          "cardUrl":"https://finance.example.invalid/cards/workbench.js",
-          "diyCardScene":{"ref":"J17","options":["通过","退回"],"approved":true},
-          "workbenchStatus":"HANDLED","canHandle":false,"resultSummary":"复核通过"
+  "items": [
+    {
+      "sessionId": "session_zhou",
+      "messageId": "msg_tax_001",
+      "role": "assistant",
+      "content": "",
+      "runId": null,
+      "createdAt": "2026-12-25T10:05:02Z",
+      "parentMessageId": "msg_prev",
+      "channel": "PC",
+      "nodeOrder": 12,
+      "treeDepth": 5,
+      "siblingIndex": 0,
+      "parts": [
+        {
+          "partId": "part_tax_001",
+          "messageId": "msg_tax_001",
+          "partOrder": 1,
+          "createdAt": "2026-12-25T10:05:02Z",
+          "partType": "CARD",
+          "sourceType": "diyCardScene",
+          "title": "请确认深圳分公司计税结果",
+          "status": "INFO",
+          "channel": "answer",
+          "visible": true,
+          "displayHint": "inline",
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "diyCardScene",
+            "cardType": "diyCardScene",
+            "cardSources": [
+              "diyCardScene"
+            ],
+            "cardUrl": "https://example.com/configured-card/index.js",
+            "workbenchStatus": "PENDING",
+            "canHandle": true,
+            "diyCardScene": {
+              "cardId": "card_001",
+              "waitEventId": "evt_wait_001",
+              "appId": "tax",
+              "cardType": "TAX_CONFIRM",
+              "cardUrl": "https://example.com/tax-card/index.js",
+              "title": "请确认深圳分公司计税结果",
+              "createdAt": "2026-12-25T10:05:00Z",
+              "status": "PENDING",
+              "canHandle": true,
+              "data": {
+                "companyName": "深圳分公司",
+                "taxAmount": 12800,
+                "taxPeriod": "2026-12",
+                "status": "PENDING",
+                "buttons": [
+                  "确认",
+                  "退回"
+                ]
+              }
+            }
+          },
+          "runId": null,
+          "contentText": null
         }
-      }]
+      ],
+      "tokenCount": null,
+      "assistantSource": null,
+      "originType": "NORMAL",
+      "locked": false,
+      "sourceSessionId": null,
+      "sourceMessageId": null,
+      "editedFromMessageId": null,
+      "regeneratedFromMessageId": null,
+      "metadataJson": null,
+      "attachments": []
     }
-  }}
+  ],
+  "nextCursor": null
 }
 ```
+
+**③ 办理后推送：更新原回答。** 卡片通过业务产品办理，不向 ChatService 提交答案。假设 Agent 成功回报办理人、时间、摘要和 `resultData={"status":"COMPLETED","buttons":[],"approved":true,"confirmUser":"张三"}`。`scene` 变为工作台 `humanConfirmations.history.items[]` 的完整单项，`displayData` 保留发卡数据，`resultData` 已含合并后的完整结果。
+
+```json
+{
+  "type": "notification",
+  "notification": {
+    "type": "session.card.updated",
+    "data": {
+      "sessionId": "session_zhou",
+      "messageId": "msg_tax_001",
+      "message": {
+        "sessionId": "session_zhou",
+        "messageId": "msg_tax_001",
+        "role": "assistant",
+        "content": "",
+        "runId": null,
+        "createdAt": "2026-12-25T10:05:02Z",
+        "parentMessageId": "msg_prev",
+        "channel": "PC",
+        "nodeOrder": 12,
+        "treeDepth": 5,
+        "siblingIndex": 0,
+        "parts": [
+          {
+            "partId": "part_tax_001",
+            "messageId": "msg_tax_001",
+            "partOrder": 1,
+            "createdAt": "2026-12-25T10:05:02Z",
+            "partType": "CARD",
+            "sourceType": "diyCardScene",
+            "title": "请确认深圳分公司计税结果",
+            "status": "INFO",
+            "channel": "answer",
+            "visible": true,
+            "displayHint": "inline",
+            "payload": {
+              "source": "domain-agent",
+              "sourceType": "diyCardScene",
+              "cardType": "diyCardScene",
+              "cardSources": [
+                "diyCardScene"
+              ],
+              "cardUrl": "https://example.com/configured-card/index.js",
+              "workbenchStatus": "HANDLED",
+              "canHandle": false,
+              "resultSummary": "深圳分公司计税结果已确认",
+              "diyCardScene": {
+                "cardId": "card_001",
+                "waitEventId": "evt_wait_001",
+                "appId": "tax",
+                "cardType": "TAX_CONFIRM",
+                "cardUrl": "https://example.com/tax-card/index.js",
+                "title": "请确认深圳分公司计税结果",
+                "createdAt": "2026-12-25T10:05:00Z",
+                "status": "HANDLED",
+                "canHandle": false,
+                "handledBy": "00859938",
+                "handledAt": "2026-12-25T10:30:00Z",
+                "resultSummary": "深圳分公司计税结果已确认",
+                "displayData": {
+                  "companyName": "深圳分公司",
+                  "taxAmount": 12800,
+                  "taxPeriod": "2026-12",
+                  "status": "PENDING",
+                  "buttons": [
+                    "确认",
+                    "退回"
+                  ]
+                },
+                "resultData": {
+                  "companyName": "深圳分公司",
+                  "taxAmount": 12800,
+                  "taxPeriod": "2026-12",
+                  "status": "COMPLETED",
+                  "buttons": [],
+                  "approved": true,
+                  "confirmUser": "张三"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+**④ 办理后刷新。** 再次请求同一历史接口，`messageId`、`partId` 和创建时间不变。已有旧版关联消息读取时也返回新结构，无需依赖旧卡面或等待补推。
+
+```json
+{
+  "items": [
+    {
+      "sessionId": "session_zhou",
+      "messageId": "msg_tax_001",
+      "role": "assistant",
+      "content": "",
+      "runId": null,
+      "createdAt": "2026-12-25T10:05:02Z",
+      "parentMessageId": "msg_prev",
+      "channel": "PC",
+      "nodeOrder": 12,
+      "treeDepth": 5,
+      "siblingIndex": 0,
+      "parts": [
+        {
+          "partId": "part_tax_001",
+          "messageId": "msg_tax_001",
+          "partOrder": 1,
+          "createdAt": "2026-12-25T10:05:02Z",
+          "partType": "CARD",
+          "sourceType": "diyCardScene",
+          "title": "请确认深圳分公司计税结果",
+          "status": "INFO",
+          "channel": "answer",
+          "visible": true,
+          "displayHint": "inline",
+          "payload": {
+            "source": "domain-agent",
+            "sourceType": "diyCardScene",
+            "cardType": "diyCardScene",
+            "cardSources": [
+              "diyCardScene"
+            ],
+            "cardUrl": "https://example.com/configured-card/index.js",
+            "workbenchStatus": "HANDLED",
+            "canHandle": false,
+            "resultSummary": "深圳分公司计税结果已确认",
+            "diyCardScene": {
+              "cardId": "card_001",
+              "waitEventId": "evt_wait_001",
+              "appId": "tax",
+              "cardType": "TAX_CONFIRM",
+              "cardUrl": "https://example.com/tax-card/index.js",
+              "title": "请确认深圳分公司计税结果",
+              "createdAt": "2026-12-25T10:05:00Z",
+              "status": "HANDLED",
+              "canHandle": false,
+              "handledBy": "00859938",
+              "handledAt": "2026-12-25T10:30:00Z",
+              "resultSummary": "深圳分公司计税结果已确认",
+              "displayData": {
+                "companyName": "深圳分公司",
+                "taxAmount": 12800,
+                "taxPeriod": "2026-12",
+                "status": "PENDING",
+                "buttons": [
+                  "确认",
+                  "退回"
+                ]
+              },
+              "resultData": {
+                "companyName": "深圳分公司",
+                "taxAmount": 12800,
+                "taxPeriod": "2026-12",
+                "status": "COMPLETED",
+                "buttons": [],
+                "approved": true,
+                "confirmUser": "张三"
+              }
+            }
+          },
+          "runId": null,
+          "contentText": null
+        }
+      ],
+      "tokenCount": null,
+      "assistantSource": null,
+      "originType": "NORMAL",
+      "locked": false,
+      "sourceSessionId": null,
+      "sourceMessageId": null,
+      "editedFromMessageId": null,
+      "regeneratedFromMessageId": null,
+      "metadataJson": null,
+      "attachments": []
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+**消费与恢复规则**
 
 1. 按 `sessionId + messageId` 定位。首次收到的回答在当前路径末尾展示；已有回答按原位置和 `partId` 更新，不追加、不切换历史分支。私聊有正在运行的对话或待回答的聊天问卷时，新增回答等会话空闲后再投递。新等待轮次的同名卡是新回答。
-2. 只在 `payload.workbenchStatus=PENDING` 且 `payload.canHandle=true` 时允许办理。Part 的 `status=INFO` 不是待办状态。提供 `resultData` 时，已办 `payload.diyCardScene` 与步骤历史的 `resultData` 一致：同名对象递归合并，数组整体替换，显式 null 保留。传空对象保留原卡；省略结果、撤回（`WITHDRAWN`）、等待结束未确认（`CLOSED_UNCONFIRMED`）时会话卡面为 `{}`。
-3. 撤权可能收到 `{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_invoice","unavailable":true}}}`。立即清除旧卡面和入口，历史中不可见的 Part 也不渲染。分享、分支副本和运营代查不取得私人表单。
-4. 若通知只有两个 ID，调用 `GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_invoice&limit=1` 补读。断线或重新打开会话时按 `GET /v1/chat/sessions/session_zhou/messages?limit=50` 正常加载当前路径。以授权后的历史为准，不依赖通知补发或 Run Resume。
-5. 会话渲染地址只读 `parts[].payload.cardUrl`，与 `diyCardScene` 同级。待办和已办使用服务端统一配置，不读取业务 JSON 中的同名键或步骤页的地址。未配置有效地址、已撤回或未经确认关闭时省略该字段，按原方式展示。
+2. 只有 `payload.workbenchStatus=PENDING` 且 `payload.canHandle=true` 才允许办理。Part 的 `status=INFO` 是展示提示。已办项只读展示 `scene.resultData ?? scene.displayData`；同名子对象已递归合并，数组整体替换，显式 null 保留。回执传 `{}` 时结果等于原卡，省略结果时仅有 `displayData`。撤回（`WITHDRAWN`）或等待结束未确认（`CLOSED_UNCONFIRMED`）保留授权的 `displayData`，只读展示真实状态，不能视为已办理。
+3. 撤权可能收到 `{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_tax_001","unavailable":true}}}`。立即清除旧卡面和入口，历史中不可见的 Part 也不渲染。分享、分支副本和运营代查不取得私人表单。
+4. 若通知只有两个 ID，调用 `GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_tax_001&limit=1` 补读。断线或重新打开会话时按 `GET /v1/chat/sessions/session_zhou/messages?limit=50` 正常加载当前路径。以授权后的历史为准，不依赖通知补发或 Run Resume。
+5. 四种状态的会话渲染入口均只看 `payload.cardUrl`，未配置有效地址则省略。`scene.cardUrl` 是步骤卡的可选地址，`scene.cardType` 是业务类型，不得用它们覆盖外层会话配置。分组摘要与普通对话卡片保持原格式。
 
 ### 3.2 分组整体摘要
 

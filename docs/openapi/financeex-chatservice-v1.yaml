@@ -125,6 +125,8 @@ x-websocket:
       $ref: '#/components/examples/WebSocketRecoverRequired'
     titleUpdated:
       $ref: '#/components/examples/WebSocketTitleUpdated'
+    sessionCardPending:
+      $ref: '#/components/examples/WebSocketSessionCardPending'
     sessionCardUpdated:
       $ref: '#/components/examples/WebSocketSessionCardUpdated'
     sessionGroupSummary:
@@ -1581,6 +1583,11 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/ChatMessagePage'
                   - $ref: '#/components/schemas/ApiErrorResponse'
+              examples:
+                pendingWorkbenchCard:
+                  $ref: '#/components/examples/SessionCardPendingHistory'
+                handledWorkbenchCard:
+                  $ref: '#/components/examples/SessionCardHandledHistory'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2476,48 +2483,238 @@ components:
           type: session.title.updated
           data:
             sessionId: session_example
-    WebSocketSessionCardUpdated:
-      summary: 工作台待办回答已新增或变更，按消息 ID 插入或替换本人的会话回答
+    WebSocketSessionCardPending:
+      summary: 待办卡首次推送，展示完整待办单项
       value:
         type: notification
         notification:
           type: session.card.updated
           data:
             sessionId: session_zhou
-            messageId: msg_invoice
+            messageId: msg_tax_001
             message:
               sessionId: session_zhou
-              messageId: msg_invoice
+              messageId: msg_tax_001
               role: assistant
-              content: ''
+              content: ""
               runId: null
+              createdAt: "2026-12-25T10:05:02Z"
+              parentMessageId: msg_prev
+              channel: PC
               nodeOrder: 12
-              parentMessageId: msg_previous
               treeDepth: 5
               siblingIndex: 0
-              createdAt: '2026-12-24T02:00:00Z'
               parts:
-                - partId: part_invoice
-                  messageId: msg_invoice
+                - partId: part_tax_001
+                  messageId: msg_tax_001
+                  partOrder: 1
+                  createdAt: "2026-12-25T10:05:02Z"
                   partType: CARD
                   sourceType: diyCardScene
-                  title: 发票复核
+                  title: "请确认深圳分公司计税结果"
+                  status: INFO
                   channel: answer
                   visible: true
                   displayHint: inline
-                  status: INFO
-                  partOrder: 1
-                  createdAt: '2026-12-24T02:00:00Z'
                   payload:
                     source: domain-agent
                     sourceType: diyCardScene
                     cardType: diyCardScene
-                    cardSources: [diyCardScene]
-                    cardUrl: https://finance.example.invalid/cards/workbench.js
-                    diyCardScene: {ref: J17, options: [通过, 退回], approved: true}
+                    cardSources: ["diyCardScene"]
+                    cardUrl: "https://example.com/configured-card/index.js"
+                    workbenchStatus: PENDING
+                    canHandle: true
+                    diyCardScene:
+                      cardId: card_001
+                      waitEventId: evt_wait_001
+                      appId: tax
+                      cardType: TAX_CONFIRM
+                      cardUrl: "https://example.com/tax-card/index.js"
+                      title: "请确认深圳分公司计税结果"
+                      createdAt: "2026-12-25T10:05:00Z"
+                      status: PENDING
+                      canHandle: true
+                      data: {"companyName": "深圳分公司", "taxAmount": 12800, "taxPeriod": "2026-12", "status": "PENDING", "buttons": ["确认", "退回"]}
+    SessionCardPendingHistory:
+      summary: 待办卡办理前的会话历史
+      value:
+        items:
+          - sessionId: session_zhou
+            messageId: msg_tax_001
+            role: assistant
+            content: ""
+            runId: null
+            createdAt: "2026-12-25T10:05:02Z"
+            parentMessageId: msg_prev
+            channel: PC
+            nodeOrder: 12
+            treeDepth: 5
+            siblingIndex: 0
+            parts:
+              - partId: part_tax_001
+                messageId: msg_tax_001
+                partOrder: 1
+                createdAt: "2026-12-25T10:05:02Z"
+                partType: CARD
+                sourceType: diyCardScene
+                title: "请确认深圳分公司计税结果"
+                status: INFO
+                channel: answer
+                visible: true
+                displayHint: inline
+                payload:
+                  source: domain-agent
+                  sourceType: diyCardScene
+                  cardType: diyCardScene
+                  cardSources: ["diyCardScene"]
+                  cardUrl: "https://example.com/configured-card/index.js"
+                  workbenchStatus: PENDING
+                  canHandle: true
+                  diyCardScene:
+                    cardId: card_001
+                    waitEventId: evt_wait_001
+                    appId: tax
+                    cardType: TAX_CONFIRM
+                    cardUrl: "https://example.com/tax-card/index.js"
+                    title: "请确认深圳分公司计税结果"
+                    createdAt: "2026-12-25T10:05:00Z"
+                    status: PENDING
+                    canHandle: true
+                    data: {"companyName": "深圳分公司", "taxAmount": 12800, "taxPeriod": "2026-12", "status": "PENDING", "buttons": ["确认", "退回"]}
+                runId: null
+                contentText: null
+            tokenCount: null
+            assistantSource: null
+            originType: NORMAL
+            locked: false
+            sourceSessionId: null
+            sourceMessageId: null
+            editedFromMessageId: null
+            regeneratedFromMessageId: null
+            metadataJson: null
+            attachments: []
+        nextCursor: null
+    WebSocketSessionCardUpdated:
+      summary: 已办卡刷新通知，更新原消息和 Part
+      value:
+        type: notification
+        notification:
+          type: session.card.updated
+          data:
+            sessionId: session_zhou
+            messageId: msg_tax_001
+            message:
+              sessionId: session_zhou
+              messageId: msg_tax_001
+              role: assistant
+              content: ""
+              runId: null
+              createdAt: "2026-12-25T10:05:02Z"
+              parentMessageId: msg_prev
+              channel: PC
+              nodeOrder: 12
+              treeDepth: 5
+              siblingIndex: 0
+              parts:
+                - partId: part_tax_001
+                  messageId: msg_tax_001
+                  partOrder: 1
+                  createdAt: "2026-12-25T10:05:02Z"
+                  partType: CARD
+                  sourceType: diyCardScene
+                  title: "请确认深圳分公司计税结果"
+                  status: INFO
+                  channel: answer
+                  visible: true
+                  displayHint: inline
+                  payload:
+                    source: domain-agent
+                    sourceType: diyCardScene
+                    cardType: diyCardScene
+                    cardSources: ["diyCardScene"]
+                    cardUrl: "https://example.com/configured-card/index.js"
                     workbenchStatus: HANDLED
                     canHandle: false
-                    resultSummary: 复核通过
+                    resultSummary: "深圳分公司计税结果已确认"
+                    diyCardScene:
+                      cardId: card_001
+                      waitEventId: evt_wait_001
+                      appId: tax
+                      cardType: TAX_CONFIRM
+                      cardUrl: "https://example.com/tax-card/index.js"
+                      title: "请确认深圳分公司计税结果"
+                      createdAt: "2026-12-25T10:05:00Z"
+                      status: HANDLED
+                      canHandle: false
+                      handledBy: "00859938"
+                      handledAt: "2026-12-25T10:30:00Z"
+                      resultSummary: "深圳分公司计税结果已确认"
+                      displayData: {"companyName": "深圳分公司", "taxAmount": 12800, "taxPeriod": "2026-12", "status": "PENDING", "buttons": ["确认", "退回"]}
+                      resultData: {"companyName": "深圳分公司", "taxAmount": 12800, "taxPeriod": "2026-12", "status": "COMPLETED", "buttons": [], "approved": true, "confirmUser": "张三"}
+    SessionCardHandledHistory:
+      summary: 办理后的会话历史，保留原发卡数据和合并结果
+      value:
+        items:
+          - sessionId: session_zhou
+            messageId: msg_tax_001
+            role: assistant
+            content: ""
+            runId: null
+            createdAt: "2026-12-25T10:05:02Z"
+            parentMessageId: msg_prev
+            channel: PC
+            nodeOrder: 12
+            treeDepth: 5
+            siblingIndex: 0
+            parts:
+              - partId: part_tax_001
+                messageId: msg_tax_001
+                partOrder: 1
+                createdAt: "2026-12-25T10:05:02Z"
+                partType: CARD
+                sourceType: diyCardScene
+                title: "请确认深圳分公司计税结果"
+                status: INFO
+                channel: answer
+                visible: true
+                displayHint: inline
+                payload:
+                  source: domain-agent
+                  sourceType: diyCardScene
+                  cardType: diyCardScene
+                  cardSources: ["diyCardScene"]
+                  cardUrl: "https://example.com/configured-card/index.js"
+                  workbenchStatus: HANDLED
+                  canHandle: false
+                  resultSummary: "深圳分公司计税结果已确认"
+                  diyCardScene:
+                    cardId: card_001
+                    waitEventId: evt_wait_001
+                    appId: tax
+                    cardType: TAX_CONFIRM
+                    cardUrl: "https://example.com/tax-card/index.js"
+                    title: "请确认深圳分公司计税结果"
+                    createdAt: "2026-12-25T10:05:00Z"
+                    status: HANDLED
+                    canHandle: false
+                    handledBy: "00859938"
+                    handledAt: "2026-12-25T10:30:00Z"
+                    resultSummary: "深圳分公司计税结果已确认"
+                    displayData: {"companyName": "深圳分公司", "taxAmount": 12800, "taxPeriod": "2026-12", "status": "PENDING", "buttons": ["确认", "退回"]}
+                    resultData: {"companyName": "深圳分公司", "taxAmount": 12800, "taxPeriod": "2026-12", "status": "COMPLETED", "buttons": [], "approved": true, "confirmUser": "张三"}
+                runId: null
+                contentText: null
+            tokenCount: null
+            assistantSource: null
+            originType: NORMAL
+            locked: false
+            sourceSessionId: null
+            sourceMessageId: null
+            editedFromMessageId: null
+            regeneratedFromMessageId: null
+            metadataJson: null
+            attachments: []
+        nextCursor: null
     WebSocketSessionGroupSummary:
       summary: 绑定会话的只读分组摘要，按消息 ID 插入或替换；任务 topic 不再额外创建一条消息
       value:
@@ -4603,6 +4800,10 @@ components:
     ChatMessagePart:
       type: object
       description: |
+        绑定本人会话的工作台人工卡使用 CARD、sourceType=diyCardScene、channel=answer。
+        payload.diyCardScene 与同一用户的步骤待办或历史单项一致，包含 cardId、waitEventId、appId、业务 cardType、
+        createdAt、status、canHandle 和可选的 title、cardUrl。待办读 data，历史读 resultData 或 displayData。
+        历史和实时通知均按当前权限组装，已有消息也采用该结构；外层 payload.cardUrl 只取 EX 配置。
         历史查询可在对应技能命中节点payload中装配intentFeedback，结构同IntentFeedback。
         回放节点按candidateSwitchReplay.originRunId关联原Run；候选切换标识兜底使用sourceRunId。
         每个来源Run只标注最后一个对应命中节点；没有节点不虚构Part。
@@ -5396,10 +5597,11 @@ components:
         session.card.updated 的 data 含 sessionId、messageId 和授权后的 message，按消息 ID 原位替换。
         分组摘要使用只读 CARD，payload.diyCardScene 含 type=GROUP_SUMMARY、taskId、groupId、title、summary。
         此类回答 canHandle=false，没有 workbenchStatus，可带服务端配置的同级 cardUrl。清空或移除后按 unavailable 处理。
-        CARD Part 的 payload.diyCardScene 在待办时为 data，办结时将 resultData 递归合入本轮最新 data。
-        同名数组整体替换，显式 null 保留。回执传空对象保留原卡，未传 resultData 时会话卡面为空对象。
-        待办和已办可返回与 diyCardScene 同级的 payload.cardUrl，仅来自服务端配置。
-        未配置有效地址、已撤回或未经确认关闭时省略 cardUrl，不取步骤卡或自定义数据中的地址。
+        人工卡的 payload.diyCardScene 使用步骤 humanConfirmations.pending[] 或 history.items[] 的完整单项。
+        PENDING 含 data；HANDLED 含 displayData 和可选的 handledBy、handledAt、resultSummary、resultData。
+        resultData 已与原表单递归合并，数组整体替换，显式 null 保留。回执传空对象保留原卡，未传则省略 resultData。
+        WITHDRAWN、CLOSED_UNCONFIRMED 保留授权用户可见的 displayData。三类历史状态均只读。
+        四种状态的 payload.cardUrl 只取服务端有效配置；diyCardScene.cardUrl 为步骤卡的可选地址，不能替代外层地址。
         仅当 workbenchStatus=PENDING 且 canHandle=true 时可办理。
         unavailable=true 时移除旧卡面；仅有两个 ID 时从会话历史补读。无需订阅新 Run。
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，

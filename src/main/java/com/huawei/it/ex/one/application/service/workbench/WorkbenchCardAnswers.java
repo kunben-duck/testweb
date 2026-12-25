@@ -144,18 +144,13 @@ public class WorkbenchCardAnswers {
         return row.get("title") instanceof String title ? title : "工作台待办";
     }
 
-    // Older Part snapshots contain only the receipt. Rebuild from the same authorized card as step history.
+    // Rebuild even old Part snapshots from the current authorized workbench view.
     private ObjectNode scene(Map<String, Object> row) {
         if (row.get("group_id") instanceof String groupId) {
             return json.object().put("type", "GROUP_SUMMARY").put("taskId", (String) row.get("task_id"))
                     .put("groupId", groupId).put("title", title(row)).put("summary", (String) row.get("summary"));
         }
-        if ("PENDING".equals(row.get("card_status"))) return json.readCardData((String) row.get("data_json"));
-        if ("HANDLED".equals(row.get("card_status")) && row.get("result_data_json") instanceof String result) {
-            return WorkbenchTaskJson.mergeCardReceipt(json.readCardData((String) row.get("data_json")),
-                    json.readCardData(result));
-        }
-        return json.object();
+        return WorkbenchConfirmationHistory.card(json, row);
     }
 
     private Map<String, Object> payload(Map<String, Object> row) {
@@ -167,8 +162,7 @@ public class WorkbenchCardAnswers {
         payload.put(SCENE, scene(row));
         var status = row.get("card_status");
         String url = properties.getChatCardUrl();
-        if ((row.get("group_id") != null || "PENDING".equals(status) || "HANDLED".equals(status))
-                && WorkbenchStepCards.trusted(url)) {
+        if (WorkbenchStepCards.trusted(url)) {
             payload.put("cardUrl", url);
         }
         if (status != null) payload.put("workbenchStatus", status);

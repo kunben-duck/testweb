@@ -58,35 +58,44 @@ class WorkbenchCardAnswerHistoryTest {
     }
 
     @Test
-    void handledSnapshotsKeepOriginalFieldsForEmptyAndPartialResultsButNotForMissingResults() {
+    void handledSnapshotsAlwaysKeepDisplayDataAndDistinguishMissingEmptyAndPartialReceipts() {
         var db = mock(WorkbenchCardAnswerStore.class);
         var json = new WorkbenchTaskJson(new ObjectMapper());
         var answers = new WorkbenchCardAnswers(db, json, new WorkbenchProperties());
         var delivery = new HashMap<String, Object>(Map.of("tenant_id", "t", "user_id", "u", "session_id", "s"));
         var row = new HashMap<String, Object>(Map.of("card_status", "HANDLED", "result_summary", "Approved",
+                "creation_date", Instant.EPOCH, "card_id", "invoice", "wait_event_id", "wait",
+                "app_id", "tax", "card_type", "TAX_CONFIRM",
                 "data_json", "{\"ref\":\"J17\",\"invoice\":{\"amount\":123,\"approved\":false}}"));
         when(db.answerCards(any())).thenReturn(List.of(row));
 
-        assertThat(json.read(answers.snapshot(delivery).payloadJson()).required("diyCardScene")).isEmpty();
+        var original = json.read((String) row.get("data_json"));
+        var scene = json.read(answers.snapshot(delivery).payloadJson()).required("diyCardScene");
+        assertThat(scene.required("displayData")).isEqualTo(original);
+        assertThat(scene.has("data")).isFalse();
+        assertThat(scene.has("resultData")).isFalse();
+        assertThat(scene.required("resultSummary").textValue()).isEqualTo("Approved");
         row.put("result_data_json", "{}");
-        assertThat(json.read(answers.snapshot(delivery).payloadJson()).required("diyCardScene"))
-                .isEqualTo(json.read((String) row.get("data_json")));
+        assertThat(json.read(answers.snapshot(delivery).payloadJson()).at("/diyCardScene/resultData")).isEqualTo(original);
         row.put("result_data_json", "{\"invoice\":{\"approved\":true}}");
         var payload = json.read(answers.snapshot(delivery).payloadJson());
-        assertThat(payload.required("diyCardScene")).isEqualTo(json.read(
+        assertThat(payload.at("/diyCardScene/displayData")).isEqualTo(original);
+        assertThat(payload.at("/diyCardScene/resultData")).isEqualTo(json.read(
                 "{\"ref\":\"J17\",\"invoice\":{\"amount\":123,\"approved\":true}}"));
         assertThat(payload.path("canHandle").booleanValue()).isFalse();
         assertThat(payload.path("resultSummary").textValue()).isEqualTo("Approved");
     }
 
     @Test
-    void onlyTrustedChatConfigurationCanSetTheRendererAndOnlyOnPendingOrHandledCards() {
+    void allAuthorizedStatesKeepTheConfiguredRendererSeparateFromStepAndBusinessUrls() {
         var db = mock(WorkbenchCardAnswerStore.class);
         var json = new WorkbenchTaskJson(new ObjectMapper());
         var config = new WorkbenchProperties();
         var answers = new WorkbenchCardAnswers(db, json, config);
         var delivery = new HashMap<String, Object>(Map.of("tenant_id", "t", "user_id", "u", "session_id", "s"));
         var row = new HashMap<String, Object>(Map.of("card_status", "PENDING", "card_url", "https://agent.example/step",
+                "creation_date", Instant.EPOCH, "card_id", "invoice", "wait_event_id", "wait",
+                "app_id", "tax", "card_type", "TAX_CONFIRM",
                 "data_json", "{\"cardUrl\":\"https://agent.example/inner\"}", "result_data_json", "{}"));
         when(db.answerCards(any())).thenReturn(List.of(row));
         for (String url : List.of("", " ", "http://example.org/card", "https://example.org/card?token=blocked")) {
@@ -97,12 +106,17 @@ class WorkbenchCardAnswerHistoryTest {
         for (String status : List.of("PENDING", "HANDLED", "WITHDRAWN", "CLOSED_UNCONFIRMED")) {
             row.put("card_status", status);
             var payload = json.read(answers.snapshot(delivery).payloadJson());
-            if ("PENDING".equals(status) || "HANDLED".equals(status)) {
-                assertThat(payload.required("cardUrl").textValue()).isEqualTo(config.getChatCardUrl());
-                assertThat(payload.at("/diyCardScene/cardUrl").textValue()).isEqualTo("https://agent.example/inner");
-            } else {
-                assertThat(payload.has("cardUrl")).isFalse();
-            }
+            var scene = payload.required("diyCardScene");
+            boolean pending = "PENDING".equals(status);
+            assertThat(payload.required("cardUrl").textValue()).isEqualTo(config.getChatCardUrl());
+            assertThat(payload.required("cardType").textValue()).isEqualTo("diyCardScene");
+            assertThat(scene.required("cardUrl").textValue()).isEqualTo("https://agent.example/step");
+            assertThat(scene.required("cardType").textValue()).isEqualTo("TAX_CONFIRM");
+            assertThat(scene.required("status").textValue()).isEqualTo(status);
+            assertThat(scene.required("canHandle").booleanValue()).isEqualTo(pending);
+            assertThat(scene.required(pending ? "data" : "displayData").required("cardUrl").textValue())
+                    .isEqualTo("https://agent.example/inner");
+            assertThat(scene.has("resultData")).isEqualTo("HANDLED".equals(status));
         }
     }
 
@@ -136,7 +150,7 @@ class WorkbenchCardAnswerHistoryTest {
         when(facade.getSessionForOperations(user, "s")).thenReturn(session);
         when(db.answerCards(any())).thenReturn(List.of(Map.of("message_id", "m", "part_id", "p", "step_id", "step",
                 "card_id", "invoice", "wait_event_id", "wait", "card_status", "PENDING", "creation_date", now,
-                "data_json", "{\"ref\":123}")));
+                "app_id", "finance", "card_type", "decision", "data_json", "{\"ref\":123}")));
 
         for (var item : List.of(controller.messages("s", null, null, 50).block().items().getLast(),
                 controller.variants("s", "m").block().getFirst(),
@@ -148,8 +162,11 @@ class WorkbenchCardAnswerHistoryTest {
             assertThat(view.sourceType()).isEqualTo("diyCardScene");
             assertThat(view.payload()).containsEntry("cardUrl", config.getChatCardUrl());
             var scene = (JsonNode) view.payload().get("diyCardScene");
-            assertThat(scene.at("/ref").asInt()).isEqualTo(123);
-            assertThat(scene.has("data")).isFalse();
+            assertThat(scene.at("/data/ref").asInt()).isEqualTo(123);
+            assertThat(scene.has("ref")).isFalse();
+            assertThat(scene.required("cardId").textValue()).isEqualTo("invoice");
+            assertThat(scene.required("waitEventId").textValue()).isEqualTo("wait");
+            assertThat(scene.required("createdAt").textValue()).isEqualTo(now.toString());
         }
         assertThat(controller.operationsMessages("s", null, null, 50).block().items().getLast().parts()
                 .getFirst().payload()).isEmpty();

@@ -44,9 +44,9 @@ final class WorkbenchConfirmationHistory {
         String last = null;
         for (var row : db.humanConfirmations(key)) {
             if ("PENDING".equals(row.get("card_status"))) {
-                pending.add(card(row));
+                pending.add(card(json, row));
             } else if (items.size() < limit) {
-                items.add(card(row));
+                items.add(card(json, row));
                 last = row.get("first_output_seq").toString();
             } else {
                 page.put("nextCursor", cursors.encode(binding, new WorkbenchQueryCursor.Position(last, null)));
@@ -55,7 +55,8 @@ final class WorkbenchConfirmationHistory {
         return result;
     }
 
-    private ObjectNode card(Map<String, Object> row) {
+    // Step history and bound chat messages must expose the same authorized card.
+    static ObjectNode card(WorkbenchTaskJson json, Map<String, Object> row) {
         var result = json.object();
         text(result, row, "card_id", "cardId", "wait_event_id", "waitEventId", "card_status", "status",
                 "title", "title", "card_type", "cardType", "app_id", "appId");

@@ -24,7 +24,9 @@
 
 配置中心设置 `financeex.workbench.chat-card-url=https://finance.example.invalid/cards/workbench.js`，或设置环境变量 `FINANCEEX_WORKBENCH_CHAT_CARD_URL`。示例地址需替换成实际的可信 HTTPS 渲染地址，各实例使用相同配置并重启生效。
 
-工作台绑定会话中的待办、已办和分组摘要消息返回 `parts[].payload.cardUrl`，与 `diyCardScene` 同级。未配置、地址不符合校验规则、卡片撤回或未经确认关闭时不返回该字段。该地址不取自 Agent，和步骤详情中的卡片地址、普通对话的移动端补齐配置相互独立。
+工作台绑定会话中的待办、已办、已撤回、未确认关闭及分组摘要卡片使用 `parts[].payload.cardUrl`，未配置或校验失败则省略。该地址不取自 Agent；人工卡的 `diyCardScene.cardUrl` 只保留步骤详情中的可选业务地址。
+
+人工卡直接切换为完整步骤单项：待办读取 `diyCardScene.data`，历史只读展示 `diyCardScene.resultData ?? diyCardScene.displayData`。前端与后端需配套发布，已关联旧消息也使用新结构，无需回填或批量补推。分组摘要卡不变。
 
 ## 任务负责人姓名查询
 
