@@ -266,7 +266,11 @@
         JOIN fin_ex_wb_task_session_t b ON b.task_id=t.task_id AND b.tenant_id=t.tenant_id
         WHERE c.task_id=#{taskId} AND c.step_id=#{stepId} AND c.wait_event_id=#{waitEventId} AND c.card_id=#{cardId}
           AND c.action='UPSERT' AND c.receipt_id IS NULL AND t.deleted_at IS NULL
-          AND c.visible_users_json::jsonb @&gt; jsonb_build_array(b.user_id)
+          AND EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements_text(CAST(c.visible_users_json AS jsonb)) AS v(user_id)
+              WHERE v.user_id = CAST(b.user_id AS text)
+          )
           AND (b.user_id=t.owner_id OR EXISTS (SELECT 1 FROM fin_ex_wb_task_member_t a
             WHERE a.task_id=t.task_id AND a.tenant_id=t.tenant_id AND a.user_id=b.user_id))
           AND NOT EXISTS (SELECT 1 FROM fin_ex_wb_task_card_msg_t m WHERE m.task_id=c.task_id AND m.step_id=c.step_id
