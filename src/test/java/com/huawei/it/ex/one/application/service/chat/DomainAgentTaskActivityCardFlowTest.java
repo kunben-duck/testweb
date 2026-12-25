@@ -54,7 +54,7 @@ class DomainAgentTaskActivityCardFlowTest extends ChatFlowTestSupport {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
     @ParameterizedTest
-    @CsvSource({"task,taskId,task_123", "activity,activityId,act_123"})
+    @CsvSource({"task,taskId,task_123", "activity,activityId,act_123", "task,id,task_123", "activity,id,act_123"})
     void standaloneCardIsPublishedAndCreatesAnAssistantHistoryEntry(String type, String idKey, String id) {
         var output = execute("""
                 data: {"type":"%s","%s":"%s"}
@@ -67,7 +67,8 @@ class DomainAgentTaskActivityCardFlowTest extends ChatFlowTestSupport {
                 .doesNotContain("message.delta", "message.snapshot", "run.failed");
         var cards = cardsWithHistory(output, "");
         assertThat(cards).singleElement().satisfies(card -> assertThat(card.payload())
-                .containsEntry("sourceType", type).containsEntry("cardType", type).containsEntry(idKey, id));
+                .containsEntry("sourceType", type).containsEntry("cardType", type)
+                .containsEntry(type + "Id", id).doesNotContainKey("id"));
     }
 
     @Test
@@ -75,11 +76,11 @@ class DomainAgentTaskActivityCardFlowTest extends ChatFlowTestSupport {
         var output = execute("""
                 data: {"content":"任务已创建"}
 
-                data: {"type":"task","taskId":"task_123","title":"计税任务"}
+                data: {"type":"task","taskId":"task_123","data":{"taskId":"nested"},"id":"fallback","title":"计税任务"}
 
                 data: {"content":"，日程已登记"}
 
-                data: {"type":"activity","activityId":"act_123","name":"申报日程"}
+                data: {"type":"activity","data":{"activityId":"act_123"},"id":"fallback","name":"申报日程"}
 
                 data: {"endFlag":true}
 

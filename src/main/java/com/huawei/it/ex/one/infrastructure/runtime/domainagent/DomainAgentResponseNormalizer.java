@@ -714,7 +714,10 @@ public class DomainAgentResponseNormalizer {
     private void addChatCardFields(Map<String, Object> payload, JsonNode root, String type) {
         String idField = type + "Id";
         String id = text(root, idField);
-        putIfPresent(payload, idField, id == null ? text(root.get("data"), idField) : id);
+        if (id == null) {
+            id = text(root.get("data"), idField);
+        }
+        putIfPresent(payload, idField, id == null ? text(root, "id") : id);
         putIfPresent(payload, "title", text(root, "title"));
         putIfPresent(payload, "name", text(root, "name"));
         putBusinessFieldIfPresent(payload, root, "data");

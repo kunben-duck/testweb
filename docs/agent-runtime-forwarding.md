@@ -334,7 +334,7 @@ Interaction 保存的 autoActionAt，且保存的 autoActionType=IGNORE_QUESTION
 {"type":"activity","activityId":"act_123"}
 ```
 
-每帧产生一张 [对话卡片](frontend-integration.md#对话中的任务和日程卡片)。可选的 `title`、`name` 和脱敏后的 `data` 保留在卡片中。ID 也可放在 `data` 内，顶层同名 ID 优先。同帧的 `content` 继续作为正文输出，`endFlag=true` 仍结束消息。
+每帧产生一张 [对话卡片](frontend-integration.md#对话中的任务和日程卡片)。可选的 `title`、`name` 和脱敏后的 `data` 保留在卡片中。任务依次读取 `taskId`、`data.taskId`、顶层 `id`，日程依次读取 `activityId`、`data.activityId`、顶层 `id`。实时推送和历史卡片统一使用 `taskId` 或 `activityId`。同帧的 `content` 继续作为正文输出，`endFlag=true` 仍结束消息。
 
 这两类帧只负责展示，不会创建或绑定资源，也不会触发全局创建通知。`task.reference` 仍沿用原有的展示凭据和来源会话校验。
 
