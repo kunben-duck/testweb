@@ -2,7 +2,7 @@
 
 > **工作台目标契约，不是现网验证结果或可执行 DDL。** [原始 67 项字段表](workbench-task-fields.md)保持原样；[目录、分册与 Swagger](README.md)从同一月结账本导出。
 
-阅读顺序：[职责与状态](#model) → [机机写入](#write) → [前端读取与控制](#read) → [实时协议](#live) → [14 表字典](#tables) → [67 项映射](#mapping) → [月结逐笔对账](#ledger) → [验收](#acceptance)。要定位“某次提交改了哪行”，直接看逐笔对账中相应事务下的**全字段行镜像**。
+阅读顺序：[职责与状态](#model) → [机机写入](#write) → [前端读取与控制](#read) → [实时协议](#live) → [15 表字典](#tables) → [67 项映射](#mapping) → [月结逐笔对账](#ledger) → [验收](#acceptance)。要定位“某次提交改了哪行”，直接看逐笔对账中相应事务下的**全字段行镜像**。
 
 <a id="model"></a>
 ## 1. 谁负责什么
@@ -178,6 +178,8 @@ Agent → ChatService。一次 POST 只用一种 kind。状态 ACK 与输出 ACK
 ```
 
 详情 `groups[].summary` 只在有值时返回。任务 topic 的 `group.upsert` 增量保留本次提交的 `data.summary`，包括清空时的 `null`；仅改标题或顺序时不带摘要。无需订阅步骤过程。
+
+提交非空分组摘要还会向当前任务成员已经绑定的各自会话投递一条只读回答。Agent 不用另发待办、输出帧、会话 ID 或渲染地址。没有绑定会话时只更新工作台，不建会话，不在以后绑定时补发。同组再次上报摘要或改名，沿用原消息；内容未变不重复通知。清空摘要或移除分组时，原卡不再展示。ACK 表示同步事务已提交，不表示用户已收到卡片。
 
 <a id="human-card-receipt"></a>
 ### 2.4 逐张登记人工办理回执
@@ -586,7 +588,7 @@ Agent 可只传变化字段。只要提供 `resultData`，会话历史、实时�
 ```
 
 <a id="tables"></a>
-## 5. 物理模型（14 表）
+## 5. 物理模型（15 表）
 
 先按读写问题找表：**现在到哪一步**读 task/group/step；**谁能看**读 task.owner 和 member；**这步当时输出了什么**读 operation/op_part；**断线漏看了什么**读 event/output_frame；**谁要求做什么**读 audit。业务当前态不靠重播正文重建。表名全用 `fin_ex_wb_task` 前缀、`_t` 结尾且不超过 30 字符。普通聊天会话、消息、Parts 和 Run 事件仍归聊天域。新版无需旧设计的独立 output_stream、interaction、command 表：作用域水位放主表/步骤行；产品办理卡片由业务方持有；用户控制沿用 Run，不建第二套命令生命周期。
 
@@ -1247,6 +1249,29 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 
 ```json
 {"task_id":"task_demo","step_id":"s1","wait_event_id":"wait-1","card_id":"invoice","session_id":"session_zhou","message_id":null,"view_hash":null,"deliver_after":"2026-12-24T02:00:00Z","creation_date":"2026-12-24T02:00:00Z","last_update_date":"2026-12-24T02:00:00Z"}
+```
+
+### 5.15 fin_ex_wb_task_group_msg_t · 私聊分组摘要回答
+
+**键与读取索引**：PK (task_id,group_id,session_id)；前两列外键关联分组；非空消息 ID 唯一，按到期时间扫描。
+
+| 列 | 类型 | 可空 | 默认 | 来源与用途 |
+|---|---|---|---|---|
+| `task_id` | NVARCHAR2(64) | 否 | 必供 | 任务 ID |
+| `group_id` | NVARCHAR2(128) | 否 | 必供 | 本任务内的分组 ID |
+| `session_id` | NVARCHAR2(64) | 否 | 必供 | 同步时已绑定且属于当前成员的私聊 |
+| `message_id` | NVARCHAR2(64) | 是 | NULL | 首次投递生成的 assistant 消息 ID，原位更新时保持不变 |
+| `view_hash` | NVARCHAR2(64) | 是 | NULL | 最近投递的标题和卡面指纹；不可见时为空 |
+| `deliver_after` | TIMESTAMPTZ | 是 | NULL | 下次可投递时间；空表示已处理 |
+| `creation_date` | TIMESTAMPTZ | 否 | 必供 | 首次登记时间 |
+| `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近处理时间 |
+
+仅在明确上报非空分组摘要时为当前已绑定会话登记新关联。按本批最终状态读取成员、标题和摘要。修改标题或清空摘要只刷新已有回答，不创建空消息。与待办共用投递扫描、会话锁、忙会话延后、消息原位更新和提交后通知。分组摘要不写人工卡表，不伪造等待轮次。角色为 assistant，无 Run，内部 Part 为 `workbench.group.reference`，对授权用户展示为只读 `diyCardScene`。历史和 WS 均重新核对会话归属、任务成员和有效分组，撤权、删除或清空时隐藏旧卡面。
+
+独立示例：已绑定会话收到“正常计税”摘要，投递前的登记行如下：
+
+```json
+{"task_id":"task_0123456789abcdef0123456789abcdef","group_id":"tax-normal","session_id":"session_zhou","message_id":null,"view_hash":null,"deliver_after":"2026-12-25T10:38:35Z","creation_date":"2026-12-25T10:38:35Z","last_update_date":"2026-12-25T10:38:35Z"}
 ```
 
 <a id="mapping"></a>

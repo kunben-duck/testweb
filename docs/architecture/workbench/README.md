@@ -24,7 +24,7 @@
 
 配置中心设置 `financeex.workbench.chat-card-url=https://finance.example.invalid/cards/workbench.js`，或设置环境变量 `FINANCEEX_WORKBENCH_CHAT_CARD_URL`。示例地址需替换成实际的可信 HTTPS 渲染地址，各实例使用相同配置并重启生效。
 
-仅工作台绑定会话中的待办和已办消息返回 `parts[].payload.cardUrl`，与 `diyCardScene` 同级。未配置、地址不符合校验规则、卡片撤回或未经确认关闭时不返回该字段。该地址不取自 Agent，和步骤详情中的卡片地址、普通对话的移动端补齐配置相互独立。
+工作台绑定会话中的待办、已办和分组摘要消息返回 `parts[].payload.cardUrl`，与 `diyCardScene` 同级。未配置、地址不符合校验规则、卡片撤回或未经确认关闭时不返回该字段。该地址不取自 Agent，和步骤详情中的卡片地址、普通对话的移动端补齐配置相互独立。
 
 ## 任务负责人姓名查询
 
@@ -90,6 +90,7 @@ financeex:
 | 2026-12-14 | [日历 POC](../../../src/main/resources/db/workbench/incremental-20261214-workbench-calendar.sql) | 已有工作台先迁移，再部署并按上述前置启用。新增 `fin_ex_wb_calendar_t`、`fin_ex_wb_activity_t`、`fin_ex_wb_calendar_reg_t` 及索引和约束；不据历史任务猜测日程关联。 |
 | 2026-12-22 | [待办与私聊回答关联](../../../src/main/resources/db/workbench/incremental-20261222-workbench-card-message.sql) | 先执行人工卡相关增量，再建关联表并发布服务。没有历史回填。全部实例升级后，前端按 `session.card.updated` 刷新会话历史。 |
 | 2026-12-25 | [分组整体摘要](../../../src/main/resources/db/workbench/incremental-20261225-workbench-group-summary.sql) | 发布服务前增加可空列 `fin_ex_wb_task_group_t.summary`，旧分组不回填。全部实例升级后再在 `group.upsert` 中传 `summary`。 |
+| 2026-12-25 | [分组摘要与私聊回答关联](../../../src/main/resources/db/workbench/incremental-20261225-workbench-group-message.sql) | 先完成分组摘要和待办消息升级，发布前建立 `fin_ex_wb_task_group_msg_t`。全部实例升级后再启用摘要投递；前端按 `session.card.updated` 更新只读 `GROUP_SUMMARY` 卡片。不自动回填。 |
 
 [11 月 28 日的 15 表脚本](../../../src/main/resources/db/workbench/legacy/incremental-20261128-workbench.sql)归档早期模型。[11 月 30 日的 12 表基线](../../../src/main/resources/db/workbench/incremental-20261130-workbench-domain.sql)用于追溯重构版本及验证后续增量。两份历史基线保留各自提交时的原始 SQL。仍使用 15 表模型的环境需要单独制定数据迁移方案。
 

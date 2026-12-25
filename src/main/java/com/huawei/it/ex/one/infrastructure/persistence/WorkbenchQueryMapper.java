@@ -15,6 +15,24 @@ import java.util.Map;
 @Mapper
 public interface WorkbenchQueryMapper extends WorkbenchQueryReadPort, WorkbenchCardAnswerStore {
     /**
+     * 按最终分组及成员快照读取尚无回答的私聊。
+     * @param key taskId、ids、take
+     */
+    List<Map<String, Object>> groupAnswerTargets(Map<String, Object> key);
+
+    /**
+     * 登记有效分组摘要的首次投递。
+     * @param key taskId、targets、now
+     */
+    int queueGroupAnswers(Map<String, Object> key);
+
+    /**
+     * 刷新已有分组回答，成员变更时包含已失权用户。
+     * @param key taskId、可选 ids、now
+     */
+    int refreshGroupAnswers(Map<String, Object> key);
+
+    /**
      * 查询尚无消息关联的授权私聊。
      * @param key taskId、stepId、waitEventId、cardId
      */

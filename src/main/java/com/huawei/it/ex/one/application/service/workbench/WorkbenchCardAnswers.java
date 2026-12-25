@@ -31,7 +31,9 @@ import java.util.Map;
 public class WorkbenchCardAnswers {
     public static final String UPDATED = "session.card.updated";
     private static final String REFERENCE = "workbench.human.reference";
+    private static final String GROUP_REFERENCE = "workbench.group.reference";
     private static final String SCENE = "diyCardScene";
+    private static final int GROUP_BATCH = 256;
     private final WorkbenchCardAnswerStore store;
     private final WorkbenchTaskJson json;
     private final WorkbenchProperties properties;
@@ -43,6 +45,27 @@ public class WorkbenchCardAnswers {
     }
 
     public record Queued() { }
+
+    @EventListener
+    public Queued stageGroups(WorkbenchTaskSignals.GroupChange change) {
+        var key = args("taskId", change.taskId(), "now", Instant.now());
+        if (!change.refreshAll()) key.put("ids", change.refresh());
+        int affected = store.refreshGroupAnswers(key);
+        if (change.summaries().isEmpty()) return affected > 0 ? new Queued() : null;
+        key.put("ids", change.summaries());
+        key.put("take", GROUP_BATCH);
+        // The task lock serializes registrations. Each insert removes its keys from the next page.
+        List<Map<String, Object>> targets;
+        do {
+            targets = store.groupAnswerTargets(key);
+            if (targets.isEmpty()) break;
+            key.put("targets", targets);
+            int inserted = store.queueGroupAnswers(key);
+            if (inserted != targets.size()) throw new IllegalStateException("Incomplete group answer registration");
+            affected += inserted;
+        } while (targets.size() == GROUP_BATCH);
+        return affected > 0 ? new Queued() : null;
+    }
 
     /** Synchronous with the originating transaction, before the workbench ACK. */
     @EventListener
@@ -62,6 +85,11 @@ public class WorkbenchCardAnswers {
 
     public static ChatMessagePartDraft reference() {
         return new ChatMessagePartDraft("CARD", REFERENCE, null, "工作台待办", "INFO", "answer", "hidden",
+                false, Map.of());
+    }
+
+    public static ChatMessagePartDraft groupReference() {
+        return new ChatMessagePartDraft("CARD", GROUP_REFERENCE, null, "分组摘要", "INFO", "answer", "hidden",
                 false, Map.of());
     }
 
@@ -108,7 +136,8 @@ public class WorkbenchCardAnswers {
     }
 
     private static boolean isReference(ChatMessagePart part) {
-        return "CARD".equals(part.partType()) && REFERENCE.equals(part.sourceType()) && part.runId() == null;
+        return "CARD".equals(part.partType()) && part.runId() == null
+                && (REFERENCE.equals(part.sourceType()) || GROUP_REFERENCE.equals(part.sourceType()));
     }
 
     private static String title(Map<String, Object> row) {
@@ -117,6 +146,10 @@ public class WorkbenchCardAnswers {
 
     // Older Part snapshots contain only the receipt. Rebuild from the same authorized card as step history.
     private ObjectNode scene(Map<String, Object> row) {
+        if (row.get("group_id") instanceof String groupId) {
+            return json.object().put("type", "GROUP_SUMMARY").put("taskId", (String) row.get("task_id"))
+                    .put("groupId", groupId).put("title", title(row)).put("summary", (String) row.get("summary"));
+        }
         if ("PENDING".equals(row.get("card_status"))) return json.readCardData((String) row.get("data_json"));
         if ("HANDLED".equals(row.get("card_status")) && row.get("result_data_json") instanceof String result) {
             return WorkbenchTaskJson.mergeCardReceipt(json.readCardData((String) row.get("data_json")),
@@ -134,10 +167,11 @@ public class WorkbenchCardAnswers {
         payload.put(SCENE, scene(row));
         var status = row.get("card_status");
         String url = properties.getChatCardUrl();
-        if (("PENDING".equals(status) || "HANDLED".equals(status)) && WorkbenchStepCards.trusted(url)) {
+        if ((row.get("group_id") != null || "PENDING".equals(status) || "HANDLED".equals(status))
+                && WorkbenchStepCards.trusted(url)) {
             payload.put("cardUrl", url);
         }
-        payload.put("workbenchStatus", status);
+        if (status != null) payload.put("workbenchStatus", status);
         payload.put("canHandle", "PENDING".equals(status));
         if (row.get("result_summary") != null) payload.put("resultSummary", row.get("result_summary"));
         return payload;

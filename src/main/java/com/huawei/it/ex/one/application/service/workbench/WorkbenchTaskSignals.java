@@ -12,11 +12,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.Duration;
+import java.util.Set;
 
 @Component
 public class WorkbenchTaskSignals {
     public record Wake(String topic) { }
     public record CardChange(String taskId, String stepId, String waitEventId, String cardId) { }
+    public record GroupChange(String taskId, Set<String> summaries, Set<String> refresh, boolean refreshAll) { }
+
+    void groupsChanged(GroupChange change) {
+        publisher.publishEvent(change);
+    }
 
     void cardsChanged(String taskId, String stepId, String waitEventId, String cardId) {
         publisher.publishEvent(new CardChange(taskId, stepId, waitEventId, cardId));

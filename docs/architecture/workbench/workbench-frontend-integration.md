@@ -657,6 +657,46 @@
 
 完整详情未返回摘要表示该组暂无摘要。增量事件按分组 ID 合并：`summary` 为字符串时整体替换，显式 `null` 时清空，字段缺失则保留当前摘要。断线补读和 SSE 使用相同规则。
 
+**绑定会话另外收到一条只读回答。** 任务 topic 用于刷新工作台；聊天区订阅用户通知并消费 `session.card.updated`。不要把上面的任务事件再插入聊天区。以下是同一次更新对应的会话通知：
+
+```json
+{
+  "type": "notification",
+  "notification": {
+    "type": "session.card.updated",
+    "data": {
+      "sessionId": "session_zhou",
+      "messageId": "msg_tax_summary",
+      "message": {
+        "sessionId": "session_zhou", "messageId": "msg_tax_summary",
+        "role": "assistant", "runId": null, "content": "",
+        "createdAt": "2026-12-25T10:38:36Z", "parentMessageId": "msg_previous", "channel": "PC",
+        "nodeOrder": 13, "treeDepth": 6, "siblingIndex": 0,
+        "parts": [{
+          "partId": "part_tax_summary", "messageId": "msg_tax_summary", "partOrder": 1,
+          "createdAt": "2026-12-25T10:38:36Z", "partType": "CARD", "channel": "answer",
+          "sourceType": "diyCardScene", "title": "正常计税", "visible": true,
+          "displayHint": "inline", "status": "INFO",
+          "payload": {
+            "source": "domain-agent", "sourceType": "diyCardScene", "cardType": "diyCardScene",
+            "cardSources": ["diyCardScene"], "canHandle": false,
+            "cardUrl": "https://finance.example.invalid/cards/workbench.js",
+            "diyCardScene": {
+              "type": "GROUP_SUMMARY", "taskId": "task_0123456789abcdef0123456789abcdef",
+              "groupId": "tax-normal", "title": "正常计税", "summary": "正常计税完成：6 个作业全部成功"
+            }
+          }
+        }]
+      }
+    }
+  }
+}
+```
+
+按 `payload.diyCardScene.type=GROUP_SUMMARY` 识别，展示分组标题和摘要。它不是人工待办，不返回 `workbenchStatus`，不显示办理按钮。可选的 `payload.cardUrl` 来自服务端统一配置。只有上报摘要时已绑定且当前有权限的私聊才会收到；没有会话不会自动新建。
+
+同一会话同一分组只保留一条消息。以 `sessionId + messageId` 插入或替换，改名或修订不改变消息位置。清空摘要、移除分组或失权时收到 `unavailable=true` 则移除展示。只有 ID 或重连时使用会话历史补读，未返回可见 Part 则清除旧卡，不用 Run Resume。
+
 ## 4. 在线看变化，断线后接着看
 
 **游标按用途收存。** 前端以登录用户和完整 topic 分开保存十进制字符串，不转 JS `Number` 丢精度（需比较时用 `BigInt`，不要按字典序比较）。

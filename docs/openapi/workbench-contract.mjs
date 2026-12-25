@@ -15,7 +15,7 @@ const enums = (...values) => ({ ...str, enum: values });
 const one = (...schemas) => ({ oneOf: schemas });
 const nullable = schema => ({ ...schema, nullable: true });
 const groupSummary = {...text, pattern:'\\S', maxLength:65536,
-  description:'主责 Agent 提供的分组整体摘要，独立于组内步骤摘要和完成进度。'};
+  description:'主责 Agent 提供的分组整体摘要，独立于组内步骤摘要和完成进度。上报非空摘要后，已绑定的授权私聊通过 session.card.updated 收到只读 GROUP_SUMMARY 回答；同组原位更新。'};
 const named = obj({ id, name:text }), display = obj({ name:text }), creator = obj({ type: enums('PRODUCT','USER'), id, name:text });
 const taskStatus = enums('PENDING','RUNNING','WAITING_HUMAN','PAUSED','FAILED','COMPLETED','TERMINATED');
 const stepStatus = enums(...taskStatus.enum, 'SKIPPED');

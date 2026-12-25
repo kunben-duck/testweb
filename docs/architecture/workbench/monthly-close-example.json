@@ -334,6 +334,24 @@
         "creation_date",
         "last_update_date"
       ]
+    },
+    "fin_ex_wb_task_group_msg_t": {
+      "label": "私聊分组摘要回答",
+      "primaryKey": [
+        "task_id",
+        "group_id",
+        "session_id"
+      ],
+      "columns": [
+        "task_id",
+        "group_id",
+        "session_id",
+        "message_id",
+        "view_hash",
+        "deliver_after",
+        "creation_date",
+        "last_update_date"
+      ]
     }
   },
   "transactions": [

@@ -109,8 +109,9 @@ public class WorkbenchCardAnswerDelivery {
                 defer(key, 5);
                 return;
             }
+            var reference = key.get("group_id") == null ? WorkbenchCardAnswers.reference() : WorkbenchCardAnswers.groupReference();
             message = sessions.saveAssistantMessage(new AssistantMessageSaveCommand(tenant, user, session,
-                    "", null, session.currentLeafMessageId(), null, List.of(WorkbenchCardAnswers.reference()),
+                    "", null, session.currentLeafMessageId(), null, List.of(reference),
                     null, null, false, session.channel())).id();
         }
         key.put("messageId", message);

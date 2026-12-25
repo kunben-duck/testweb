@@ -43,6 +43,7 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +63,171 @@ class WorkbenchCardAnswerDatabaseTest {
     private WorkbenchCardAnswerDelivery worker;
     private MyBatisChatMessageStore chatStore;
     private String task;
+
+    @Test
+    void groupSummaryIsOneReadOnlyAnswerPerBoundMemberAndOnlyChangesNotify() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            f.app.getBean(WorkbenchProperties.class).setChatCardUrl(CARD_URL);
+            var request = group("tax", "2", "6 项成功");
+            var ack = ingress.sync(task, request);
+            assertThat(ingress.sync(task, request)).isEqualTo(ack);
+            worker.drain();
+            assertThat(saved).extracting(ChatMessage::sessionId).containsExactlyInAnyOrder("source", "personal");
+            var answer = personalSummary();
+            assertGroupAnswer(answer, "正常计税", "6 项成功");
+            verify(notifications).publish(eq(new UserNotificationRecipient("demo", "u-lin")), any());
+            verify(notifications).publish(eq(new UserNotificationRecipient("demo", "u-zhou")), any());
+
+            ingress.sync(task, group("same", "3", "6 项成功"));
+            worker.drain();
+            verify(notifications, times(2)).publish(any(), any());
+            var revision = group("revision", "4", "复核通过");
+            ((ObjectNode) revision.at("/changes/0/data")).remove(List.of("title", "sortOrder"));
+            ingress.sync(task, revision);
+            worker.drain();
+            assertGroupAnswer(answer, "正常计税", "复核通过");
+            var rename = group("rename", "5", "unused");
+            ((ObjectNode) rename.at("/changes/0/data")).put("title", "正常计税复核").remove("summary");
+            ingress.sync(task, rename);
+            worker.drain();
+            assertGroupAnswer(answer, "正常计税复核", "复核通过");
+            assertThat(saved).hasSize(2);
+            verify(notifications, times(6)).publish(any(), any());
+
+            ingress.sync(task, group("clear", "6", null));
+            worker.drain();
+            assertThat(push(answer).data()).containsEntry("unavailable", true).doesNotContainKey("message");
+            assertThat(cards.enrich(ZHOU, "personal", List.of(answer)).getFirst()).isSameAs(answer);
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_chat_message_part_t WHERE payload_json IS NOT NULL",
+                    Integer.class)).isZero();
+            ingress.sync(task, group("restore", "7", "最终结果"));
+            worker.drain();
+            assertGroupAnswer(answer, "正常计税", "最终结果");
+            assertThat(saved).hasSize(2);
+        }
+    }
+
+    @Test
+    void groupSummaryAndPendingCardShareDeliveryButUseSeparateAuthorizationAndRevocation() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            var batch = waitCard("wait-1", "2", "private");
+            batch.withArray("changes").add(group("tax", "2", "group only").at("/changes/0"));
+            ingress.sync(task, batch);
+            worker.drain();
+            var personal = saved.stream().filter(m -> m.sessionId().equals("personal")).toList();
+            var mine = cards.enrich(ZHOU, "personal", personal);
+            assertThat(mine).hasSize(2);
+            assertThat(mine).extracting(m -> m.parts().getFirst().payload().get("canHandle"))
+                    .containsExactlyInAnyOrder(true, false);
+            var owner = saved.stream().filter(m -> m.sessionId().equals("source")).toList();
+            assertThat(owner).hasSize(1);
+            assertThat(cards.enrich(LIN, "source", owner).getFirst().parts().getFirst().payload().toString())
+                    .contains("group only").doesNotContain("private");
+            var answer = personalSummary();
+            var revoke = group("revoke", "3", "updated");
+            revoke.withArray("changes").addObject().put("type", "task.updated").putObject("data").putArray("participants");
+            ingress.sync(task, revoke);
+            assertThat(push(answer).data()).containsEntry("unavailable", true);
+            worker.drain();
+            assertThat(cards.enrich(ZHOU, "personal", personal)).allSatisfy(m ->
+                    assertThat(m.parts().getFirst().visible()).isFalse());
+            assertThat(cards.enrich(LIN, "source", owner).getFirst().parts().getFirst().payload().toString())
+                    .contains("updated");
+        }
+    }
+
+    @Test
+    void groupDeliveryWaitsForIdleAndRemovalInvalidatesTheExistingAnswer() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            var invalid = group("fail", "2", "rollback");
+            invalid.withArray("changes").addObject().put("type", "unknown").putObject("data");
+            assertThatThrownBy(() -> ingress.sync(task, invalid)).isInstanceOf(WorkbenchTaskFault.class);
+            assertThat(f.jdbc.queryForList("SELECT * FROM fin_ex_wb_task_group_msg_t")).isEmpty();
+            var start = group("start", "2", "first");
+            start.withArray("changes").add(group("last", "2", "latest").at("/changes/0"));
+            ingress.sync(task, start);
+            when(runs.findActiveBySession(any(), any(), any())).thenReturn(Optional.of(mock(ChatRun.class)));
+            worker.drain();
+            assertThat(saved).isEmpty();
+            when(runs.findActiveBySession(any(), any(), any())).thenReturn(Optional.empty());
+            f.jdbc.update("UPDATE fin_ex_wb_task_group_msg_t SET deliver_after=now()");
+            worker.drain();
+            var answer = personalSummary();
+            assertGroupAnswer(answer, "正常计税", "latest");
+            var remove = group("remove", "3", null);
+            remove.putArray("changes").addObject().put("type", "group.removed").putObject("data").put("groupId", "tax");
+            ingress.sync(task, remove);
+            worker.drain();
+            assertThat(saved).hasSize(2);
+            assertThat(push(answer).data()).containsEntry("unavailable", true);
+            verify(notifications, times(4)).publish(any(), any());
+        }
+    }
+
+    @Test
+    void registrationsAcrossPagesAreAtomicAndDoNotCreateSessions() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            link("other", "u-zhou", "PERSONAL");
+            link("unrelated", "non-member", "PERSONAL");
+            var batch = f.request("03").put("eventId", "bulk").put("expectedTaskVersion", "2");
+            var changes = batch.putArray("changes");
+            for (int i = 0; i < 90; i++) {
+                changes.addObject().put("type", "group.upsert").putObject("data").put("groupId", "bulk-" + i)
+                        .put("title", "Tax").put("sortOrder", i + 10).put("summary", "Done");
+            }
+            String count = "SELECT count(*) FROM fin_ex_wb_task_group_msg_t";
+            var tx = new TransactionTemplate(f.app.getBean(PlatformTransactionManager.class));
+            tx.executeWithoutResult(status -> {
+                ingress.sync(task, batch);
+                assertThat(f.jdbc.queryForObject(count, Integer.class)).isEqualTo(270);
+                status.setRollbackOnly();
+            });
+            assertThat(f.jdbc.queryForObject(count, Integer.class)).isZero();
+            ingress.sync(task, batch);
+            assertThat(f.jdbc.queryForObject(count, Integer.class)).isEqualTo(270);
+            assertThat(f.jdbc.queryForObject(count + " WHERE session_id='unrelated'", Integer.class)).isZero();
+            assertThat(f.jdbc.queryForObject("SELECT count(*) FROM fin_ex_chat_session_t", Integer.class)).isEqualTo(4);
+        }
+    }
+
+    private ObjectNode group(String event, String version, String summary) {
+        var request = fixture.request("03").put("eventId", event).put("expectedTaskVersion", version);
+        request.putArray("changes").addObject().put("type", "group.upsert").putObject("data")
+                .put("groupId", "tax").put("title", "正常计税").put("sortOrder", 3).put("summary", summary);
+        return request;
+    }
+
+    private ChatMessage personalSummary() {
+        return saved.stream().filter(m -> "personal".equals(m.sessionId()))
+                .filter(m -> "workbench.group.reference".equals(m.parts().getFirst().sourceType())).findFirst().orElseThrow();
+    }
+
+    private void assertGroupAnswer(ChatMessage answer, String title, String summary) {
+        var raw = chatStore.findByOwnerAndId("demo", "u-zhou", answer.id()).orElseThrow();
+        assertThat(raw.role()).isEqualTo("assistant");
+        assertThat(raw.runId()).isNull();
+        assertThat(raw.parts().getFirst().payload()).isEmpty();
+        var part = cards.enrich(ZHOU, "personal", List.of(raw)).getFirst().parts().getFirst();
+        assertThat(part.id()).isEqualTo(answer.parts().getFirst().id());
+        assertThat(part.title()).isEqualTo(title);
+        assertThat(part.sourceType()).isEqualTo("diyCardScene");
+        assertThat(part.payload()).containsEntry("canHandle", false).doesNotContainKey("workbenchStatus");
+        var codec = fixture.app.getBean(WorkbenchTaskJson.class);
+        var expected = codec.object().put("type", "GROUP_SUMMARY").put("taskId", task).put("groupId", "tax")
+                .put("title", title).put("summary", summary);
+        assertThat(part.payload().get("diyCardScene")).isEqualTo(expected);
+        var stored = codec.read(fixture.jdbc.queryForObject("SELECT payload_json FROM fin_ex_chat_message_part_t WHERE id=?",
+                String.class, part.id()));
+        assertThat(stored).isEqualTo(codec.tree(part.payload()));
+        assertThat(stored.path("cardUrl").textValue()).isEqualTo(fixture.app.getBean(WorkbenchProperties.class).getChatCardUrl());
+        var pushed = (JsonNode) push(answer).data().get("message");
+        assertThat(pushed.at("/parts/0/payload")).isEqualTo(stored);
+        assertThat(pushed.path("messageId").textValue()).isEqualTo(answer.id());
+    }
 
     @Test
     void onePrivateAnswerMergesTheReceiptIntoTheLatestRevisionWithoutMovingTheLeaf() throws Exception {
@@ -266,12 +432,15 @@ class WorkbenchCardAnswerDatabaseTest {
         link("personal", "u-zhou", "PERSONAL");
         link("source", "u-lin", "SOURCE");
         var repo = mock(SessionRepository.class);
-        var session = mock(ChatSession.class);
-        when(session.id()).thenReturn("personal");
-        when(session.status()).thenReturn("ACTIVE");
-        when(session.tenantId()).thenReturn("demo");
-        when(session.userId()).thenReturn("u-zhou");
-        when(repo.lockAndFindForMessageMutation("demo", "u-zhou", "personal")).thenReturn(session);
+        when(repo.nextNodeOrder(any(), any(), any())).thenReturn(1L, 2L, 3L, 4L);
+        Map.of("personal", "u-zhou", "source", "u-lin").forEach((id, user) -> {
+            var session = mock(ChatSession.class);
+            when(session.id()).thenReturn(id);
+            when(session.status()).thenReturn("ACTIVE");
+            when(session.tenantId()).thenReturn("demo");
+            when(session.userId()).thenReturn(user);
+            when(repo.lockAndFindForMessageMutation("demo", user, id)).thenReturn(session);
+        });
         var messages = mock(ChatMessageRepository.class);
         when(messages.save(any())).thenAnswer(call -> {
             ChatMessage answer = call.getArgument(0);
@@ -301,8 +470,12 @@ class WorkbenchCardAnswerDatabaseTest {
     }
 
     private UserNotification push() {
+        return push(saved.getFirst());
+    }
+
+    private UserNotification push(ChatMessage answer) {
         return cards.notification(ZHOU, new UserNotification(WorkbenchCardAnswers.UPDATED,
-                Map.of("sessionId", "personal", "messageId", saved.getFirst().id())));
+                Map.of("sessionId", "personal", "messageId", answer.id())));
     }
 
     private void assertScene(String status, String json) {

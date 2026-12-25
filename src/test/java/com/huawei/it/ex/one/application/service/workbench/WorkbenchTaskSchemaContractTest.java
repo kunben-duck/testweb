@@ -165,13 +165,24 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     @Test
+    void groupAnswerUpgradeMatchesFreshInstall() throws Exception {
+        String table = name("group_msg");
+        var upgrade = statements(Files.readString(WORKBENCH_DB.resolve("incremental-20261225-workbench-group-message.sql")));
+        var installed = statements(Files.readString(INSTALL)).stream().filter(sql -> sql.contains(table)).toList();
+        assertThat(installed).hasSize(12);
+        assertThat(upgrade.getFirst()).isEqualTo("BEGIN");
+        assertThat(upgrade.getLast()).isEqualTo("COMMIT");
+        assertThat(upgrade.subList(1, upgrade.size() - 1)).containsExactlyElementsOf(installed);
+    }
+
+    @Test
     void everyColumnMatchesThePhysicalDictionaryIncludingAuditNullabilityAndDefaults() throws IOException {
         var expected = dictionary();
         var tables = definitions(Files.readString(INSTALL));
         // The calendar contract covers its own physical dictionary and migration.
         assertThat(tables.keySet()).containsAll(CALENDAR_TABLES);
         tables.keySet().removeAll(CALENDAR_TABLES);
-        assertThat(tables.keySet()).hasSize(14).containsExactlyInAnyOrderElementsOf(expected.keySet());
+        assertThat(tables.keySet()).hasSize(15).containsExactlyInAnyOrderElementsOf(expected.keySet());
         assertThat(expected.get(WB + "_t")).hasSize(39);
         assertThat(expected.get(WB + "_group_t")).hasSize(8).containsEntry("summary", "TEXT");
         assertThat(expected.get(WB + "_step_t")).hasSize(22)
@@ -206,6 +217,7 @@ class WorkbenchTaskSchemaContractTest {
                 "UNIQUE (task_id, feed_seq)", parent("task_id", ""));
         keys(t, "card_msg", "PRIMARY KEY (task_id, step_id, wait_event_id, card_id, session_id)",
                 "REFERENCES fin_ex_wb_task_human_card_t (task_id, step_id, wait_event_id, card_id)");
+        keys(t, "group_msg", "PRIMARY KEY (task_id, group_id, session_id)", parent("task_id, group_id", "group"));
         keys(t, "operation", "PRIMARY KEY (task_id, operation_id)", parent("task_id", ""), parent("task_id, step_id", "step"));
         keys(t, "op_part", "PRIMARY KEY (task_id, operation_id, part_order)", parent("task_id, operation_id", "operation"));
         keys(t, "output_frame", "PRIMARY KEY (task_id, operation_id, first_frame_no)", parent("task_id, operation_id", "operation"));
@@ -377,8 +389,12 @@ class WorkbenchTaskSchemaContractTest {
     }
 
     private static List<Map<String, Object>> parameterSets() {
-        Map<String, Object> base = Map.of("ids", List.of("id"), "operations", List.of("op"), "conditions", List.of());
+        Map<String, Object> base = Map.of("ids", List.of("id"), "operations", List.of("op"), "conditions", List.of(),
+                "targets", List.of(Map.of("group_id", "g1", "session_id", "s1")));
         var sets = new ArrayList<>(List.of(base));
+        var group = new HashMap<>(base);
+        group.put("group_id", "g1");
+        sets.add(group);
         for (String type : List.of("TEXT", "NUMBER", "TIME", "BOOLEAN")) {
             var p = new HashMap<>(base);
             for (String key : List.of("sortKey", "afterId", "afterValue", "app", "status", "schemaVersion",

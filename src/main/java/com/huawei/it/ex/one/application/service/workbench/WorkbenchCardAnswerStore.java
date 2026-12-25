@@ -8,6 +8,15 @@ import java.util.List;
 import java.util.Map;
 
 public interface WorkbenchCardAnswerStore {
+    /** 按最终分组及成员快照读取尚无回答的私聊。入参：taskId、ids、take。 */
+    List<Map<String, Object>> groupAnswerTargets(Map<String, Object> key);
+
+    /** 批量登记分组摘要投递。入参：taskId、targets、now。 */
+    int queueGroupAnswers(Map<String, Object> key);
+
+    /** 刷新已关联分组。入参：taskId、可选 ids、now。 */
+    int refreshGroupAnswers(Map<String, Object> key);
+
     /** 查询尚无消息关联的授权私聊。入参：taskId、stepId、waitEventId、cardId。 */
     List<String> answerSessions(Map<String, Object> key);
 

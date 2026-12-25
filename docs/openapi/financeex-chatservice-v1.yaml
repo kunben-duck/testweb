@@ -125,6 +125,10 @@ x-websocket:
       $ref: '#/components/examples/WebSocketRecoverRequired'
     titleUpdated:
       $ref: '#/components/examples/WebSocketTitleUpdated'
+    sessionCardUpdated:
+      $ref: '#/components/examples/WebSocketSessionCardUpdated'
+    sessionGroupSummary:
+      $ref: '#/components/examples/WebSocketSessionGroupSummary'
     asyncFinishedNotification:
       $ref: '#/components/examples/WebSocketAsyncFinishedNotification'
     taskCreatedNotification:
@@ -2514,6 +2518,52 @@ components:
                     workbenchStatus: HANDLED
                     canHandle: false
                     resultSummary: 复核通过
+    WebSocketSessionGroupSummary:
+      summary: 绑定会话的只读分组摘要，按消息 ID 插入或替换；任务 topic 不再额外创建一条消息
+      value:
+        type: notification
+        notification:
+          type: session.card.updated
+          data:
+            sessionId: session_zhou
+            messageId: msg_tax_summary
+            message:
+              sessionId: session_zhou
+              messageId: msg_tax_summary
+              role: assistant
+              content: ''
+              runId: null
+              createdAt: '2026-12-25T10:38:36Z'
+              parentMessageId: msg_previous
+              channel: PC
+              nodeOrder: 13
+              treeDepth: 6
+              siblingIndex: 0
+              parts:
+                - partId: part_tax_summary
+                  messageId: msg_tax_summary
+                  partOrder: 1
+                  createdAt: '2026-12-25T10:38:36Z'
+                  partType: CARD
+                  channel: answer
+                  sourceType: diyCardScene
+                  title: 正常计税
+                  visible: true
+                  displayHint: inline
+                  status: INFO
+                  payload:
+                    source: domain-agent
+                    sourceType: diyCardScene
+                    cardType: diyCardScene
+                    cardSources: [diyCardScene]
+                    canHandle: false
+                    cardUrl: https://finance.example.invalid/cards/workbench.js
+                    diyCardScene:
+                      type: GROUP_SUMMARY
+                      taskId: task_0123456789abcdef0123456789abcdef
+                      groupId: tax-normal
+                      title: 正常计税
+                      summary: 正常计税完成：6 个作业全部成功
     WebSocketAsyncFinishedNotification:
       summary: 异步任务终态已提交；不替代Run结果流
       value:
@@ -5344,6 +5394,8 @@ components:
       description: |
         best-effort 用户级提示，不提供离线补发或 Run 序号。16KiB 限制针对内部发布的通知，非 WS 补充后的回答。
         session.card.updated 的 data 含 sessionId、messageId 和授权后的 message，按消息 ID 原位替换。
+        分组摘要使用只读 CARD，payload.diyCardScene 含 type=GROUP_SUMMARY、taskId、groupId、title、summary。
+        此类回答 canHandle=false，没有 workbenchStatus，可带服务端配置的同级 cardUrl。清空或移除后按 unavailable 处理。
         CARD Part 的 payload.diyCardScene 在待办时为 data，办结时将 resultData 递归合入本轮最新 data。
         同名数组整体替换，显式 null 保留。回执传空对象保留原卡，未传 resultData 时会话卡面为空对象。
         待办和已办可返回与 diyCardScene 同级的 payload.cardUrl，仅来自服务端配置。

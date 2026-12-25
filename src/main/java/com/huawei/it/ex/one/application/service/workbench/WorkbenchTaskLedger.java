@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 
 @Component
@@ -63,7 +64,8 @@ public class WorkbenchTaskLedger {
     }
 
     void refreshCards(String taskId, JsonNode changes) {
-        var steps = new java.util.LinkedHashSet<String>();
+        refreshGroups(taskId, changes);
+        var steps = new LinkedHashSet<String>();
         for (var change : changes) {
             String type = change.path("type").asText();
             var data = change.path("data");
@@ -78,6 +80,30 @@ public class WorkbenchTaskLedger {
             }
         }
         steps.forEach(step -> signals.cardsChanged(taskId, step, null, null));
+    }
+
+    // Collect the whole batch first: a task-level change can precede the group's final summary.
+    private void refreshGroups(String taskId, JsonNode changes) {
+        var summaries = new LinkedHashSet<String>();
+        var refresh = new LinkedHashSet<String>();
+        boolean refreshAll = false;
+        for (var change : changes) {
+            var data = change.path("data");
+            switch (change.path("type").asText()) {
+                case "group.upsert" -> {
+                    String group = data.path("groupId").asText();
+                    if (data.has("summary") || data.has("title")) refresh.add(group);
+                    if (data.hasNonNull("summary")) summaries.add(group);
+                }
+                case "group.removed" -> refresh.add(data.path("groupId").asText());
+                case "task.updated" -> refreshAll |= data.has("owner") || data.has("participants");
+                case "task.deleted" -> refreshAll = true;
+                default -> { }
+            }
+        }
+        if (refreshAll || !refresh.isEmpty()) {
+            signals.groupsChanged(new WorkbenchTaskSignals.GroupChange(taskId, summaries, refresh, refreshAll));
+        }
     }
 
     private static boolean affectsTaskCards(String type, JsonNode data) {
