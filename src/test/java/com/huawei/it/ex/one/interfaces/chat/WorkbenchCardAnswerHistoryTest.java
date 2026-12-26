@@ -97,6 +97,8 @@ class WorkbenchCardAnswerHistoryTest {
                 "creation_date", Instant.EPOCH, "card_id", "invoice", "wait_event_id", "wait",
                 "app_id", "tax", "card_type", "TAX_CONFIRM",
                 "data_json", "{\"cardUrl\":\"https://agent.example/inner\"}", "result_data_json", "{}"));
+        row.put("task_id", "task_1");
+        row.put("step_id", "step_2");
         when(db.answerCards(any())).thenReturn(List.of(row));
         for (String url : List.of("", " ", "http://example.org/card", "https://example.org/card?token=blocked")) {
             config.setChatCardUrl(url);
@@ -110,6 +112,8 @@ class WorkbenchCardAnswerHistoryTest {
             boolean pending = "PENDING".equals(status);
             assertThat(payload.required("cardUrl").textValue()).isEqualTo(config.getChatCardUrl());
             assertThat(payload.required("cardType").textValue()).isEqualTo("diyCardScene");
+            assertThat(scene.required("taskId").textValue()).isEqualTo("task_1");
+            assertThat(scene.required("stepId").textValue()).isEqualTo("step_2");
             assertThat(scene.required("cardUrl").textValue()).isEqualTo("https://agent.example/step");
             assertThat(scene.required("cardType").textValue()).isEqualTo("TAX_CONFIRM");
             assertThat(scene.required("status").textValue()).isEqualTo(status);

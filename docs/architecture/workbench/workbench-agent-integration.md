@@ -270,7 +270,7 @@ HTTP 200。
 新一轮等待复用同一个卡号时是另一条回答。同步 ACK 表示工作台已提交，不代表用户已看到消息。
 
 **会话使用步骤接口的完整单卡对象。** 以下用 `scene` 表示 `parts[].payload.diyCardScene`。
-待办对应 `humanConfirmations.pending[]` 的一项，保留 `cardId`、`waitEventId`、`appId`、业务 `cardType`、可选标题和地址、发卡时间、状态及办理权限。
+服务端在待办和历史卡片中填入 `scene.taskId`、`scene.stepId`。待办对应 `humanConfirmations.pending[]` 的一项，保留 `cardId`、`waitEventId`、`appId`、业务 `cardType`、可选标题和地址、发卡时间、状态及办理权限。
 例如 Agent 发的 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，会话在 `scene.data` 收到该对象。Agent 不要另包一层 `diyCardScene`。
 外层 `payload.cardUrl` 由 EX 统一配置；卡片上报的地址通过校验后保留在 `scene.cardUrl`，不能替代会话渲染入口。
 表单由卡片前端向业务产品提交，办理成功后由 Agent 回报，例如：

@@ -398,12 +398,12 @@ HTTP 200。
 <a id="human-confirmations"></a>
 ### 同时展示可办理卡和已办历史
 
-打开步骤详情使用 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。按步骤展示 `humanConfirmations.pending` 和 `humanConfirmations.history.items`。两组卡片的 `cardUrl` 均为可选顶层字段，省略时按 `cardType` 默认渲染。办理资格以 `canHandle` 为准。待办卡的 `data` 和授权步骤事件的 `runtime.card` 载荷中保留原始字符串，包括换行和 Markdown 格式。所有历史项的 `displayData` 均为本轮该卡最后保存的完整发卡 `data`，含问题、选项与嵌套业务字段。已办项有结构化回执时，`resultData` 把这份问卷和办理结果合成一个对象。两个对象同名的子对象递归合并，其他同名值取回执中的值，包括显式 null；数组由回执整体替换。回执传 `{}` 得到完整原问卷。缺失结果时省略 `resultData`，前端只读渲染 `resultData ?? displayData`；办理摘要仍由 `resultSummary` 单独提供。省略 `include` 时保留原过程响应。
+打开步骤详情使用 `GET /v1/chat/tasks/{taskId}/steps/{stepId}/process?include=humanConfirmations`。按步骤展示 `humanConfirmations.pending` 和 `humanConfirmations.history.items`。每项都包含所属任务的 `taskId` 和所属步骤的 `stepId`。两组卡片的 `cardUrl` 均为可选顶层字段，省略时按 `cardType` 默认渲染。办理资格以 `canHandle` 为准。待办卡的 `data` 和授权步骤事件的 `runtime.card` 载荷中保留原始字符串，包括换行和 Markdown 格式。所有历史项的 `displayData` 均为本轮该卡最后保存的完整发卡 `data`，含问题、选项与嵌套业务字段。已办项有结构化回执时，`resultData` 把这份问卷和办理结果合成一个对象。两个对象同名的子对象递归合并，其他同名值取回执中的值，包括显式 null；数组由回执整体替换。回执传 `{}` 得到完整原问卷。缺失结果时省略 `resultData`，前端只读渲染 `resultData ?? displayData`；办理摘要仍由 `resultSummary` 单独提供。省略 `include` 时保留原过程响应。
 
 以下接上文同轮两张卡的例子。操作分页选取一条已结束的操作，卡片集合跨本步骤所有操作查询。即使旧操作的 Parts 中没有已办卡，仍可回看本轮已核实的登记号。
 
 ```json
-{"scope":"STEP","stepId":"s1","status":"WAITING_HUMAN","stepVersion":"3","summary":null,"waitEventId":"wait-1","lastOutputSeq":"4","operations":[{"operationId":"op-a","status":"COMPLETED","content":"登记第一笔在途款","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:05:00Z","parts":[]}],"nextCursor":"opaque-operation-cursor","humanConfirmations":{"pending":[{"cardId":"card-b","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第二笔在途款","status":"PENDING","canHandle":true,"createdAt":"2026-11-30T01:06:00Z","data":{"caseRef":"case-18"}}],"history":{"items":[{"cardId":"card-a","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第一笔在途款","status":"HANDLED","canHandle":false,"createdAt":"2026-11-30T01:04:00Z","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","resultData":{"caseRef":"case-17","decision":"matched","checks":[{"itemCode":"VAT","passed":true}]},"displayData":{"caseRef":"case-17"}}],"nextCursor":null}}}
+{"scope":"STEP","stepId":"s1","status":"WAITING_HUMAN","stepVersion":"3","summary":null,"waitEventId":"wait-1","lastOutputSeq":"4","operations":[{"operationId":"op-a","status":"COMPLETED","content":"登记第一笔在途款","startedAt":"2026-11-30T01:04:00Z","finishedAt":"2026-11-30T01:05:00Z","parts":[]}],"nextCursor":"opaque-operation-cursor","humanConfirmations":{"pending":[{"taskId":"task_0123456789abcdef0123456789abcdef","stepId":"s1","cardId":"card-b","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第二笔在途款","status":"PENDING","canHandle":true,"createdAt":"2026-11-30T01:06:00Z","data":{"caseRef":"case-18"}}],"history":{"items":[{"taskId":"task_0123456789abcdef0123456789abcdef","stepId":"s1","cardId":"card-a","waitEventId":"wait-1","appId":"finance","cardType":"transit-review","title":"复核第一笔在途款","status":"HANDLED","canHandle":false,"createdAt":"2026-11-30T01:04:00Z","handledAt":"2026-11-30T01:09:00Z","resultSummary":"登记号 J17 已核实","resultData":{"caseRef":"case-17","decision":"matched","checks":[{"itemCode":"VAT","passed":true}]},"displayData":{"caseRef":"case-17"}}],"nextCursor":null}}}
 ```
 
 当前可办卡需同时满足当前任务可见、卡片受众可见、执行指派有效、等待轮次匹配、未办结、未撤回。前端仅对 pending 中 `canHandle=true` 的卡启用产品办理组件；业务提交时产品再校验权限与重复办理。历史按轮次和卡号区分，同轮重复更新卡面只展示一项。所有历史项只读，可展示授权的 `displayData`；办理摘要和结构化结果仅随已办项返回。`HANDLED` 有业务回执，`WITHDRAWN` 表示已撤回，`CLOSED_UNCONFIRMED` 表示该卡已无法办理且没有办理回执（包括等待结束或执行授权变更）。旧任务只能依据已有卡片和状态事件还原，不能据此推断办理人或时间。
@@ -557,7 +557,7 @@ data: {"type":"task-event","topicId":"task:task_0123456789abcdef0123456789abcdef
 新一轮等待复用同一个卡号时是另一条回答。同步 ACK 表示工作台已提交，不代表用户已看到消息。
 
 **会话使用步骤接口的完整单卡对象。** 以下用 `scene` 表示 `parts[].payload.diyCardScene`。
-待办对应 `humanConfirmations.pending[]` 的一项，保留 `cardId`、`waitEventId`、`appId`、业务 `cardType`、可选标题和地址、发卡时间、状态及办理权限。
+服务端在待办和历史卡片中填入 `scene.taskId`、`scene.stepId`。待办对应 `humanConfirmations.pending[]` 的一项，保留 `cardId`、`waitEventId`、`appId`、业务 `cardType`、可选标题和地址、发卡时间、状态及办理权限。
 例如 Agent 发的 `data` 为 `{"ref":"J17","options":["通过","退回"]}`，会话在 `scene.data` 收到该对象。Agent 不要另包一层 `diyCardScene`。
 外层 `payload.cardUrl` 由 EX 统一配置；卡片上报的地址通过校验后保留在 `scene.cardUrl`，不能替代会话渲染入口。
 表单由卡片前端向业务产品提交，办理成功后由 Agent 回报，例如：
@@ -1266,7 +1266,7 @@ CHAT 建单绑定原有会话；打开新的个人讨论时才创建聊天会话
 | `creation_date` | TIMESTAMPTZ | 否 | 必供 | 首次登记时间 |
 | `last_update_date` | TIMESTAMPTZ | 否 | 必供 | 最近处理时间 |
 
-仅在明确上报非空分组摘要时为当前已绑定会话登记新关联。按本批最终状态读取成员、标题和摘要。修改标题或清空摘要只刷新已有回答，不创建空消息。与待办共用投递扫描、会话锁、忙会话延后、消息原位更新和提交后通知。分组摘要不写人工卡表，不伪造等待轮次。角色为 assistant，无 Run，内部 Part 为 `workbench.group.reference`，对授权用户展示为只读 `diyCardScene`。历史和 WS 均重新核对会话归属、任务成员和有效分组，撤权、删除或清空时隐藏旧卡面。
+仅在明确上报非空分组摘要时为当前已绑定会话登记新关联。按本批最终状态读取成员、标题和摘要。修改标题或清空摘要只刷新已有回答，不创建空消息。与待办共用投递扫描、会话锁、忙会话延后、消息原位更新和提交后通知。分组摘要不写人工卡表，不伪造等待轮次。角色为 assistant，无 Run，内部 Part 为 `workbench.group.reference`，对授权用户展示为只读 `diyCardScene`。卡面含 `taskId` 和 `stepId`。在该任务的当前分组内排除已移除步骤，按 `sort_order`、`step_id` 升序取第一条。没有步骤时保留摘要并返回 `stepId: null`。历史和 WS 均重新核对会话归属、任务成员和有效分组，撤权、删除或清空时隐藏旧卡面。
 
 独立示例：已绑定会话收到“正常计税”摘要，投递前的登记行如下：
 

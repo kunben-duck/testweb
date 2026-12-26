@@ -1938,6 +1938,8 @@
                       "humanConfirmations": {
                         "pending": [
                           {
+                            "taskId": "task_0123456789abcdef0123456789abcdef",
+                            "stepId": "s1",
                             "cardId": "card-b",
                             "waitEventId": "wait-1",
                             "appId": "finance",
@@ -1954,6 +1956,8 @@
                         "history": {
                           "items": [
                             {
+                              "taskId": "task_0123456789abcdef0123456789abcdef",
+                              "stepId": "s1",
                               "cardId": "card-a",
                               "waitEventId": "wait-1",
                               "appId": "finance",
@@ -5962,6 +5966,18 @@
             "items": {
               "type": "object",
               "properties": {
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "stepId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
                 "cardId": {
                   "type": "string",
                   "minLength": 1,
@@ -6020,6 +6036,8 @@
                 }
               },
               "required": [
+                "taskId",
+                "stepId",
                 "cardId",
                 "waitEventId",
                 "appId",
@@ -6042,6 +6060,18 @@
                     {
                       "type": "object",
                       "properties": {
+                        "taskId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "stepId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
                         "cardId": {
                           "type": "string",
                           "minLength": 1,
@@ -6118,6 +6148,8 @@
                         }
                       },
                       "required": [
+                        "taskId",
+                        "stepId",
                         "cardId",
                         "waitEventId",
                         "appId",
@@ -6132,6 +6164,18 @@
                     {
                       "type": "object",
                       "properties": {
+                        "taskId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "stepId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
                         "cardId": {
                           "type": "string",
                           "minLength": 1,
@@ -6191,6 +6235,8 @@
                         }
                       },
                       "required": [
+                        "taskId",
+                        "stepId",
                         "cardId",
                         "waitEventId",
                         "appId",

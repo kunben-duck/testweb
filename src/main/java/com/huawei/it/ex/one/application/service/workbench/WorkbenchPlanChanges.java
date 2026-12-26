@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Component
@@ -107,6 +108,8 @@ final class WorkbenchPlanChanges {
             }
             row = newStep(key, batch, data);
         }
+        String oldGroup = (String) row.get("group_id");
+        Object oldOrder = row.get("sort_order");
         if (kind == WorkbenchChangeKind.STEP_REMOVED) {
             WorkbenchTaskJson.only(data, Set.of("stepId"));
             var model = WorkbenchSnapshotFields.step(row, json);
@@ -116,6 +119,10 @@ final class WorkbenchPlanChanges {
             row.put("removed_at", batch.now());
         } else {
             changeStep(batch, data, row);
+        }
+        String newGroup = kind == WorkbenchChangeKind.STEP_REMOVED ? null : (String) row.get("group_id");
+        if (!Objects.equals(oldGroup, newGroup) || !Objects.equals(oldOrder, row.get("sort_order"))) {
+            batch.plan().recordStepPlacementChange(oldGroup, newGroup);
         }
         String next = (String) row.get("status");
         boolean statusChanged = !next.equals(was);

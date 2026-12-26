@@ -14,6 +14,7 @@ public final class WorkbenchPlan {
     private final Set<String> changedSteps = new HashSet<>();
     private final Set<String> changedGrants = new HashSet<>();
     private final Set<String> removedGroups = new HashSet<>();
+    private final Set<String> reorderedGroups = new HashSet<>();
     private final Map<String, Integer> waitEntries = new HashMap<>();
     private final Set<String> stepsWithInlineCards = new HashSet<>();
 
@@ -53,6 +54,15 @@ public final class WorkbenchPlan {
 
     public void removeGroup(String id) {
         removedGroups.add(id);
+    }
+
+    public void recordStepPlacementChange(String oldGroup, String newGroup) {
+        if (oldGroup != null) reorderedGroups.add(oldGroup);
+        if (newGroup != null) reorderedGroups.add(newGroup);
+    }
+
+    public Set<String> reorderedGroups() {
+        return Set.copyOf(reorderedGroups);
     }
 
     public Set<String> revisedSteps() {

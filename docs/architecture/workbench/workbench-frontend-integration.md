@@ -388,6 +388,8 @@
   "nextCursor": null,
   "humanConfirmations": {
     "pending": [{
+      "taskId": "task_0123456789abcdef0123456789abcdef",
+      "stepId": "s-check",
       "cardId": "transit-review-J17",
       "waitEventId": "evt-step-wait",
       "appId": "finance",
@@ -449,6 +451,8 @@
     "pending": [],
     "history": {
       "items": [{
+        "taskId": "task_0123456789abcdef0123456789abcdef",
+        "stepId": "s-check",
         "cardId": "transit-review-J17",
         "waitEventId": "evt-step-wait",
         "appId": "finance",
@@ -489,6 +493,7 @@
 
 | 前端读取路径 | 含义与兼容处理 |
 |---|---|
+| `pending[]`、`history.items[]` 各项的 `taskId` 和 `stepId` | 当前卡片所属任务和步骤，可直接定位到步骤详情 |
 | `pending[].data` | 当前卡的业务输入/展示配置，不是用户答案。仅在当前等待轮次匹配且 `canHandle=true` 时启用办理入口 |
 | `history.items[].displayData` | 该轮该卡最后保存的完整发卡 `data`，包括自定义问题、选项数组、嵌套对象和原文。所有历史状态均可只读展示 |
 | `history.items[].resultSummary` | Agent 提供的可选办理摘要。可以只有这一句，也可以没有；不是步骤的 `summary` |
@@ -521,6 +526,8 @@
   "humanConfirmations": {
     "pending": [
       {
+        "taskId": "task_0123456789abcdef0123456789abcdef",
+        "stepId": "s1",
         "cardId": "card-b",
         "waitEventId": "wait-1",
         "appId": "finance",
@@ -537,6 +544,8 @@
     "history": {
       "items": [
         {
+          "taskId": "task_0123456789abcdef0123456789abcdef",
+          "stepId": "s1",
           "cardId": "card-a",
           "waitEventId": "wait-1",
           "appId": "finance",
@@ -578,7 +587,7 @@
 {"id":"watch-cards","type":"subscribe-user-notifications"}
 ```
 
-以下用同一张计税卡片说明一次待办从收到到办理的过程。已绑定且有权限的用户收到独立的 assistant 消息。`content` 为空、`runId` 为 null，仍须展示 `channel=answer` 的可见卡片。下文 `scene` 表示 `parts[].payload.diyCardScene`。
+以下用同一张计税卡片说明一次待办从收到到办理的过程。已绑定且有权限的用户收到独立的 assistant 消息。`content` 为空、`runId` 为 null，仍须展示 `channel=answer` 的可见卡片。下文 `scene` 表示 `parts[].payload.diyCardScene`。实时通知和会话历史都从 `scene.taskId`、`scene.stepId` 读取所属任务和步骤，与 `scene.cardId` 同级。
 
 **① 首次推送：待处理。** 读取 `notification.data.message`。`scene` 是工作台 `humanConfirmations.pending[]` 的完整单项，业务字段在 `scene.data`，不再平铺。
 
@@ -626,6 +635,8 @@
               "workbenchStatus": "PENDING",
               "canHandle": true,
               "diyCardScene": {
+                "taskId": "task_0123456789abcdef0123456789abcdef",
+                "stepId": "s-tax-001",
                 "cardId": "card_001",
                 "waitEventId": "evt_wait_001",
                 "appId": "tax",
@@ -696,6 +707,8 @@
             "workbenchStatus": "PENDING",
             "canHandle": true,
             "diyCardScene": {
+              "taskId": "task_0123456789abcdef0123456789abcdef",
+              "stepId": "s-tax-001",
               "cardId": "card_001",
               "waitEventId": "evt_wait_001",
               "appId": "tax",
@@ -784,6 +797,8 @@
               "canHandle": false,
               "resultSummary": "深圳分公司计税结果已确认",
               "diyCardScene": {
+                "taskId": "task_0123456789abcdef0123456789abcdef",
+                "stepId": "s-tax-001",
                 "cardId": "card_001",
                 "waitEventId": "evt_wait_001",
                 "appId": "tax",
@@ -867,6 +882,8 @@
             "canHandle": false,
             "resultSummary": "深圳分公司计税结果已确认",
             "diyCardScene": {
+              "taskId": "task_0123456789abcdef0123456789abcdef",
+              "stepId": "s-tax-001",
               "cardId": "card_001",
               "waitEventId": "evt_wait_001",
               "appId": "tax",
@@ -926,7 +943,7 @@
 2. 只有 `payload.workbenchStatus=PENDING` 且 `payload.canHandle=true` 才允许办理。Part 的 `status=INFO` 是展示提示。已办项只读展示 `scene.resultData ?? scene.displayData`；同名子对象已递归合并，数组整体替换，显式 null 保留。回执传 `{}` 时结果等于原卡，省略结果时仅有 `displayData`。撤回（`WITHDRAWN`）或等待结束未确认（`CLOSED_UNCONFIRMED`）保留授权的 `displayData`，只读展示真实状态，不能视为已办理。
 3. 撤权可能收到 `{"type":"notification","notification":{"type":"session.card.updated","data":{"sessionId":"session_zhou","messageId":"msg_tax_001","unavailable":true}}}`。立即清除旧卡面和入口，历史中不可见的 Part 也不渲染。分享、分支副本和运营代查不取得私人表单。
 4. 若通知只有两个 ID，调用 `GET /v1/chat/sessions/session_zhou/messages?leafMessageId=msg_tax_001&limit=1` 补读。断线或重新打开会话时按 `GET /v1/chat/sessions/session_zhou/messages?limit=50` 正常加载当前路径。以授权后的历史为准，不依赖通知补发或 Run Resume。
-5. 四种状态的会话渲染入口均只看 `payload.cardUrl`，未配置有效地址则省略。`scene.cardUrl` 是步骤卡的可选地址，`scene.cardType` 是业务类型，不得用它们覆盖外层会话配置。分组摘要与普通对话卡片保持原格式。
+5. 四种状态的会话渲染入口均只看 `payload.cardUrl`，未配置有效地址则省略。`scene.cardUrl` 是步骤卡的可选地址，`scene.cardType` 是业务类型，不得用它们覆盖外层会话配置。普通对话卡片保持原格式。
 
 ### 3.2 分组整体摘要
 
@@ -970,7 +987,7 @@
             "cardUrl": "https://finance.example.invalid/cards/workbench.js",
             "diyCardScene": {
               "type": "GROUP_SUMMARY", "taskId": "task_0123456789abcdef0123456789abcdef",
-              "groupId": "tax-normal", "title": "正常计税", "summary": "正常计税完成：6 个作业全部成功"
+              "stepId": "s-tax-001", "groupId": "tax-normal", "title": "正常计税", "summary": "正常计税完成：6 个作业全部成功"
             }
           }
         }]
@@ -980,7 +997,7 @@
 }
 ```
 
-按 `payload.diyCardScene.type=GROUP_SUMMARY` 识别，展示分组标题和摘要。它不是人工待办，不返回 `workbenchStatus`，不显示办理按钮。可选的 `payload.cardUrl` 来自服务端统一配置。只有上报摘要时已绑定且当前有权限的私聊才会收到；没有会话不会自动新建。
+按 `payload.diyCardScene.type=GROUP_SUMMARY` 识别，展示分组标题和摘要。`taskId` 指向所属任务，`stepId` 指向该组当前未移除的第一个步骤，按 `sortOrder` 升序排列，同序时按 `stepId` 升序。空组仍展示摘要，`stepId` 为 `null` 时不提供步骤跳转。它不是人工待办，不返回 `workbenchStatus`，不显示办理按钮。可选的 `payload.cardUrl` 来自服务端统一配置。只有上报摘要时已绑定且当前有权限的私聊才会收到；没有会话不会自动新建。
 
 同一会话同一分组只保留一条消息。以 `sessionId + messageId` 插入或替换，改名或修订不改变消息位置。清空摘要、移除分组或失权时收到 `unavailable=true` 则移除展示。只有 ID 或重连时使用会话历史补读，未返回可见 Part 则清除旧卡，不用 Run Resume。
 

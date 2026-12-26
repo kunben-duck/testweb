@@ -47,8 +47,8 @@ const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handled
   resultSummary:{...text,pattern:'\\S',maxLength:1000},resultData}, ['stepId','waitEventId','cardId','receiptId']);
 const humanCardData = {...dict, description:'Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。'};
 const publicHumanCardData = {...dict, description:'当前用户获准查看的人工卡原始 data。绑定会话的 diyCardScene 是完整待办单项，本字段在 diyCardScene.data。各字符串保留下游发送的换行、标点和 Markdown 文本。'};
-const confirmationBase = {cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
-const confirmationRequired = ['cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
+const confirmationBase = {taskId:id, stepId:id, cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
+const confirmationRequired = ['taskId','stepId','cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
 const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
   data:publicHumanCardData}, [...confirmationRequired,'data']);
 const readOnlyCard = {...confirmationBase, canHandle:{type:'boolean',enum:[false]},

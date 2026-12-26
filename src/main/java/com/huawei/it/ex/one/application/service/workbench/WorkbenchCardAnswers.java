@@ -148,6 +148,7 @@ public class WorkbenchCardAnswers {
     private ObjectNode scene(Map<String, Object> row) {
         if (row.get("group_id") instanceof String groupId) {
             return json.object().put("type", "GROUP_SUMMARY").put("taskId", (String) row.get("task_id"))
+                    .put("stepId", (String) row.get("step_id"))
                     .put("groupId", groupId).put("title", title(row)).put("summary", (String) row.get("summary"));
         }
         return WorkbenchConfirmationHistory.card(json, row);

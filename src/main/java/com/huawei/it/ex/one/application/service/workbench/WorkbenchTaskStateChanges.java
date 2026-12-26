@@ -99,7 +99,7 @@ public class WorkbenchTaskStateChanges {
                 .put("assignmentVersion", task.get("assignment_version").toString())
                 .put("feedSeq", Long.toString(feed));
         ledger.record(task, new WorkbenchTaskLedger.Event(event, hash, changes, ack), sender, "AGENT", "APPLY_CHANGES");
-        ledger.refreshCards(taskId, body.path("changes"));
+        ledger.refreshCards(taskId, body.path("changes"), batch.plan().reorderedGroups());
         return ack;
     }
 

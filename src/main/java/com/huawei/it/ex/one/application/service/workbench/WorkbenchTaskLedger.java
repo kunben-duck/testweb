@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 public class WorkbenchTaskLedger {
@@ -63,8 +64,8 @@ public class WorkbenchTaskLedger {
         signals.changed(taskId, null);
     }
 
-    void refreshCards(String taskId, JsonNode changes) {
-        refreshGroups(taskId, changes);
+    void refreshCards(String taskId, JsonNode changes, Set<String> reorderedGroups) {
+        refreshGroups(taskId, changes, reorderedGroups);
         var steps = new LinkedHashSet<String>();
         for (var change : changes) {
             String type = change.path("type").asText();
@@ -83,9 +84,10 @@ public class WorkbenchTaskLedger {
     }
 
     // Collect the whole batch first: a task-level change can precede the group's final summary.
-    private void refreshGroups(String taskId, JsonNode changes) {
+    private void refreshGroups(String taskId, JsonNode changes, Set<String> reorderedGroups) {
         var summaries = new LinkedHashSet<String>();
-        var refresh = new LinkedHashSet<String>();
+        // A step move may change the first step in both groups without changing either summary.
+        var refresh = new LinkedHashSet<>(reorderedGroups);
         boolean refreshAll = false;
         for (var change : changes) {
             var data = change.path("data");

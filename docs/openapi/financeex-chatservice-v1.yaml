@@ -2525,6 +2525,8 @@ components:
                     workbenchStatus: PENDING
                     canHandle: true
                     diyCardScene:
+                      taskId: task_0123456789abcdef0123456789abcdef
+                      stepId: s-tax-001
                       cardId: card_001
                       waitEventId: evt_wait_001
                       appId: tax
@@ -2571,6 +2573,8 @@ components:
                   workbenchStatus: PENDING
                   canHandle: true
                   diyCardScene:
+                    taskId: task_0123456789abcdef0123456789abcdef
+                    stepId: s-tax-001
                     cardId: card_001
                     waitEventId: evt_wait_001
                     appId: tax
@@ -2637,6 +2641,8 @@ components:
                     canHandle: false
                     resultSummary: "深圳分公司计税结果已确认"
                     diyCardScene:
+                      taskId: task_0123456789abcdef0123456789abcdef
+                      stepId: s-tax-001
                       cardId: card_001
                       waitEventId: evt_wait_001
                       appId: tax
@@ -2688,6 +2694,8 @@ components:
                   canHandle: false
                   resultSummary: "深圳分公司计税结果已确认"
                   diyCardScene:
+                    taskId: task_0123456789abcdef0123456789abcdef
+                    stepId: s-tax-001
                     cardId: card_001
                     waitEventId: evt_wait_001
                     appId: tax
@@ -2758,6 +2766,7 @@ components:
                     diyCardScene:
                       type: GROUP_SUMMARY
                       taskId: task_0123456789abcdef0123456789abcdef
+                      stepId: s-tax-001
                       groupId: tax-normal
                       title: 正常计税
                       summary: 正常计税完成：6 个作业全部成功
@@ -5595,9 +5604,10 @@ components:
       description: |
         best-effort 用户级提示，不提供离线补发或 Run 序号。16KiB 限制针对内部发布的通知，非 WS 补充后的回答。
         session.card.updated 的 data 含 sessionId、messageId 和授权后的 message，按消息 ID 原位替换。
-        分组摘要使用只读 CARD，payload.diyCardScene 含 type=GROUP_SUMMARY、taskId、groupId、title、summary。
+        分组摘要使用只读 CARD，payload.diyCardScene 含 type=GROUP_SUMMARY、taskId、stepId、groupId、title、summary。
+        stepId 取本任务该组内未移除的首个步骤，按 sortOrder、stepId 升序。空组返回 stepId 为 null。
         此类回答 canHandle=false，没有 workbenchStatus，可带服务端配置的同级 cardUrl。清空或移除后按 unavailable 处理。
-        人工卡的 payload.diyCardScene 使用步骤 humanConfirmations.pending[] 或 history.items[] 的完整单项。
+        人工卡的 payload.diyCardScene 使用步骤 humanConfirmations.pending[] 或 history.items[] 的完整单项，含 taskId、stepId、cardId。
         PENDING 含 data；HANDLED 含 displayData 和可选的 handledBy、handledAt、resultSummary、resultData。
         resultData 已与原表单递归合并，数组整体替换，显式 null 保留。回执传空对象保留原卡，未传则省略 resultData。
         WITHDRAWN、CLOSED_UNCONFIRMED 保留授权用户可见的 displayData。三类历史状态均只读。

@@ -58,6 +58,7 @@ final class WorkbenchConfirmationHistory {
     // Step history and bound chat messages must expose the same authorized card.
     static ObjectNode card(WorkbenchTaskJson json, Map<String, Object> row) {
         var result = json.object();
+        text(result, row, "task_id", "taskId", "step_id", "stepId");
         text(result, row, "card_id", "cardId", "wait_event_id", "waitEventId", "card_status", "status",
                 "title", "title", "card_type", "cardType", "app_id", "appId");
         WorkbenchStepCards.copyCardUrl(result, (String) row.get("card_url"));

@@ -135,7 +135,7 @@
         WHERE task_id = #{taskId} AND step_id = #{stepId}
     </select>
     <sql id="confirmationFields">
-        card_id,wait_event_id,app_id,card_type,title,card_url,card_status,data_json,creation_date,
+        task_id,step_id,card_id,wait_event_id,app_id,card_type,title,card_url,card_status,data_json,creation_date,
         first_output_seq,handled_at,handled_by,result_summary,result_data_json
     </sql>
     <!-- 一个私聊只绑定一个任务；消息读取可同时涉及多步，轮次、授权与最新受众都按步骤隔离。 -->
@@ -244,7 +244,7 @@
         </if>
         answer_views AS (
             <if test="ids != null or group_id == null">
-                SELECT l.message_id,l.session_id,l.task_id,NULL AS group_id,NULL AS summary,
+                SELECT l.message_id,l.session_id,l.task_id,l.step_id,NULL AS group_id,NULL AS summary,
                        v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
                        v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at,
                        'workbench.human.reference' AS reference_type
@@ -253,7 +253,11 @@
             </if>
             <if test="ids != null">UNION ALL</if>
             <if test="ids != null or group_id != null">
-                SELECT m.message_id,m.session_id,m.task_id,g.group_id,g.summary,g.title,
+                SELECT m.message_id,m.session_id,m.task_id,
+                       (SELECT s.step_id FROM fin_ex_wb_task_step_t s
+                        WHERE s.task_id=g.task_id AND s.group_id=g.group_id AND s.removed_at IS NULL
+                        ORDER BY s.sort_order,s.step_id LIMIT 1) AS step_id,
+                       g.group_id,g.summary,g.title,
                        NULL AS card_status,NULL AS data_json,NULL AS result_summary,NULL AS result_data_json,
                        NULL AS card_id,NULL AS wait_event_id,NULL AS app_id,NULL AS card_type,NULL AS card_url,
                        NULL AS creation_date,NULL AS handled_by,NULL AS handled_at,
@@ -268,7 +272,7 @@
                 </choose>
             </if>
         )
-        SELECT v.message_id,v.task_id,v.group_id,v.summary,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
+        SELECT v.message_id,v.task_id,v.step_id,v.group_id,v.summary,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
                v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at
         <if test="ids != null">
             ,p.id AS part_id,p.part_order,p.created_at AS part_created_at,

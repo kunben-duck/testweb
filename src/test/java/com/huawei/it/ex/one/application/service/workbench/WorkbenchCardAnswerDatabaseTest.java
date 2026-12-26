@@ -109,6 +109,44 @@ class WorkbenchCardAnswerDatabaseTest {
     }
 
     @Test
+    void groupSummaryTracksTheFirstActiveStepWhenStepsAreReorderedMovedOrRemoved() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            var initial = group("summary", "2", "review");
+            for (String id : List.of("s4", "s3")) {
+                initial.withArray("changes").addObject().put("type", "step.upsert").putObject("data")
+                        .put("stepId", id).put("groupId", "tax").put("title", id).put("sortOrder", 3).put("status", "PENDING");
+            }
+            ingress.sync(task, initial);
+            worker.drain();
+            var answer = personalSummary();
+            assertGroupAnswer(answer, "正常计税", "review", "s3");
+
+            var change = f.request("03").put("eventId", "reorder").put("expectedTaskVersion", "3");
+            change.putArray("changes").addObject().put("type", "step.updated").putObject("data")
+                    .put("stepId", "s4").put("sortOrder", 2);
+            ingress.sync(task, change);
+            worker.drain();
+            assertGroupAnswer(answer, "正常计税", "review", "s4");
+
+            change.put("eventId", "move").put("expectedTaskVersion", "4");
+            change.putArray("changes").addObject().put("type", "step.updated").putObject("data")
+                    .put("stepId", "s4").put("groupId", "g1");
+            ingress.sync(task, change);
+            worker.drain();
+            assertGroupAnswer(answer, "正常计税", "review", "s3");
+
+            change.put("eventId", "remove").put("expectedTaskVersion", "5");
+            change.putArray("changes").addObject().put("type", "step.removed").putObject("data").put("stepId", "s3");
+            ingress.sync(task, change);
+            worker.drain();
+            assertGroupAnswer(answer, "正常计税", "review", null);
+            assertThat(saved).hasSize(2);
+            verify(notifications, times(8)).publish(any(), any());
+        }
+    }
+
+    @Test
     void groupSummaryAndPendingCardShareDeliveryButUseSeparateAuthorizationAndRevocation() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepare(f);
@@ -207,6 +245,10 @@ class WorkbenchCardAnswerDatabaseTest {
     }
 
     private void assertGroupAnswer(ChatMessage answer, String title, String summary) {
+        assertGroupAnswer(answer, title, summary, null);
+    }
+
+    private void assertGroupAnswer(ChatMessage answer, String title, String summary, String stepId) {
         var raw = chatStore.findByOwnerAndId("demo", "u-zhou", answer.id()).orElseThrow();
         assertThat(raw.role()).isEqualTo("assistant");
         assertThat(raw.runId()).isNull();
@@ -217,7 +259,7 @@ class WorkbenchCardAnswerDatabaseTest {
         assertThat(part.sourceType()).isEqualTo("diyCardScene");
         assertThat(part.payload()).containsEntry("canHandle", false).doesNotContainKey("workbenchStatus");
         var codec = fixture.app.getBean(WorkbenchTaskJson.class);
-        var expected = codec.object().put("type", "GROUP_SUMMARY").put("taskId", task).put("groupId", "tax")
+        var expected = codec.object().put("type", "GROUP_SUMMARY").put("taskId", task).put("stepId", stepId).put("groupId", "tax")
                 .put("title", title).put("summary", summary);
         assertThat(part.payload().get("diyCardScene")).isEqualTo(expected);
         var stored = codec.read(fixture.jdbc.queryForObject("SELECT payload_json FROM fin_ex_chat_message_part_t WHERE id=?",
@@ -550,6 +592,8 @@ class WorkbenchCardAnswerDatabaseTest {
         var codec = fixture.app.getBean(WorkbenchTaskJson.class);
         boolean pending = "PENDING".equals(status);
         var expected = confirmations().at(pending ? "/pending/0" : "/history/items/0");
+        assertThat(expected.required("taskId").textValue()).isEqualTo(task);
+        assertThat(expected.required("stepId").textValue()).isEqualTo("s1");
         assertThat(expected.required("status").textValue()).isEqualTo(status);
         assertThat(expected.required("canHandle").booleanValue()).isEqualTo(pending);
         String historyField = expected.has("resultData") ? "resultData" : "displayData";
