@@ -43,6 +43,13 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 - `infrastructure`：Redis、数据库/MyBatis、用例库 HTTP、DomainAgent HTTP、Relay Runtime WebSocket、DocumentProvider 和对象存储等适配。
 - MyBatis Mapper 接口只保留方法签名，当前 openGauss SQL 统一维护在 `src/main/resources/mapper/**/*.opengauss.xml`；`db/init-20260718.sql` 只保留 DDL。后续适配其他数据库时，通过切换 `mybatis.mapper-locations` 选择对应方言 XML。
 
+## 最近使用的技能
+
+ChatService 在 DomainAgent 或 Relay 专家实际发起业务调用时，异步更新 `fin_ex_user_skill_usage_t`。
+同一租户和用户跨应用去重，问卷续跑也刷新时间。列表查询及技能名称由其他服务负责。
+该写入独立于观测和意图记录开关，部署前请先核对[建表脚本](src/main/resources/db/incremental-20261212-user-skill-usage.sql)
+及[写入、查询和逻辑删除约定](docs/user-skill-usage.md)。
+
 ## 问答与Agent调用观测
 
 独立观测默认关闭，通过 `FINANCEEX_OBSERVABILITY_ENABLED=true` 受控启用。

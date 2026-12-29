@@ -11,6 +11,7 @@ sequenceDiagram
     participant C as ChatService
     participant D as 业务数据库
     participant W as ObservationWriter（异步写入）
+    participant S as AsyncSkillUsageRecorder
     participant I as Intent 服务
     participant A as DomainAgent 或 Relay
 
@@ -52,6 +53,10 @@ sequenceDiagram
     C--)W: Agent 实际调用开始，同一 trace_id，新的 observation_id
     W->>D: UPSERT fin_ex_agent_observation_t（STARTED）
     C->>A: 调用选定的 DomainAgent 或 Relay
+    opt DomainAgent 发起 HTTP 请求或 Relay 专家业务帧发送成功
+        C--)S: 提交使用记录，不等响应，不依赖观测开关
+        S->>D: UPSERT fin_ex_user_skill_usage_t（后台写入）
+    end
     loop 收到需要持久化的业务事件
         A-->>C: 返回正文、卡片、思考等数据帧
         Note over C: 开启观测时分别判断 Trace 和 Observation 首帧，只在内存采样
@@ -91,6 +96,7 @@ sequenceDiagram
 |---|---|
 | 澄清、模糊候选、Ask User、拒答等待确认 | 在等待事务中，`fin_ex_chat_event_t` 写入 `run.waiting_user`，`fin_ex_chat_message_t` 和 `fin_ex_chat_message_part_t` 保存阶段性回答，新增 `fin_ex_chat_interaction_request_t`，`fin_ex_chat_run_t` 和 `fin_ex_chat_run_execution_t` 进入 `WAITING_USER`。用户提交后认领 Interaction 并创建新的 Run 和 Execution，不将原 Run 改回 `RUNNING`。 |
 | DomainAgent 拒答后自动重新路由 | 需要取消原绑定时，在同一事务内将拒答事件写入 `fin_ex_chat_event_t`、将 `fin_ex_runtime_binding_t` 中的原绑定置为 `CANCELLED`。后续可在同一 Run 内重新路由，不因更换技能新增用户消息。 |
+| 最近使用的技能 | A 拒答后调用 B 时两者分别记录。问卷续跑实际发出后更新原行，Stop、仅命中候选或 Relay Delegate 不写入。后台 SQL 可晚于业务响应执行，详见[使用记录约定](../user-skill-usage.md)。 |
 | DomainAgent 异步受理与回调 | 受理后 `fin_ex_chat_run_t` 保持 `RUNNING`，`fin_ex_chat_run_execution_t` 变为 `ASYNC_WAITING`。有效回调更新 `fin_ex_chat_message_t` 中的原 assistant，按结果处理 `fin_ex_chat_message_part_t` 和 `fin_ex_chat_event_t`，并收口原 Run 和 Execution。没有独立的异步任务表。 |
 | Stop、失败、Watchdog | `fin_ex_chat_event_t` 保存对应终态事件，`fin_ex_chat_run_t` 和 `fin_ex_chat_run_execution_t` 更新终态。是否在 `fin_ex_chat_message_t` 保存部分回答取决于具体路径，不是每次失败都会新增 assistant。 |
 | 意图记录、路由记忆 | 启用意图记录后，符合条件的识别结果异步写入 `fin_ex_intent_recognition_t`；`fin_ex_route_memory_t` 按路由记忆规则写入。 |

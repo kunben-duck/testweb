@@ -49,6 +49,9 @@ mybatis:
     map-underscore-to-camel-case: true
 
 financeex:
+  skill-usage:
+    queue-wait-timeout: ${FINANCEEX_SKILL_USAGE_QUEUE_WAIT_TIMEOUT:5s}
+    transaction-timeout: ${FINANCEEX_SKILL_USAGE_TRANSACTION_TIMEOUT:2s}
   observability:
     enabled: ${FINANCEEX_OBSERVABILITY_ENABLED:false}
     langfuse:

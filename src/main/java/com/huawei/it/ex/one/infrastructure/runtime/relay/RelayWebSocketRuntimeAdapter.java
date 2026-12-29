@@ -10,6 +10,7 @@ import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractio
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeSessionMode;
+import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
 import com.huawei.it.ex.one.application.service.observation.AgentObservationRecorder;
 import com.huawei.it.ex.one.common.error.SystemErrorCode;
 import com.huawei.it.ex.one.common.error.SystemErrorLogEntry;
@@ -76,6 +77,12 @@ import java.util.stream.Collectors;
 public class RelayWebSocketRuntimeAdapter implements RelayRuntimeProtocolAdapter {
 
     private AgentObservationRecorder observations = AgentObservationRecorder.DISABLED;
+    private SkillUsageRecorder skillUsage = SkillUsageRecorder.NOOP;
+
+    @Autowired(required = false)
+    void setSkillUsageRecorder(SkillUsageRecorder recorder) {
+        this.skillUsage = recorder;
+    }
 
     @Autowired(required = false)
     void setObservationSupport(AgentObservationRecorder value) { this.observations = value; }
@@ -588,15 +595,26 @@ public class RelayWebSocketRuntimeAdapter implements RelayRuntimeProtocolAdapter
                                            RuntimeProfileMetadata.Snapshot runtimeProfile) {
         return businessFramesAfterConfig(frames, new BusinessFrameContext(
                 request.runId(), exchange, businessMessage(request, runtimeProfile),
-                () -> { }, runtimeProfile));
+                () -> recordExpertUsage(runtimeProfile, request.tenantId(), request.userId(), request.globalUserId()),
+                runtimeProfile));
     }
 
     private Flux<String> interactionResponseFrames(Flux<String> frames, AgentRuntimeInteractionResponseRequest request,
                                             ShortRunExchange exchange,
                                             RuntimeProfileMetadata.Snapshot runtimeProfile) {
         return businessFramesAfterConfig(frames, new BusinessFrameContext(
-                request.runId(), exchange, approvalResponseMessage(request),
-                request.dispatchState()::markResponseDispatched, runtimeProfile));
+                request.runId(), exchange, approvalResponseMessage(request), () -> {
+                    request.dispatchState().markResponseDispatched();
+                    recordExpertUsage(runtimeProfile, request.tenantId(), request.userId(), request.globalUserId());
+                }, runtimeProfile));
+    }
+
+    private void recordExpertUsage(RuntimeProfileMetadata.Snapshot profile, String tenantId, String userId,
+                                   Long globalUserId) {
+        if (profile.profile() == RuntimeProfile.DOMAIN_EXPERT) {
+            skillUsage.record(tenantId, userId, globalUserId, SkillUsageRecorder.TargetType.DOMAIN_EXPERT,
+                    profile.roleName());
+        }
     }
 
     private Flux<String> businessFramesAfterConfig(Flux<String> frames, BusinessFrameContext context) {

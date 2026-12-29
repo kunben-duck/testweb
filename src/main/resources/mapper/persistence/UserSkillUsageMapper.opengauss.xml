@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.huawei.it.ex.one.infrastructure.persistence.UserSkillUsageMapper">
+    <!-- 主键冲突也不能跨归属更新。删除行缺少删除时间时无法证明本次使用更晚。 -->
+    <sql id="newerUsage">
+        fin_ex_user_skill_usage_t.tenant_id = EXCLUDED.tenant_id
+        AND fin_ex_user_skill_usage_t.user_id = EXCLUDED.user_id
+        AND fin_ex_user_skill_usage_t.target_type = EXCLUDED.target_type
+        AND fin_ex_user_skill_usage_t.skill_id = EXCLUDED.skill_id
+        AND (EXCLUDED.last_update_date > fin_ex_user_skill_usage_t.last_update_date
+             OR (fin_ex_user_skill_usage_t.last_update_date IS NULL AND fin_ex_user_skill_usage_t.delete_flag = '0'))
+    </sql>
+
+    <!--
+      首次插入，重复调用按调用时间更新，晚于删除时间的使用可恢复原行。
+      入参: UserSkillUsageRow，包含归属、目标、审计人和 UTC 调用时间。
+    -->
+    <insert id="upsert" parameterType="com.huawei.it.ex.one.infrastructure.persistence.UserSkillUsageRow">
+        INSERT INTO fin_ex_user_skill_usage_t (
+            id, tenant_id, user_id, target_type, skill_id,
+            created_by, creation_date, last_updated_by, last_update_date, delete_flag
+        ) VALUES (
+            #{id}, #{tenantId}, #{userId}, #{targetType}, #{skillId},
+            #{globalUserId,jdbcType=BIGINT}, #{usedAt}, #{globalUserId,jdbcType=BIGINT}, #{usedAt}, '0'
+        )
+        ON DUPLICATE KEY UPDATE
+            last_updated_by = CASE WHEN <include refid="newerUsage"/>
+                THEN EXCLUDED.last_updated_by ELSE fin_ex_user_skill_usage_t.last_updated_by END,
+            delete_flag = CASE WHEN <include refid="newerUsage"/>
+                THEN '0' ELSE fin_ex_user_skill_usage_t.delete_flag END,
+            last_update_date = CASE WHEN <include refid="newerUsage"/>
+                THEN EXCLUDED.last_update_date ELSE fin_ex_user_skill_usage_t.last_update_date END
+    </insert>
+</mapper>

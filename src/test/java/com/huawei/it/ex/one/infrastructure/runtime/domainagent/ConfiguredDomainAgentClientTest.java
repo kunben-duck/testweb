@@ -5,6 +5,10 @@
 package com.huawei.it.ex.one.infrastructure.runtime.domainagent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
@@ -12,6 +16,7 @@ import com.huawei.it.ex.one.application.integration.agent.DomainAgentCancelReque
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
+import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
 import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -49,6 +54,58 @@ import java.util.concurrent.atomic.AtomicReference;
 
 class ConfiguredDomainAgentClientTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void recordsOnlySubmittedBusinessCallsEvenOnFailureAndUsesTrustedIdentityAndSkill() {
+        SkillUsageRecorder usage = mock(SkillUsageRecorder.class);
+        var properties = properties();
+        properties.setStopPath("/stop");
+        var builder = WebClient.builder().exchangeFunction(request -> {
+            if (request.url().getPath().equals("/stop")) {
+                return Mono.just(ClientResponse.create(HttpStatus.NO_CONTENT).build());
+            }
+            return Mono.error(new IllegalStateException("network failure"));
+        });
+        var client = new ConfiguredDomainAgentClient(builder, properties,
+                new DomainAgentChatRequestMapper(properties), new DomainAgentResponseNormalizer(objectMapper));
+        client.setSkillUsageRecorder(usage);
+        var owner = new UserContext("t", "raw", "name", "account", null, null, null, null,
+                null, null, null, 101L);
+        var query = new DomainAgentRequest(owner, "s", "run", "actual", "session", "q", List.of(),
+                Map.of("skillId", "forged", "globalUserId", 222L), RuntimeForwardHeaders.empty());
+        var call = client.query(query);
+        verifyNoInteractions(usage);
+        StepVerifier.create(call).expectErrorMessage("network failure").verify();
+        verify(usage).record("t", "101", 101L, SkillUsageRecorder.TargetType.DOMAIN_AGENT, "actual");
+
+        var reply = new AgentRuntimeInteractionResponseRequest("t", "fallback-user", "account", null,
+                "s", "run-b", "session", "domain-agent", "interaction", "CLARIFICATION", "q1",
+                Map.of("approved", false, "questionnaireAnswers", Map.of("ignore", true),
+                        "metadata", Map.of("skillId", "forged")),
+                RuntimeForwardHeaders.empty(), TraceContext.empty(),
+                Map.of("userMessageId", "msg", "skillId", "bound-skill",
+                        AgentRuntimeInteractionResponseRequest.ASK_USER, true),
+                RuntimeInteractionDispatchState.tracked());
+        StepVerifier.create(client.continueWithUserResponse(reply)).expectErrorMessage("network failure").verify();
+        assertThat(reply.dispatchState().responseDispatched()).isTrue();
+        verify(usage).record("t", "fallback-user", null, SkillUsageRecorder.TargetType.DOMAIN_AGENT, "bound-skill");
+        StepVerifier.create(client.cancel(new DomainAgentCancelRequest(owner, "s", "run", "actual", "stop",
+                Map.of(), RuntimeForwardHeaders.empty()))).verifyComplete();
+        verifyNoMoreInteractions(usage);
+    }
+
+    @Test
+    void requestRejectedBeforeHttpExchangeDoesNotCountAsUsage() {
+        SkillUsageRecorder usage = mock(SkillUsageRecorder.class);
+        var properties = properties();
+        var builder = WebClient.builder().filter((http, next) -> Mono.error(new IllegalStateException("blocked")));
+        var client = new ConfiguredDomainAgentClient(builder, properties, new DomainAgentChatRequestMapper(properties),
+                new DomainAgentResponseNormalizer(objectMapper));
+        client.setSkillUsageRecorder(usage);
+        StepVerifier.create(client.query(queryRequest(RuntimeForwardHeaders.empty())))
+                .expectErrorMessage("blocked").verify();
+        verifyNoInteractions(usage);
+    }
 
     @ParameterizedTest
     @ValueSource(ints = {200, 204, 302, 400, 500})

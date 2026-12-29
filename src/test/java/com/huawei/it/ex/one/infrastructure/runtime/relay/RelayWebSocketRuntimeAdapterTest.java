@@ -5,6 +5,10 @@
 package com.huawei.it.ex.one.infrastructure.runtime.relay;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.huawei.it.ex.one.application.config.AgentRuntimeForwardCookieProperties;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeCancelRequest;
@@ -13,6 +17,7 @@ import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeSessionMode;
+import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.chat.AttachmentRef;
 import com.huawei.it.ex.one.domain.chat.ChatEvent;
@@ -71,6 +76,42 @@ import java.util.stream.Stream;
 
 class RelayWebSocketRuntimeAdapterTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void recordsFinalRoleOnlyForDispatchedExpertQueriesAndAnswers(boolean expert, boolean answer) {
+        String session = expert ? "expert-session-1" : "relay-session-1";
+        FakeWebSocketClient client = new FakeWebSocketClient(List.of(
+                "{\"type\":\"session-ready\",\"session_id\":\"" + session + "\"}",
+                "{\"type\":\"session-state\",\"state\":\"completed\"}"));
+        var adapter = adapter(client);
+        var usage = mock(SkillUsageRecorder.class);
+        adapter.setSkillUsageRecorder(usage);
+        var call = answer
+                ? adapter.continueWithUserResponse(expert ? expertInteractionRequest() : interactionRequest())
+                : adapter.query(expert ? expertRequest(session, RuntimeSessionMode.RESUME, MemoryContext.empty())
+                        : request(session, RuntimeForwardHeaders.empty()));
+        verifyNoInteractions(usage);
+        StepVerifier.create(call).expectNextCount(3).verifyComplete();
+        assertThat(client.sent()).hasSize(2);
+        if (expert) {
+            verify(usage).record("tenant1", "user1", 1001L, SkillUsageRecorder.TargetType.DOMAIN_EXPERT,
+                    "system-awareness");
+        }
+        verifyNoMoreInteractions(usage);
+    }
+
+    @Test
+    void failedExpertHandshakeDoesNotRefreshUsage() {
+        var client = new FakeWebSocketClient(List.of("{\"type\":\"error\",\"message\":\"config failed\"}"));
+        var adapter = adapter(client);
+        var usage = mock(SkillUsageRecorder.class);
+        adapter.setSkillUsageRecorder(usage);
+        StepVerifier.create(adapter.query(expertRequest(null, RuntimeSessionMode.NEW, MemoryContext.empty())))
+                .expectError(RelayRuntimeProtocolException.class).verify();
+        assertThat(client.sent()).hasSize(1);
+        verifyNoInteractions(usage);
+    }
 
     @ParameterizedTest
     @MethodSource("attachmentContentCases")
@@ -1717,9 +1758,12 @@ class RelayWebSocketRuntimeAdapterTest {
                 "{\"type\":\"session-state\",\"state\":\"paused\",\"session_id\":\"expert-session-1\"}"
         ));
         RelayWebSocketRuntimeAdapter adapter = adapter(client);
+        var usage = mock(SkillUsageRecorder.class);
+        adapter.setSkillUsageRecorder(usage);
 
         StepVerifier.create(adapter.cancel(expertCancelRequest()))
                 .verifyComplete();
+        verifyNoInteractions(usage);
 
         JsonNode config = objectMapper.readTree(client.sent().get(0));
         assertThat(config.path("config").path("sessionMode").asText()).isEqualTo("resume");

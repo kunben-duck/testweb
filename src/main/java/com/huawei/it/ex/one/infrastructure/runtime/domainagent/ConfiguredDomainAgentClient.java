@@ -11,6 +11,7 @@ import com.huawei.it.ex.one.application.integration.agent.DomainAgentClient;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentQuestionnaire;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
+import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
 import com.huawei.it.ex.one.application.service.observation.AgentObservationRecorder;
 import com.huawei.it.ex.one.common.error.SystemErrorCode;
 import com.huawei.it.ex.one.common.error.SystemErrorLogEntry;
@@ -51,6 +52,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ConfiguredDomainAgentClient implements DomainAgentClient {
 
     private AgentObservationRecorder observations = AgentObservationRecorder.DISABLED;
+    private SkillUsageRecorder skillUsage = SkillUsageRecorder.NOOP;
+
+    @Autowired(required = false)
+    void setSkillUsageRecorder(SkillUsageRecorder recorder) {
+        this.skillUsage = recorder;
+    }
 
     @Autowired(required = false)
     void setObservationSupport(AgentObservationRecorder value) { this.observations = value; }
@@ -77,7 +84,13 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
         validate();
         Map<String, Object> body = requestMapper.toWireRequest(request);
         return exchange(new ExchangeRequest(request.runId(), request.sessionId(), body,
-                request.forwardHeaders(), () -> { }, request.turnTraceContext(),
+                request.forwardHeaders(), () -> { }, () -> {
+                    var user = request.user();
+                    if (user != null) {
+                        skillUsage.record(user.tenantId(), user.ownerUserId(), user.globalUserId(),
+                                SkillUsageRecorder.TargetType.DOMAIN_AGENT, request.domainAgentId());
+                    }
+                }, request.turnTraceContext(),
                 new AgentObservationRecorder.Target(
                         "DOMAIN_AGENT", null, "QUERY", request.domainAgentId(), request.runtimeSessionId())));
     }
@@ -86,17 +99,28 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
     public Flux<ChatEvent> continueWithUserResponse(AgentRuntimeInteractionResponseRequest request) {
         validate();
         Map<String, Object> body = requestMapper.toInteractionWireRequest(request);
+        String skillId = (String) body.get("skillId");
         return exchange(new ExchangeRequest(request.runId(), request.sessionId(), body, request.forwardHeaders(),
-                request.dispatchState()::markResponseDispatched, request.turnTraceContext(),
+                request.dispatchState()::markResponseDispatched,
+                () -> skillUsage.record(request.tenantId(), request.userId(), request.globalUserId(),
+                        SkillUsageRecorder.TargetType.DOMAIN_AGENT, skillId),
+                request.turnTraceContext(),
                 new AgentObservationRecorder.Target(
-                        "DOMAIN_AGENT", null, "INTERACTION_RESPONSE", String.valueOf(body.get("skillId")),
-                        request.runtimeSessionId())));
+                        "DOMAIN_AGENT", null, "INTERACTION_RESPONSE", skillId, request.runtimeSessionId())));
     }
 
     private record ExchangeRequest(String runId, String sessionId, Map<String, Object> body,
-                                   RuntimeForwardHeaders forwardHeaders, Runnable onSubmit,
+                                   RuntimeForwardHeaders forwardHeaders, Runnable onSubmit, Runnable recordUsage,
                                    TurnTraceContext context,
                                    AgentObservationRecorder.Target target) { }
+
+    private WebClient chatClient(Runnable recordUsage) {
+        // 仅在本次 HTTP exchange 发起时记录，不能在共享 builder 上累积请求级回调。
+        return webClientBuilder.clone().filter((http, next) -> {
+            recordUsage.run();
+            return next.exchange(http);
+        }).build();
+    }
 
     private Flux<ChatEvent> exchange(ExchangeRequest request) {
         String runId = request.runId();
@@ -111,7 +135,7 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
                 DomainAgentUtf8StreamDecoder utf8Decoder = new DomainAgentUtf8StreamDecoder();
                 // HTTP 提交开始后无法证明答案未送达，失败时不得自动重发问卷答案。
                 onSubmit.run();
-                return webClientBuilder.build()
+                return chatClient(request.recordUsage())
                         .post()
                         .uri(fullUrl(properties.getChatPath()))
                         .contentType(MediaType.APPLICATION_JSON)
