@@ -155,7 +155,7 @@ final class ChatEventCommitCoordinator {
         completionCoordinator.rememberPendingInteractionRequest(stored, context);
         String finalAssistantId = saveCompletedAssistant(stored, target, context);
         saveWaitingAssistant(stored, target, waitingRequest, context);
-        chatRunService.observeEvent(stored, finalAssistantId);
+        chatRunService.observeEvent(stored, finalAssistantId, waitingRequest);
         restoreContinuationInteractionOnFailure(stored, context);
         markRuntimeSessionUnavailable(stored, context);
         committedEventObserver.observeBindingAndPublish(stored, context, context.bindingRef().get());

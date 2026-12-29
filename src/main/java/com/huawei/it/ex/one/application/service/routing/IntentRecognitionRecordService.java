@@ -5,6 +5,7 @@
 package com.huawei.it.ex.one.application.service.routing;
 
 import com.huawei.it.ex.one.application.config.IntentRecordProperties;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.integration.id.IdGenerateContext;
 import com.huawei.it.ex.one.application.integration.id.IdGenerator;
 import com.huawei.it.ex.one.application.integration.intent.IntentRecognitionRecordRepository;
@@ -22,6 +23,7 @@ import com.huawei.it.ex.one.domain.routing.RuntimeProfile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -41,6 +43,13 @@ import java.util.concurrent.Executor;
  */
 @Service
 public class IntentRecognitionRecordService {
+    private ChatFlowHookPublisher hooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) {
+        this.hooks = publisher;
+    }
+
     private static final AppLogger log = AppLoggerFactory.getLogger(IntentRecognitionRecordService.class);
 
     private final IntentRecordProperties properties;
@@ -102,7 +111,7 @@ public class IntentRecognitionRecordService {
 
     private void writeAmbiguousSafely(IntentRecognitionRecordSnapshot snapshot) {
         try {
-            repository.save(toAmbiguousRecord(snapshot));
+            saveRecord(toAmbiguousRecord(snapshot));
         } catch (RuntimeException failure) {
             log.warn(SystemErrorLogEntry.builder(SystemErrorCode.DATABASE_WRITE_FAILED,
                             "Ambiguous intent audit persistence failed")
@@ -129,7 +138,7 @@ public class IntentRecognitionRecordService {
 
     private void writeSafely(IntentRecognitionRecordSnapshot snapshot) {
         try {
-            repository.save(toRecord(snapshot));
+            saveRecord(toRecord(snapshot));
         } catch (RuntimeException ex) {
             log.warn(SystemErrorLogEntry.builder(SystemErrorCode.DATABASE_WRITE_FAILED,
                             "Intent recognition record persistence failed")
@@ -137,6 +146,11 @@ public class IntentRecognitionRecordService {
                     .operation("intent-record.write")
                     .build(), ex);
         }
+    }
+
+    private void saveRecord(IntentRecognitionRecord record) {
+        repository.save(record);
+        hooks.intentRecorded(record);
     }
 
     private IntentRecognitionRecord toRecord(IntentRecognitionRecordSnapshot snapshot) {

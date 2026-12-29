@@ -187,6 +187,7 @@ final class DomainAgentReplacementExecutor {
                         execution.resolution().sessionMode(),
                         context.forwardHeaders(),
                         context.documents(),
+                        context.userMessageId(),
                         context.traceContext()));
         })
                 .doOnSubscribe(ignored -> lifecycle.markRuntimeSubscribed());

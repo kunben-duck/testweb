@@ -8,6 +8,7 @@ import com.huawei.it.ex.one.application.config.IntentFailureStrategy;
 import com.huawei.it.ex.one.application.config.RouteSignalProperties;
 import com.huawei.it.ex.one.application.integration.agent.IntentExpertContext;
 import com.huawei.it.ex.one.application.integration.agent.SelectedIntentContext;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.integration.intent.IntentAgentRouteFrame;
 import com.huawei.it.ex.one.application.integration.intent.IntentAgentRouteRequest;
 import com.huawei.it.ex.one.application.integration.intent.IntentAgentRouteResult;
@@ -58,6 +59,13 @@ import java.util.Objects;
  */
 @Service
 public class RouteSignalApplicationService {
+    private ChatFlowHookPublisher hooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) {
+        this.hooks = publisher;
+    }
+
     private static final AppLogger log = AppLoggerFactory.getLogger(RouteSignalApplicationService.class);
 
     private final UseCaseLibraryClient useCaseLibraryClient;
@@ -189,9 +197,10 @@ public class RouteSignalApplicationService {
                     user, session, intentCommand, memory, routeTrigger, lastRejectReason, runId);
             MemoryContext intentMemory = memoryWithRouteContext(routeRequest);
             // messageId 来自已受理 Run 的 user 消息；进度事件和最终决策分别沿原事件/路由通道返回。
-            return intentAgentRuntime.route(new IntentAgentRouteRequest(
-                            user, session, intentCommand, intentMemory, runId, routeTrigger,
-                            request.userMessageId()))
+            var intentRequest = new IntentAgentRouteRequest(
+                    user, session, intentCommand, intentMemory, runId, routeTrigger, request.userMessageId());
+            hooks.beforeIntent(intentRequest);
+            return intentAgentRuntime.route(intentRequest)
                     .concatMap(frame -> toRouteSignalFrames(routeRequest, intentMemory, frame))
                     .onErrorResume(ex -> {
                         String reason = "intent agent stream failed: "

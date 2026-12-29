@@ -549,6 +549,7 @@ final class RouteSwitchContinuationCoordinator {
                                 approved.selection().sessionMode(),
                                 request.forwardHeaders(),
                                 request.resolvedAttachments().documents(),
+                                context.interaction().userMessageId(),
                                 request.traceContext()))));
     }
 

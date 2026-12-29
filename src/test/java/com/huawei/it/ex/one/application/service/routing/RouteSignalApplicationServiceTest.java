@@ -15,11 +15,14 @@ import com.huawei.it.ex.one.application.config.MemoryProperties;
 import com.huawei.it.ex.one.application.config.RouteMemoryProperties;
 import com.huawei.it.ex.one.application.config.RouteSignalProperties;
 import com.huawei.it.ex.one.application.integration.agent.SelectedIntentContext;
+import com.huawei.it.ex.one.application.integration.hook.BeforeIntentHookEvent;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.integration.intent.IntentRecognitionResult;
 import com.huawei.it.ex.one.application.integration.intent.IntentService;
 import com.huawei.it.ex.one.application.integration.memory.RouteMemoryRepository;
 import com.huawei.it.ex.one.application.integration.usecase.UseCaseLibraryClient;
 import com.huawei.it.ex.one.application.integration.usecase.UseCaseMatchRequest;
+import com.huawei.it.ex.one.application.service.hook.RecordingChatFlowHook;
 import com.huawei.it.ex.one.application.service.memory.RouteMemoryApplicationService;
 import com.huawei.it.ex.one.application.service.memory.ShortTermMemoryContextAssembler;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -64,6 +67,38 @@ class RouteSignalApplicationServiceTest {
     private final ChatCommand command = new ChatCommand("cmd1", "tenant1", "user1", "session1",
             null, "web", "帮我报销一张发票", List.of(), Map.of());
     private final MemoryContext memory = MemoryContext.empty();
+
+    @Test
+    void capturesEachLogicalIntentAtSubscriptionBeforeTheCallIncludingReroute() throws Exception {
+        try (var hooks = new RecordingChatFlowHook()) {
+            List<Instant> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+            var service = service(false, true, request -> UseCaseMatchResult.notMatched("disabled"),
+                    (input, context, owner) -> {
+                        calls.add(Instant.now());
+                        return simpleDomainAgentIntent();
+                    });
+            service.setFlowHooks(hooks.publisher);
+            var initial = service.routeInitialWithProgress(new RouteSignalRequest("run1", user, session,
+                    command, List.of(), memory, "original query", "message"));
+            hooks.assertEmpty();
+            assertThat(calls).isEmpty();
+            initial.blockLast();
+            var rejection = new ChatCommand("cmd2", "tenant1", "user1", "session1", null,
+                    "web", "query", List.of(), Map.of(), null, null,
+                    com.huawei.it.ex.one.domain.chat.ChatRunMode.NEXT, null, null, null, "domain_reject");
+            service.routeIntentWithProgress(new RouteSignalRequest("run1", user, session,
+                    rejection, List.of(), memory)).blockLast();
+            assertThat(calls).hasSize(2);
+            var first = hooks.next(BeforeIntentHookEvent.class);
+            assertThat(first.context().occurredAt()).isBeforeOrEqualTo(calls.getFirst());
+            assertThat(first.context().runId()).isEqualTo("run1");
+            assertThat(first.userMessageId()).isEqualTo("message");
+            var reroute = hooks.next(BeforeIntentHookEvent.class);
+            assertThat(reroute.context().occurredAt()).isBeforeOrEqualTo(calls.getLast());
+            assertThat(reroute.routeTrigger()).isEqualTo("domain_reject");
+            hooks.assertEmpty();
+        }
+    }
 
     @Test
     void confirmedIntentEntryBypassesUseCaseEvenWhenEnabled() {
@@ -311,6 +346,7 @@ class RouteSignalApplicationServiceTest {
 
     @Test
     void enabledUseCaseHitRoutesToDomainAgentAndSkipsIntent() {
+        var hooks = mock(ChatFlowHookPublisher.class);
         AtomicInteger intentCalls = new AtomicInteger();
         RouteSignalApplicationService service = service(true, true,
                 request -> new UseCaseMatchResult(true, 0.91, "employee_reimbursement_agent",
@@ -320,8 +356,10 @@ class RouteSignalApplicationServiceTest {
                     return complexIntent(0.95);
                 });
 
+        service.setFlowHooks(hooks);
         RouteSignalResult result = service.routeInitial(user, session, command, List.of(), memory);
 
+        verifyNoMoreInteractions(hooks);
         assertThat(result.route().type()).isEqualTo(RouteType.DOMAIN_AGENT);
         assertThat(result.route().selectedAgentCode()).isEqualTo("employee_reimbursement_agent");
         assertThat(result.intentDecision()).isNull();

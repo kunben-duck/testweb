@@ -24,9 +24,12 @@ import com.huawei.it.ex.one.application.integration.conversation.ChatEventAppend
 import com.huawei.it.ex.one.application.integration.conversation.ChatEventStore;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
+import com.huawei.it.ex.one.application.integration.hook.RunFinishedHookEvent;
 import com.huawei.it.ex.one.application.integration.memory.ChatMessageRepository;
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.integration.runtime.RuntimeBindingRepository;
+import com.huawei.it.ex.one.application.service.hook.RecordingChatFlowHook;
+import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
 import com.huawei.it.ex.one.application.service.runtime.DeferredDomainAgentBinding;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -162,8 +165,9 @@ class ChatRunTerminalCommitServiceTest {
 
     @ParameterizedTest
     @CsvSource({"false,false", "true,false", "false,true", "true,true"})
-    void observedExternalStopOrWatchdogPublishesOnlyCommittedWinningTerminal(boolean timeout, boolean deletedAsync) {
-        try (var observation = new com.huawei.it.ex.one.application.service.observation.ObservationTestFixture()) {
+    void observedExternalStopOrWatchdogPublishesOnlyCommittedWinningTerminal(boolean timeout, boolean deletedAsync)
+            throws Exception {
+        try (var observation = new ObservationTestFixture(); var hooks = new RecordingChatFlowHook()) {
             var original = observation.start("observed-run");
             var run = deletedAsync ? original.withAssistantMessageId("saved-assistant").withMetadata(
                     DomainAgentAsyncTaskMetadata.runningOverlay("saved-assistant", Instant.now().minusSeconds(1)))
@@ -179,6 +183,7 @@ class ChatRunTerminalCommitServiceTest {
             var service = new ChatRunTerminalCommitService(
                     streams, sessionService, runs, leases, null, null, Duration.ZERO);
             service.setObservationSupport(observation.turns);
+            service.setFlowHooks(hooks.publisher);
             var event = timeout ? ErrorEvent.of(run.id(), run.sessionId(), "ASYNC_TIMEOUT", "timeout")
                     : RunCancelledEvent.of(run.id(), run.sessionId(), "USER_STOP", false, null);
             var command = timeout
@@ -212,6 +217,10 @@ class ChatRunTerminalCommitServiceTest {
                     () -> observation.traces.size() == 3);
             assertThat(observation.traces.getLast().status()).isEqualTo(timeout ? "FAILED" : "CANCELLED");
             assertThat(observation.traces.getLast().errorCode()).isEqualTo(timeout ? "ASYNC_TIMEOUT" : null);
+            var end = hooks.next(RunFinishedHookEvent.class);
+            assertThat(end.status()).isEqualTo(timeout ? ChatRunStatus.FAILED : ChatRunStatus.CANCELLED);
+            assertThat(end.context().turnTraceId()).isEqualTo(observation.traces.getLast().traceId());
+            hooks.assertEmpty();
         }
     }
 

@@ -370,6 +370,7 @@ final class ChatRuntimeDispatchCoordinator {
                     resolution.runtimeSessionMode(),
                     request.forwardHeaders(),
                     request.documents(),
+                    request.run() == null ? null : request.run().userMessageId(),
                     request.traceContext()));
         };
         if (resolution.route().type() == RouteType.SYSTEM_RESPONSE) {

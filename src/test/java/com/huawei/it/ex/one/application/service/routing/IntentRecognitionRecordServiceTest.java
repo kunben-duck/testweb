@@ -10,12 +10,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.huawei.it.ex.one.application.config.IntentRecordProperties;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
+import com.huawei.it.ex.one.application.integration.hook.IntentRecordedHookEvent;
 import com.huawei.it.ex.one.application.integration.id.IdGenerateContext;
 import com.huawei.it.ex.one.application.integration.id.IdGenerator;
 import com.huawei.it.ex.one.application.integration.intent.IntentRecognitionResult;
+import com.huawei.it.ex.one.application.service.hook.RecordingChatFlowHook;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatCommand;
 import com.huawei.it.ex.one.domain.intent.IntentDecision;
@@ -40,6 +44,40 @@ import java.util.concurrent.RejectedExecutionException;
 class IntentRecognitionRecordServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final IdGenerator idGenerator = new FixedIdGenerator();
+
+    @Test
+    void emitsOnlyPersistedSummariesForAcceptedAndAmbiguousIntents() throws Exception {
+        var repository = new CapturingRepository();
+        List<Runnable> tasks = new ArrayList<>();
+        var service = new IntentRecognitionRecordService(enabledProperties(), repository,
+                idGenerator, objectMapper, tasks::add);
+        try (var hooks = new RecordingChatFlowHook()) {
+            service.setFlowHooks(hooks.publisher);
+            service.recordAsync(snapshot(successfulIntent(0.95),
+                    RouteTarget.domainAgent("FIN-SKL-88888888", "intent-agent", 0.95, "accepted"), 37L));
+            service.recordAmbiguousAsync(ambiguousInput(command(), "run2", 137L), ambiguousResult("[]"));
+            hooks.assertEmpty();
+            assertThat(tasks).hasSize(2);
+            tasks.forEach(Runnable::run);
+            assertThat(repository.records).hasSize(2);
+            for (var record : repository.records) {
+                var event = hooks.next(IntentRecordedHookEvent.class);
+                assertThat(event.recordId()).isEqualTo(record.id());
+                assertThat(event.context().runId()).isEqualTo(record.runId());
+                assertThat(event.context().sessionId()).isEqualTo(record.sessionId());
+                assertThat(event.status()).isEqualTo(record.status());
+                assertThat(event.intentId()).isEqualTo(record.intentId());
+                assertThat(event.intentName()).isEqualTo(record.intentName());
+                assertThat(event.confidence()).isEqualTo(record.confidence());
+                assertThat(event.accepted()).isEqualTo(record.accepted());
+                assertThat(event.routeType()).isEqualTo(record.routeType());
+                assertThat(event.routeAgentCode()).isEqualTo(record.routeAgentCode());
+                assertThat(event.latencyMs()).isEqualTo(record.latencyMs());
+                assertThat(event.toString()).doesNotContain(record.queryText(), "candidateIntents");
+            }
+            hooks.assertEmpty();
+        }
+    }
 
     @Test
     void writesOriginalAmbiguousResultOnlyAfterExecutorRuns() throws Exception {
@@ -189,12 +227,15 @@ class IntentRecognitionRecordServiceTest {
         CountingExecutor executor = new CountingExecutor();
         IntentRecognitionRecordService service = new IntentRecognitionRecordService(
                 properties, repository, idGenerator, objectMapper, executor);
+        var hooks = mock(ChatFlowHookPublisher.class);
+        service.setFlowHooks(hooks);
 
         service.recordAsync(snapshot(successfulIntent(0.95),
                 RouteTarget.domainAgent("FIN-SKL-88888888", "intent-agent", 0.95, "accepted"), 12L));
 
         assertThat(executor.count).isZero();
         assertThat(repository.records).isEmpty();
+        verifyNoInteractions(hooks);
     }
 
     @Test
@@ -326,14 +367,17 @@ class IntentRecognitionRecordServiceTest {
 
     @Test
     void repositoryFailureDoesNotEscapeMainFlow() {
+        var hooks = mock(ChatFlowHookPublisher.class);
         IntentRecognitionRecordService service = new IntentRecognitionRecordService(
                 enabledProperties(), record -> {
                     throw new IllegalStateException("db down");
                 }, idGenerator, objectMapper, Runnable::run);
+        service.setFlowHooks(hooks);
 
         assertThatCode(() -> service.recordAsync(snapshot(successfulIntent(0.95),
                 RouteTarget.domainAgent("FIN-SKL-88888888", "intent-agent", 0.95, "accepted"), 12L)))
                 .doesNotThrowAnyException();
+        verifyNoInteractions(hooks);
     }
 
     @Test

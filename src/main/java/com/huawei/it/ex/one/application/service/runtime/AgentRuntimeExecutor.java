@@ -11,6 +11,7 @@ import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractio
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeRequest;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.SelectedIntentContext;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.service.observation.TurnTraceCoordinator;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -40,6 +41,10 @@ import java.util.Map;
 public class AgentRuntimeExecutor {
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
+    private ChatFlowHookPublisher flowHooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) { this.flowHooks = publisher; }
 
     @Autowired(required = false)
     void setObservationSupport(TurnTraceCoordinator value) { this.turns = value; }
@@ -99,7 +104,9 @@ public class AgentRuntimeExecutor {
         AgentRuntime runtime = context.binding() == null
                 ? runtimeRegistry.defaultRuntime()
                 : runtimeRegistry.runtime(context.binding().provider());
-        return protect(runtime.provider(), runtime.query(request.withTurnTraceContext(turns.context(context.runId()))));
+        String provider = runtime.provider();
+        var traced = request.withTurnTraceContext(turns.context(context.runId()));
+        return protect(provider, runtime.query(traced), () -> flowHooks.beforeSkillInvoke(provider, traced));
     }
 
     public Flux<ChatEvent> continueWithUserResponse(RuntimeInteractionResponseContext context) {
@@ -121,8 +128,9 @@ public class AgentRuntimeExecutor {
                 context.runtimeMetadata(),
                 context.dispatchState()
         );
-        return protect(context.runtimeProvider(), runtimeRegistry.continueWithUserResponse(
-                request.withTurnTraceContext(turns.context(context.runId()))));
+        var traced = request.withTurnTraceContext(turns.context(context.runId()));
+        return protect(context.runtimeProvider(), runtimeRegistry.continueWithUserResponse(traced),
+                () -> flowHooks.beforeSkillInvoke(traced, context.routeSource(), context.userMessageId()));
     }
 
     public boolean supportsWaitingUserResponse(String runtimeProvider) {
@@ -176,10 +184,15 @@ public class AgentRuntimeExecutor {
                 ? request.withTurnTraceContext(turns.context(request.runId())) : request);
     }
 
-    private Flux<ChatEvent> protect(String provider, Flux<ChatEvent> source) {
+    private Flux<ChatEvent> protect(String provider, Flux<ChatEvent> source, Runnable beforeInvoke) {
+        // defer 必须在并发保护内侧：未订阅或未获得许可时不采集，Runtime 内部重试不重复采集。
+        Flux<ChatEvent> invocation = flowHooks == ChatFlowHookPublisher.NOOP ? source : Flux.defer(() -> {
+            beforeInvoke.run();
+            return source;
+        });
         return DOMAIN_AGENT_PROVIDER.equalsIgnoreCase(provider)
-                ? concurrencyLimiter.protectDomainAgent(source)
-                : concurrencyLimiter.protectAgentRuntime(source);
+                ? concurrencyLimiter.protectDomainAgent(invocation)
+                : concurrencyLimiter.protectAgentRuntime(invocation);
     }
 
     private record RuntimeWithInteraction(AgentRuntime runtime, AgentRuntimeInteraction interaction)

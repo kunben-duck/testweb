@@ -297,7 +297,9 @@ final class RuntimeInteractionContinuationCoordinator {
                                         execution.request().forwardHeaders(),
                                         execution.request().traceContext(),
                                         Map.copyOf(metadata),
-                                        bindingLifecycle.dispatchState())));
+                                        bindingLifecycle.dispatchState(),
+                                        execution.route().routeSource(),
+                                        execution.interaction().userMessageId())));
         return domainAgent(execution.interaction())
                 ? domainAgentContinuation.execute(execution.pipeline(), execution.interaction(),
                         execution.request().claim().responsePayload(), execution.request().forwardHeaders(),

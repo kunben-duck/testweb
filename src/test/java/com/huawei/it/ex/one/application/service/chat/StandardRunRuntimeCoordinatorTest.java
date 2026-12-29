@@ -400,7 +400,7 @@ class StandardRunRuntimeCoordinatorTest {
                 return null;
             };
             doAnswer(observePersisted).when(runService).observeEvent(any());
-            doAnswer(observePersisted).when(runService).observeEvent(any(), any());
+            doAnswer(observePersisted).when(runService).observeEvent(any(), any(), any());
             doAnswer(invocation -> {
                 published.add(invocation.getArgument(0));
                 return null;

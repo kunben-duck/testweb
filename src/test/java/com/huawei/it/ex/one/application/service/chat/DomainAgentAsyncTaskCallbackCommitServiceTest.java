@@ -23,10 +23,12 @@ import com.huawei.it.ex.one.application.config.ChatStreamProperties;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunExecutionRepository;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
+import com.huawei.it.ex.one.application.integration.hook.RunFinishedHookEvent;
 import com.huawei.it.ex.one.application.integration.memory.ChatMessageRepository;
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicy;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceState;
+import com.huawei.it.ex.one.application.service.hook.RecordingChatFlowHook;
 import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
 import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -529,9 +531,10 @@ class DomainAgentAsyncTaskCallbackCommitServiceTest {
     }
 
     @Test
-    void observationTerminalIsPublishedOnlyAfterWinningCommitNotRollbackOrCasLoss() {
-        try (var observation = new com.huawei.it.ex.one.application.service.observation.ObservationTestFixture()) {
+    void observationTerminalIsPublishedOnlyAfterWinningCommitNotRollbackOrCasLoss() throws Exception {
+        try (var observation = new ObservationTestFixture(); var hooks = new RecordingChatFlowHook()) {
             Fixture fixture = new Fixture();
+            fixture.service.setFlowHooks(hooks.publisher);
             fixture.prepare(ChatRunStatus.COMPLETED, 12, 10);
             fixture.service.setObservationSupport(observation.turns);
             observation.turns.begin(new com.huawei.it.ex.one.domain.auth.UserContext("tenant1", "user1", "user1"),
@@ -566,6 +569,10 @@ class DomainAgentAsyncTaskCallbackCommitServiceTest {
                     () -> observation.traces.stream().anyMatch(t -> "COMPLETED".equals(t.status())));
             assertThat(observation.traces).filteredOn(t -> "COMPLETED".equals(t.status())).singleElement()
                     .satisfies(t -> assertThat(t.assistantMessageId()).isEqualTo(fixture.assistant.id()));
+            var end = hooks.next(RunFinishedHookEvent.class);
+            assertThat(end.status()).isEqualTo(ChatRunStatus.COMPLETED);
+            assertThat(end.assistantMessageId()).isEqualTo(fixture.assistant.id());
+            hooks.assertEmpty();
         }
     }
 

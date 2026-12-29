@@ -14,7 +14,9 @@ import static org.mockito.Mockito.when;
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunExecutionRepository;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
+import com.huawei.it.ex.one.application.integration.hook.RunAsyncWaitingHookEvent;
 import com.huawei.it.ex.one.application.integration.id.IdGenerator;
+import com.huawei.it.ex.one.application.service.hook.RecordingChatFlowHook;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ChatMessage;
 import com.huawei.it.ex.one.domain.chat.ChatRun;
@@ -41,7 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 class DomainAgentAsyncTaskApplicationServiceTest {
     @Test
-    void commitsAsyncBoundaryWithAssistantAndInvalidatesLiveExecutionClaim() {
+    void commitsAsyncBoundaryWithAssistantAndInvalidatesLiveExecutionClaim() throws Exception {
         DomainAgentProperties properties = new DomainAgentProperties();
         properties.setAsyncTaskEnabled(true);
         properties.setAsyncTaskMaxDuration(Duration.ofHours(24));
@@ -91,8 +93,16 @@ class DomainAgentAsyncTaskApplicationServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(executionRepository.markAsyncWaiting(eq(claim), any())).thenReturn(true);
 
-        DomainAgentAsyncTaskApplicationService.StartResult result = service.commitStarted(
-                RunAsyncRunningEvent.of(running.id(), session.id(), "background"), context);
+        DomainAgentAsyncTaskApplicationService.StartResult result;
+        try (var hooks = new RecordingChatFlowHook()) {
+            service.setFlowHooks(hooks.publisher);
+            result = service.commitStarted(RunAsyncRunningEvent.of(running.id(), session.id(), "background"), context);
+            var event = hooks.next(RunAsyncWaitingHookEvent.class);
+            assertThat(event.context().runId()).isEqualTo(running.id());
+            assertThat(event.assistantMessageId()).isEqualTo(assistantMessage.id());
+            assertThat(event.expiresAt()).isEqualTo(result.expiresAt());
+            hooks.assertEmpty();
+        }
 
         assertThat(result.event().type()).isEqualTo("run.async_running");
         assertThat(result.event().payload())

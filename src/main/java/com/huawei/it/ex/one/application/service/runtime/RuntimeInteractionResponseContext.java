@@ -28,7 +28,9 @@ public record RuntimeInteractionResponseContext(
         RuntimeForwardHeaders forwardHeaders,
         TraceContext traceContext,
         Map<String, Object> runtimeMetadata,
-        RuntimeInteractionDispatchState dispatchState
+        RuntimeInteractionDispatchState dispatchState,
+        String routeSource,
+        String userMessageId
 ) {
     public RuntimeInteractionResponseContext {
         responsePayload = ChatPayloadMaps.immutableCopy(responsePayload);
@@ -36,6 +38,17 @@ public record RuntimeInteractionResponseContext(
         traceContext = traceContext == null ? TraceContext.empty() : traceContext;
         runtimeMetadata = ChatPayloadMaps.immutableCopy(runtimeMetadata);
         dispatchState = dispatchState == null ? RuntimeInteractionDispatchState.untracked() : dispatchState;
+    }
+
+    public RuntimeInteractionResponseContext(UserContext user, String sessionId, String runId,
+                                             String runtimeProvider, String runtimeSessionId,
+                                             String interactionId, String interactionType, String approvalId,
+                                             Map<String, Object> responsePayload,
+                                             RuntimeForwardHeaders forwardHeaders,
+                                             TraceContext traceContext, Map<String, Object> runtimeMetadata,
+                                             RuntimeInteractionDispatchState dispatchState) {
+        this(user, sessionId, runId, runtimeProvider, runtimeSessionId, interactionId, interactionType, approvalId,
+                responsePayload, forwardHeaders, traceContext, runtimeMetadata, dispatchState, null, null);
     }
 
     public RuntimeInteractionResponseContext(UserContext user, String sessionId, String runId,

@@ -8,6 +8,7 @@ import com.huawei.it.ex.one.application.integration.agent.MessageSkillContext;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
 import com.huawei.it.ex.one.application.integration.conversation.ChatEventAppendRejectedException;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.integration.runtime.RuntimeBindingRepository;
 import com.huawei.it.ex.one.application.service.observation.TurnTraceCoordinator;
@@ -59,6 +60,12 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Service
 public class ChatRunTerminalCommitService {
+    private ChatFlowHookPublisher hooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) {
+        this.hooks = publisher;
+    }
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
 
@@ -186,7 +193,7 @@ public class ChatRunTerminalCommitService {
         if (reusableInteraction(command.context())) {
             chatInteractionService.markAnswered(command.context().continuationInteractionRequest());
         }
-        observeRun(stored, savedAssistant.id());
+        observeRun(stored, savedAssistant.id(), null);
         markExecutionTerminal(stored);
         binding = observeRuntimeBindingEvent(binding, stored);
         return new CommitResult(stored, binding, replaceBindingCache, completedEvents.precedingEvents());
@@ -210,7 +217,7 @@ public class ChatRunTerminalCommitService {
             chatInteractionService.markAnswered(command.context().continuationInteractionRequest());
         }
         chatInteractionService.saveInteraction(command.waitingRequest());
-        observeRun(stored, null);
+        observeRun(stored, null, command.waitingRequest());
         markExecutionTerminal(stored);
         binding = observeRuntimeBindingEvent(binding, stored);
         return new CommitResult(stored, binding);
@@ -222,7 +229,7 @@ public class ChatRunTerminalCommitService {
         RunDuration duration = RunDuration.between(command.context().runStartedAt(), java.time.Instant.now());
         ChatEvent stored = append(duration.decorate(command.event()), command.context());
         command.context().assistant().observe(stored);
-        observeRun(stored, null);
+        observeRun(stored, null, null);
         boolean cancelFailedRelayInteraction = cancelFailedRelayInteraction(command.context(), stored);
         if (cancelFailedRelayInteraction) {
             ChatInteractionRequest request = command.context().continuationInteractionRequest();
@@ -307,6 +314,7 @@ public class ChatRunTerminalCommitService {
         try (var scope = turns.openScope(command.run(), terminalStatus == ChatRunStatus.CANCELLED)) {
             turns.committed(committedRun, stored.payload().get("code") instanceof String code ? code : null);
         }
+        hooks.runFinished(committedRun, terminalStatus, stored.sequence(), null);
         return new ExternalTerminalCommitResult(stored, committedRun, true);
     }
 
@@ -728,7 +736,7 @@ public class ChatRunTerminalCommitService {
         sessionService.advanceLatestMessageSeq(context.user(), context.session(), stored.sequence());
     }
 
-    private ChatRun observeRun(ChatEvent event, String finalAssistantId) {
+    private ChatRun observeRun(ChatEvent event, String finalAssistantId, ChatInteractionRequest waiting) {
         if (event == null || event.runId() == null || event.runId().isBlank()) {
             return null;
         }
@@ -737,7 +745,7 @@ public class ChatRunTerminalCommitService {
             return null;
         }
         return runRepository.findById(event.runId())
-                .map(run -> saveObservedRun(run, event, finalAssistantId))
+                .map(run -> saveObservedRun(run, event, finalAssistantId, waiting))
                 .orElse(null);
     }
 
@@ -780,7 +788,8 @@ public class ChatRunTerminalCommitService {
         return interactionId == null || interactionId.isBlank() ? null : interactionId;
     }
 
-    private ChatRun saveObservedRun(ChatRun run, ChatEvent event, String finalAssistantId) {
+    private ChatRun saveObservedRun(ChatRun run, ChatEvent event, String finalAssistantId,
+                                    ChatInteractionRequest waiting) {
         if (run.status().terminal() || (run.status() == ChatRunStatus.CANCELLING
                 && !"run.cancelled".equals(event.type()) && !"run.failed".equals(event.type()))) {
             return run;
@@ -800,6 +809,9 @@ public class ChatRunTerminalCommitService {
         }
         ChatRun saved = runRepository.save(turns.decorate(next));
         turns.committed(saved, event.payload().get("code") instanceof String code ? code : null, finalAssistantId);
+        if (next.status().terminal()) {
+            hooks.runFinished(saved, next.status(), event.sequence(), waiting);
+        }
         return saved;
     }
 

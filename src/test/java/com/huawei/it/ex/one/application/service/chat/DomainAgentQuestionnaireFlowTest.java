@@ -28,8 +28,12 @@ import com.huawei.it.ex.one.application.integration.agent.DomainAgentClient;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
 import com.huawei.it.ex.one.application.integration.agent.IntentExpertContext;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
+import com.huawei.it.ex.one.application.integration.hook.BeforeSkillInvokeHookEvent;
+import com.huawei.it.ex.one.application.integration.hook.RunFinishedHookEvent;
+import com.huawei.it.ex.one.application.integration.hook.RunStartedHookEvent;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistencePolicy;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceState;
+import com.huawei.it.ex.one.application.service.hook.RecordingChatFlowHook;
 import com.huawei.it.ex.one.application.service.memory.MemoryApplicationService;
 import com.huawei.it.ex.one.application.service.observation.ObservationTestFixture;
 import com.huawei.it.ex.one.application.service.routing.RouteSignalFrame;
@@ -77,6 +81,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -127,6 +132,9 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
     private String initialFrames;
     private String nextQueryFrames;
     private FinanceEXChatService service;
+    private ChatRunApplicationService runService;
+    private ChatRunTerminalCommitService terminal;
+    private AgentRuntimeExecutor executor;
 
     @BeforeEach
     void setUp() {
@@ -165,7 +173,7 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
         var sessionService = new SessionApplicationService(sessions, messages, ids, permissions);
         var streamService = new ChatStreamApplicationService(events, new LocalChatEventStreamRegistry(),
                 liveEventBus(), runs, permissions, sessions, new ChatWebSocketProperties());
-        var runService = new ChatRunApplicationService(runs, new NeverCancelRunCache(), events, permissions, sessions);
+        runService = new ChatRunApplicationService(runs, new NeverCancelRunCache(), events, permissions, sessions);
         var leaseService = new ChatRunLeaseApplicationService(executions, () -> "test-instance",
                 new ChatRunOperationalProperties(), ids, registry);
         var interactionService = new ChatInteractionApplicationService(interactions, ids, permissions,
@@ -180,7 +188,7 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
         };
         ResourceIsolationProperties limits = new ResourceIsolationProperties();
         limits.setDomainAgentMaxConcurrent(1);
-        var executor = new AgentRuntimeExecutor(new AgentRuntimeRegistry(List.of(runtime, relay), "relay"),
+        executor = new AgentRuntimeExecutor(new AgentRuntimeRegistry(List.of(runtime, relay), "relay"),
                 new WorkloadConcurrencyLimiter(limits));
         var routes = spy(runtimeRouteService());
         doAnswer(invocation -> {
@@ -193,7 +201,7 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
             rerouteRequest.set(invocation.getArgument(0));
             return Flux.just(RouteSignalFrame.result(rerouteResult.get()));
         }).when(routes).routeIntentWithProgress(any());
-        var terminal = new ChatRunTerminalCommitService(streamService, sessionService, runs, leaseService,
+        terminal = new ChatRunTerminalCommitService(streamService, sessionService, runs, leaseService,
                 bindings, interactionService, Duration.ZERO);
         var bindingService = new RuntimeBindingApplicationService(
                 bindings, runtimeBindingCache(), ids, Duration.ZERO, "relay");
@@ -940,6 +948,123 @@ class DomainAgentQuestionnaireFlowTest extends ChatFlowTestSupport {
         assertThat(messages.messages).filteredOn(message -> message.id().equals(waiting.assistantMessageId()))
                 .singleElement().satisfies(message -> assertThat(message.content()).isEqualTo("before"));
         assertThat(queries).hasValue(1);
+    }
+
+    @Test
+    void questionnaireAndReplacementExpertAreSeparateInvocationsInTheSameRun() throws Exception {
+        try (var hooks = new RecordingChatFlowHook()) {
+            ReflectionTestUtils.invokeMethod(executor, "setFlowHooks", hooks.publisher);
+            terminal.setFlowHooks(hooks.publisher);
+            var waiting = start(new ChatCommand(null, null, null, null, null,
+                    "web", "original question", List.of(), Map.of()));
+            var queryEvent = hooks.next(BeforeSkillInvokeHookEvent.class);
+            assertThat(queryEvent.context().runId()).isEqualTo(waiting.sourceRunId());
+            assertThat(queryEvent.invocationType()).isEqualTo("QUERY");
+            assertThat(queryEvent.skillId()).isEqualTo("skill-a");
+            assertThat(hooks.next(RunFinishedHookEvent.class).status()).isEqualTo(ChatRunStatus.WAITING_USER);
+
+            refuseAnswer();
+            rerouteResult.set(RouteSignalResult.of(RouteTarget.domainExpertRuntime(
+                    "intent-agent", 1.0, "expert matched", "financial-analysis", "RE_financial-analysis")));
+            var result = respond(waiting, true, Map.of("label", Map.of("期间", "本月")));
+            var response = hooks.next(BeforeSkillInvokeHookEvent.class);
+            assertThat(response.context().runId()).isEqualTo(result.getLast().runId());
+            assertThat(response.invocationType()).isEqualTo("QUESTIONNAIRE_RESPONSE");
+            assertThat(response.targetType()).isEqualTo("DOMAIN_AGENT");
+            assertThat(response.skillId()).isEqualTo("skill-a");
+            assertThat(response.routeSource()).isEqualTo("intent-agent");
+            assertThat(response.interactionId()).isEqualTo(waiting.id());
+            assertThat(response.userMessageId()).isEqualTo(waiting.userMessageId());
+            assertThat(response.toString()).doesNotContain("本月", "original question");
+            var replacement = hooks.next(BeforeSkillInvokeHookEvent.class);
+            assertThat(replacement.context().runId()).isEqualTo(response.context().runId());
+            assertThat(replacement.invocationType()).isEqualTo("QUERY");
+            assertThat(replacement.targetType()).isEqualTo("RELAY_EXPERT");
+            assertThat(replacement.skillId()).isNull();
+            assertThat(replacement.roleName()).isEqualTo("financial-analysis");
+            assertThat(replacement.userMessageId()).isEqualTo(waiting.userMessageId());
+            assertThat(replacement.interactionId()).isNull();
+            assertThat(hooks.next(RunFinishedHookEvent.class).status()).isEqualTo(ChatRunStatus.COMPLETED);
+            hooks.assertEmpty();
+        }
+    }
+
+    @Test
+    void directAnswerEmitsOnePairAndReobservingItsTerminalDoesNotEmitAgain() throws Exception {
+        initialFrames = "data: {\"content\":\"private answer\"}\n\ndata: {\"endFlag\":true}\n\n";
+        try (var hooks = new RecordingChatFlowHook()) {
+            ReflectionTestUtils.invokeMethod(executor, "setFlowHooks", hooks.publisher);
+            runService.setFlowHooks(hooks.publisher);
+            terminal.setFlowHooks(hooks.publisher);
+            var command = new ChatCommand(null, null, null, null, null, "web", "private question",
+                    List.of(), Map.of("traceId", "untrusted"), "DOMAIN_AGENT", "skill-a",
+                    ChatRunMode.NEXT, null, null, null);
+            var response = service.executeRun(user, command).collectList().block(Duration.ofSeconds(10));
+            assertThat(response.getLast().type()).isEqualTo("run.completed");
+            runService.observeEvent(response.getLast());
+            assertThat(routeCalls).hasValue(0);
+            var start = hooks.next(RunStartedHookEvent.class);
+            var invoke = hooks.next(BeforeSkillInvokeHookEvent.class);
+            assertThat(invoke.context().runId()).isEqualTo(start.context().runId());
+            assertThat(invoke.userMessageId()).isEqualTo(start.userMessageId());
+            assertThat(invoke.skillId()).isEqualTo("skill-a");
+            assertThat(invoke.toString()).doesNotContain("private question", "untrusted");
+            var end = hooks.next(RunFinishedHookEvent.class);
+            assertThat(start.context().runId()).isEqualTo(response.getLast().runId());
+            assertThat(start.context().tenantId()).isEqualTo(user.tenantId());
+            assertThat(start.context().userId()).isEqualTo(user.ownerUserId());
+            assertThat(end.context().sessionId()).isEqualTo(start.context().sessionId());
+            assertThat(end.context().runId()).isEqualTo(start.context().runId());
+            assertThat(end.status()).isEqualTo(ChatRunStatus.COMPLETED);
+            assertThat(end.userMessageId()).isEqualTo(start.userMessageId());
+            assertThat(end.assistantMessageId()).isNotBlank();
+            assertThat(end.agentCode()).isEqualTo("skill-a");
+            assertThat(end.toString()).doesNotContain("private question", "private answer", "untrusted");
+            hooks.assertEmpty();
+        }
+    }
+
+    @Test
+    void clarificationThenQuestionnaireFinishThreeRunsIndependentlyOfObservation() throws Exception {
+        try (var hooks = new RecordingChatFlowHook()) {
+            runService.setFlowHooks(hooks.publisher);
+            terminal.setFlowHooks(hooks.publisher);
+            rerouteResult.set(RouteSignalResult.waitingIntentClarification(Map.of(
+                    "originalQuery", "query", "clarifyQuestion", "when?", "routeAction", "CLARIFY"),
+                    1L, 0.85, "intent-session", "intent-request"));
+            var first = start(new ChatCommand(null, null, null, null, null, "web", "query", List.of(),
+                    Map.of(), null, null, ChatRunMode.NEXT, null, null, null));
+            assertThat(first.interactionType()).isEqualTo(ChatInteractionType.INTENT_CLARIFICATION);
+            rerouteResult.set(RouteSignalResult.of(RouteTarget.domainAgent("skill-a", "intent-agent")));
+            var clarify = new ChatCommand(null, null, null, first.sessionId(), null, "web", null, List.of(),
+                    Map.of(), null, null, ChatRunMode.CONTINUE_INTERACTION, null, null, null,
+                    null, first.id(), null, null, Map.of("when?", "this month"));
+            assertThat(awaitTerminal(service.startRun(user, clarify, RuntimeForwardHeaders.empty())
+                    .block(Duration.ofSeconds(10))).getLast().type()).isEqualTo("run.waiting_user");
+            var second = interactions.requests.values().stream()
+                    .filter(ChatInteractionRequest::waiting).findFirst().orElseThrow();
+            var last = startResponse(second, true, Map.of("label", Map.of("期间", "本月")));
+            assertThat(awaitTerminal(last).getLast().type()).isEqualTo("run.completed");
+
+            for (var waiting : List.of(first, second)) {
+                assertThat(hooks.next(RunStartedHookEvent.class).context().runId()).isEqualTo(waiting.sourceRunId());
+                var end = hooks.next(RunFinishedHookEvent.class);
+                assertThat(end.context().runId()).isEqualTo(waiting.sourceRunId());
+                assertThat(end.status()).isEqualTo(ChatRunStatus.WAITING_USER);
+                assertThat(end.interactionId()).isEqualTo(waiting.id());
+                assertThat(end.interactionType()).isEqualTo(waiting.interactionType());
+                assertThat(end.assistantMessageId()).isEqualTo(waiting.assistantMessageId());
+            }
+            assertThat(hooks.next(RunStartedHookEvent.class).context().runId()).isEqualTo(last.runId());
+            var completed = hooks.next(RunFinishedHookEvent.class);
+            assertThat(completed.context().runId()).isEqualTo(last.runId());
+            assertThat(completed.context().turnTraceId()).isNull();
+            assertThat(completed.status()).isEqualTo(ChatRunStatus.COMPLETED);
+            assertThat(completed.assistantMessageId()).isEqualTo(second.assistantMessageId());
+            assertThat(completed.interactionId()).isNull();
+            assertThat(completed.durationMs()).isNotNegative();
+            hooks.assertEmpty();
+        }
     }
 
     private ChatInteractionRequest start() {

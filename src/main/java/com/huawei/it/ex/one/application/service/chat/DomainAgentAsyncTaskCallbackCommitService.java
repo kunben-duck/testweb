@@ -7,6 +7,7 @@ package com.huawei.it.ex.one.application.service.chat;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunExecutionRepository;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceState;
 import com.huawei.it.ex.one.application.service.observation.TurnTraceCoordinator;
@@ -39,6 +40,12 @@ import java.util.Map;
 /** Performs one async completion callback terminal CAS and related database writes. */
 @Service
 public class DomainAgentAsyncTaskCallbackCommitService {
+    private ChatFlowHookPublisher hooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) {
+        this.hooks = publisher;
+    }
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
 
@@ -127,9 +134,13 @@ public class DomainAgentAsyncTaskCallbackCommitService {
                 session,
                 terminal.sequence());
         notifyAsyncFinished(initial, terminalStatus);
-        turns.committed(committedRun, terminal.payload().get("code") instanceof String code ? code : null,
-                callback.completed() ? existing.id() : null);
+        recordCompletion(committedRun, terminalStatus, terminal, callback.completed() ? existing.id() : null);
         return new CommitResult(true, committedRun, existing.id(), List.copyOf(sequenced));
+    }
+
+    private void recordCompletion(ChatRun run, ChatRunStatus status, ChatEvent terminal, String finalAssistantId) {
+        turns.committed(run, terminal.payload().get("code") instanceof String code ? code : null, finalAssistantId);
+        hooks.runFinished(run, status, terminal.sequence(), null);
     }
 
     private void notifyAsyncFinished(ChatRun initial, ChatRunStatus terminalStatus) {

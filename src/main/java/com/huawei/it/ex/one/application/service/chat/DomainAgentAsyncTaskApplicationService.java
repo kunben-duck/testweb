@@ -7,6 +7,7 @@ package com.huawei.it.ex.one.application.service.chat;
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunExecutionRepository;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.integration.id.IdGenerateContext;
 import com.huawei.it.ex.one.application.integration.id.IdGenerator;
 import com.huawei.it.ex.one.application.service.observation.TurnTraceCoordinator;
@@ -27,6 +28,12 @@ import java.time.Instant;
 /** Commits the boundary where a DomainAgent request leaves the live HTTP stream and runs in background. */
 @Service
 public class DomainAgentAsyncTaskApplicationService {
+    private ChatFlowHookPublisher hooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) {
+        this.hooks = publisher;
+    }
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
 
@@ -101,6 +108,7 @@ public class DomainAgentAsyncTaskApplicationService {
         if (reusableAssistant(context)) {
             interactionService.markAnswered(context.continuationInteractionRequest());
         }
+        hooks.runAsyncWaiting(savedRun, expiresAt);
         return new StartResult(stored, savedRun, assistant, expiresAt);
     }
 

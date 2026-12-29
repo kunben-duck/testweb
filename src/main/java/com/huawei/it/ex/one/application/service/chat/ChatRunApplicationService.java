@@ -12,6 +12,7 @@ import com.huawei.it.ex.one.application.integration.conversation.ChatRunCache;
 import com.huawei.it.ex.one.application.integration.conversation.ChatRunRepository;
 import com.huawei.it.ex.one.application.integration.conversation.ChatSessionLastRunSummary;
 import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
+import com.huawei.it.ex.one.application.integration.hook.ChatFlowHookPublisher;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceMetadata;
 import com.huawei.it.ex.one.application.service.observation.TurnTraceCoordinator;
 import com.huawei.it.ex.one.application.service.runtime.RuntimeBindingApplicationService;
@@ -23,6 +24,7 @@ import com.huawei.it.ex.one.common.logging.AppLoggerFactory;
 import com.huawei.it.ex.one.domain.auth.UserContext;
 import com.huawei.it.ex.one.domain.chat.ActiveRunExistsException;
 import com.huawei.it.ex.one.domain.chat.ChatEvent;
+import com.huawei.it.ex.one.domain.chat.ChatInteractionRequest;
 import com.huawei.it.ex.one.domain.chat.ChatInteractionUnavailableException;
 import com.huawei.it.ex.one.domain.chat.ChatRun;
 import com.huawei.it.ex.one.domain.chat.ChatRunCancelSignal;
@@ -61,6 +63,12 @@ import java.util.Optional;
  */
 @Service
 public class ChatRunApplicationService {
+    private ChatFlowHookPublisher hooks = ChatFlowHookPublisher.NOOP;
+
+    @Autowired(required = false)
+    void setFlowHooks(ChatFlowHookPublisher publisher) {
+        this.hooks = publisher;
+    }
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
 
@@ -178,6 +186,7 @@ public class ChatRunApplicationService {
     private ChatRun insertRunningAfterSessionValidation(CreateChatRunContext context) {
         ChatRun saved = repository.insert(newRunning(context));
         turns.committed(saved, null);
+        hooks.runStarted(saved);
         return saved;
     }
 
@@ -187,6 +196,7 @@ public class ChatRunApplicationService {
         ChatRun saved = repository.insertInteractionContinuationIfClaimed(run, interactionId)
                 .orElseThrow(() -> ChatInteractionUnavailableException.alreadyHandled(interactionId));
         turns.committed(saved, null);
+        hooks.runStarted(saved);
         return saved;
     }
 
@@ -225,10 +235,10 @@ public class ChatRunApplicationService {
      * 根据已持久化事件推进 run 状态和序号。
      */
     public ChatRun observeEvent(ChatEvent event) {
-        return observeEvent(event, null);
+        return observeEvent(event, null, null);
     }
 
-    ChatRun observeEvent(ChatEvent event, String finalAssistantId) {
+    ChatRun observeEvent(ChatEvent event, String finalAssistantId, ChatInteractionRequest waiting) {
         if (event == null || event.runId() == null || event.runId().isBlank()) {
             return null;
         }
@@ -254,6 +264,9 @@ public class ChatRunApplicationService {
         next = withEventRuntimeSession(next, event);
         ChatRun saved = repository.save(turns.decorate(next));
         turns.committed(saved, event.payload().get("code") instanceof String code ? code : null, finalAssistantId);
+        if (next.status().terminal()) {
+            hooks.runFinished(saved, next.status(), event.sequence(), waiting);
+        }
         synchronizeActiveRunCache(saved);
         return saved;
     }

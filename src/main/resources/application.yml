@@ -49,6 +49,10 @@ mybatis:
     map-underscore-to-camel-case: true
 
 financeex:
+  chat-flow-hook:
+    enabled: ${FINANCEEX_CHAT_FLOW_HOOK_ENABLED:false}
+    queue-capacity: ${FINANCEEX_CHAT_FLOW_HOOK_QUEUE_CAPACITY:256}
+    queue-wait-timeout: ${FINANCEEX_CHAT_FLOW_HOOK_QUEUE_WAIT_TIMEOUT:5s}
   observability:
     enabled: ${FINANCEEX_OBSERVABILITY_ENABLED:false}
     langfuse:

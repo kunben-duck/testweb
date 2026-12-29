@@ -43,6 +43,10 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 - `infrastructure`：Redis、数据库/MyBatis、用例库 HTTP、DomainAgent HTTP、Relay Runtime WebSocket、DocumentProvider 和对象存储等适配。
 - MyBatis Mapper 接口只保留方法签名，当前 openGauss SQL 统一维护在 `src/main/resources/mapper/**/*.opengauss.xml`；`db/init-20260718.sql` 只保留 DDL。后续适配其他数据库时，通过切换 `mybatis.mapper-locations` 选择对应方言 XML。
 
+## 主流程钩子
+
+通过 [ChatFlowHook 开发说明](docs/chat-flow-hooks.md) 接入 Run 开始、意图识别前、意图记录保存、技能调用前、异步受理和 Run 结束事件。默认关闭，独立于观测开关；`WAITING_USER` 结束本次 Run，不表示整轮问答结束。
+
 ## 问答与Agent调用观测
 
 独立观测默认关闭，通过 `FINANCEEX_OBSERVABILITY_ENABLED=true` 受控启用。
