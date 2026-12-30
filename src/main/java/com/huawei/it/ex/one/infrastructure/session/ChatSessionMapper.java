@@ -40,6 +40,17 @@ public interface ChatSessionMapper {
     int insert(ChatSessionRow row);
 
     /**
+     * 原子公开隐藏会话并推进未读水位。
+     * @param tenantId 归属租户
+     * @param userId 归属用户
+     * @param sessionId 主动首问创建的会话
+     * @param messageSeq 已保存的终态事件序号
+     * @return 仅首次公开成功时返回 1
+     */
+    int reveal(@Param("tenantId") String tenantId, @Param("userId") String userId,
+               @Param("sessionId") String sessionId, @Param("messageSeq") long messageSeq);
+
+    /**
      * 按归属更新会话基础信息和消息树状态。
      *
      * @param row 会话更新行，id、tenantId、userId 用于限定归属。

@@ -84,6 +84,9 @@ X-Observation-Id: fedcba9876543210
 <a id="domain-query"></a>
 ### 3.1 普通问答
 
+[主动首问](proactive-runs.md)复用本节 DomainAgent 直连请求、Cookie 与 Referer 策略。
+目标用户来自网关授权的显式身份，不合成登录 Cookie。员工运营字段、`_proactive` 和回执不向 Agent 转发。
+
 `POST {chatUrl}`，body 是本轮已校验业务 metadata 的**顶层展开**，不是 `{metadata:{...}}` 包装。
 标准 attachments 先进行可信解析及附件 Gate；Mapper 不把 documents 自动转换成 docList。
 业务需要 docList 时应显式提供合法的 `metadata.sceneParam.docList`，不能把它当作附件权限绕过入口。

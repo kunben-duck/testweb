@@ -34,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /** Owns background subscription and first persisted-event handoff for newly started runs. */
 final class ChatRunStartCoordinator {
@@ -69,6 +70,19 @@ final class ChatRunStartCoordinator {
                                            TraceContext traceContext,
                                            ChatCommand command,
                                            StandardRunFactory runFactory) {
+        return startQuestion(user, traceContext, command, runFactory, admissionControl::acquire);
+    }
+
+    Mono<ChatRunStartResult> startProactive(UserContext user,
+                                            TraceContext traceContext,
+                                            ChatCommand command,
+                                            StandardRunFactory runFactory) {
+        return startQuestion(user, traceContext, command, runFactory, admissionControl::acquireProactive);
+    }
+
+    private Mono<ChatRunStartResult> startQuestion(UserContext user, TraceContext traceContext,
+                                                  ChatCommand command, StandardRunFactory runFactory,
+                                                  Function<UserContext, RunAdmissionControlService.Permit> acquire) {
         return Mono.defer(() -> {
             String messageChannel = MessageChannel.fromRequest(command.channel());
             String runId = idGenerator.newId("run",
@@ -77,7 +91,7 @@ final class ChatRunStartCoordinator {
             RunStartAttempt attempt = new RunStartAttempt(user, runId, null, messageChannel);
             BackgroundStartState state;
             try {
-                state = newState(user, attempt);
+                state = newState(attempt, acquire.apply(user));
             } catch (RuntimeException ex) {
                 turns.finishStart(runId);
                 throw ex;
@@ -118,7 +132,7 @@ final class ChatRunStartCoordinator {
             RunStartAttempt attempt = new RunStartAttempt(user, runId, interactionId, messageChannel);
             BackgroundStartState state;
             try {
-                state = newState(user, attempt);
+                state = newState(attempt, admissionControl.acquire(user));
             } catch (RuntimeException ex) {
                 turns.finishStart(runId);
                 throw ex;
@@ -139,11 +153,11 @@ final class ChatRunStartCoordinator {
         });
     }
 
-    private BackgroundStartState newState(UserContext user, RunStartAttempt attempt) {
+    private BackgroundStartState newState(RunStartAttempt attempt, RunAdmissionControlService.Permit permit) {
         // 准入许可覆盖本机后台执行订阅，不随 HTTP 启动响应释放；异步挂起后该订阅即可结束。
         return new BackgroundStartState(
                 attempt,
-                new RunPermitGuard(admissionControl.acquire(user)),
+                new RunPermitGuard(permit),
                 Sinks.one(),
                 new AtomicReference<>(),
                 new AtomicReference<>(),

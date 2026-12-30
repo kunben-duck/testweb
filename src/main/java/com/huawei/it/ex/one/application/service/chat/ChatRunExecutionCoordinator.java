@@ -4,6 +4,7 @@
 
 package com.huawei.it.ex.one.application.service.chat;
 
+import com.huawei.it.ex.one.application.integration.agent.ProactiveDispatch;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.common.trace.TraceContext;
 import com.huawei.it.ex.one.domain.auth.UserContext;
@@ -52,6 +53,15 @@ final class ChatRunExecutionCoordinator {
         });
     }
 
+    Flux<ChatEvent> executeProactive(Request request, ProactiveRunContext origin) {
+        return Flux.defer(() -> {
+            var prepared = inputPreparer.prepareProactive(new StandardRunInputPreparer.Request(
+                    request.user(), request.traceContext(), request.command(), request.forwardHeaders(),
+                    request.startAttempt()));
+            return executePrepared(request, prepared, admissionCoordinator.admitProactive(prepared, origin));
+        });
+    }
+
     Flux<ChatEvent> executeCandidateSwitch(
             Request request,
             CandidateSwitchRunSource source) {
@@ -96,9 +106,14 @@ final class ChatRunExecutionCoordinator {
                 request.startAttempt(),
                 executionClaim,
                 "after-execution-create");
-        return routeTrace == null
+        Flux<ChatEvent> events = routeTrace == null
                 ? runtimeCoordinator.execute(runtimePlan, executionClaim)
                 : runtimeCoordinator.executeCandidateSwitch(runtimePlan, executionClaim, routeTrace);
+        if (!prepared.session().hidden()) {
+            return events;
+        }
+        var dispatch = runtimePlan.assistant().messageSkill().trackProactive(prepared.runId());
+        return events.contextWrite(context -> context.put(ProactiveDispatch.class, dispatch));
     }
 
     record Request(

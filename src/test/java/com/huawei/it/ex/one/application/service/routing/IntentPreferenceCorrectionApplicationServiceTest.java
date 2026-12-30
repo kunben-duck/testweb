@@ -71,7 +71,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
                         new DefaultIntentAccessNameResolver(properties),
                         ids, Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC));
         when(ids.newId(any(), any())).thenReturn("intent-pref-prefix");
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", "run-source", "原始问题")));
 
         configuredService.record(user, new IntentPreferenceCorrectionCommand(
@@ -89,7 +89,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
     @Test
     void recordsCandidateSelectionFromTrustedMessageAndRecognition() {
         when(ids.newId(any(), any())).thenReturn("intent_pref_1");
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", "run-source", "原始问题")));
         when(recognitions.findLatestRecognizedIntentName(
                 "tenant", "user", "session", "run-source"))
@@ -122,7 +122,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
         when(interactions.findByOwnerAndId("tenant", "user", "interaction-1"))
                 .thenReturn(Optional.of(ambiguousInteraction(
                         ChatInteractionStatus.ANSWERED, "SELECT_CANDIDATE", "USER")));
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", "run-source", "回退问题")));
 
         service.record(user, new IntentPreferenceCorrectionCommand(
@@ -144,7 +144,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
         when(interactions.findByOwnerAndId("tenant", "user", "interaction-1"))
                 .thenReturn(Optional.of(ambiguousInteraction(
                         ChatInteractionStatus.RESPONDING, "SELECT_CANDIDATE", "USER")));
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", "run-source", "回退问题")));
 
         service.record(user, new IntentPreferenceCorrectionCommand(
@@ -168,7 +168,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
     @Test
     void mapsPreferencePersistenceFailureWithoutChangingValidationErrors() {
         when(ids.newId(any(), any())).thenReturn("intent_pref_3");
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", "run-source", "原始问题")));
         org.mockito.Mockito.doThrow(new IllegalStateException("database down"))
                 .when(corrections).upsert(any());
@@ -200,7 +200,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
         when(interactions.findByOwnerAndId("tenant", "user", "interaction-1"))
                 .thenReturn(Optional.of(ambiguousInteraction(
                         ChatInteractionStatus.ANSWERED, "SELECT_CANDIDATE", "USER", rawId)));
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", "run-source", "question")));
         service.record(user, new IntentPreferenceCorrectionCommand(
                 "AMBIGUOUS_ROUTE", null, null, "interaction-1", null)).block();
@@ -223,7 +223,7 @@ class IntentPreferenceCorrectionApplicationServiceTest {
     @Test
     void candidateSelectionWithoutIdClearsPreviousIdentityAndKeepsName() {
         when(ids.newId(any(), any())).thenReturn("pref-repeated");
-        when(messages.findByOwnerAndId("tenant", "user", "msg-source"))
+        when(messages.findVisibleByOwnerAndId("tenant", "user", "msg-source"))
                 .thenReturn(Optional.of(userMessage("msg-source", null, "question")));
         for (var selection : List.of(new IntentPreferenceCorrectionCommand.SelectedIntent("id-a", "A"),
                 new IntentPreferenceCorrectionCommand.SelectedIntent(null, "B"))) {

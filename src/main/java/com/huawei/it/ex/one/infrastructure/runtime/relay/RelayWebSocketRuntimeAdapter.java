@@ -8,6 +8,7 @@ import com.huawei.it.ex.one.application.config.AgentRuntimeForwardCookieProperti
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeCancelRequest;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeRequest;
+import com.huawei.it.ex.one.application.integration.agent.ProactiveDispatch;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeSessionMode;
 import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
@@ -265,7 +266,8 @@ public class RelayWebSocketRuntimeAdapter implements RelayRuntimeProtocolAdapter
                                 .map(WebSocketMessage::getPayloadAsText)
                                 .doOnNext(frame -> validateFrameSize(frame, request.runId()))
                                 .doOnNext(exchange::observeInbound);
-                        Flux<ChatEvent> normalized = userMessageFrames(frames, request, exchange, runtimeProfile)
+                        Flux<ChatEvent> normalized = userMessageFrames(frames, request, exchange, runtimeProfile,
+                                        ProactiveDispatch.current(sink.contextView(), request.runId()))
                                 .transform(frameStream -> normalizeFrames(frameStream, request.runId(),
                                         request.sessionId(), messageCompleted))
                                 .doOnNext(observation::event)
@@ -592,10 +594,11 @@ public class RelayWebSocketRuntimeAdapter implements RelayRuntimeProtocolAdapter
 
     private Flux<String> userMessageFrames(Flux<String> frames, AgentRuntimeRequest request,
                                            ShortRunExchange exchange,
-                                           RuntimeProfileMetadata.Snapshot runtimeProfile) {
+                                           RuntimeProfileMetadata.Snapshot runtimeProfile, ProactiveDispatch dispatch) {
         return businessFramesAfterConfig(frames, new BusinessFrameContext(
                 request.runId(), exchange, businessMessage(request, runtimeProfile),
-                () -> recordExpertUsage(runtimeProfile, request.tenantId(), request.userId(), request.globalUserId()),
+                dispatch != null ? () -> dispatch.submitted(runtimeProfile.roleName(), false) : () -> recordExpertUsage(
+                        runtimeProfile, request.tenantId(), request.userId(), request.globalUserId()),
                 runtimeProfile));
     }
 

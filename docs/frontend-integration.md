@@ -1686,6 +1686,11 @@ Relay虽然会递归过滤敏感键，但前端不能依赖该过滤代替输入
 标题与Run独立执行，标题超时、排队拒绝或保存失败只保留当前标题，不新增`run.failed`，失败不发送标题通知。
 通知发布失败不影响已保存标题。用户级通知同样支持DomainAgent异步任务完成、失败、取消及超时，
 收到`session.async.finished`后合并刷新列表；正文和APPEND/REPLACE继续使用原Run topic与Resume。
+
+[主动首问](proactive-runs.md)也使用同一用户通知订阅。收到 `session.proactive.visible`
+时按 `data.sessionId` 合并刷新对应列表，未读以 `hasUnread` 为准。异步终态只收到 `session.async.finished`。
+首次 Run 结束前新会话不在列表和历史中。若 `data.status=WAITING_USER`，打开对话页查 stream-status，
+按原 `POST /v1/chat/runs` 续接；浏览器不调用内部主动接口。断线后重新拉取列表，不依赖通知补发。
 模型最多重试一次且共享生成总期限，不会自动回退调用旧服务。异步任务仍共享数据库资源，不能据此保证数据库故障时聊天完全不受影响。
 
 服务端通过可替换的App排除Provider按当前会话`appId`判断是否提炼。默认实现读取

@@ -378,6 +378,10 @@ public class MyBatisChatMessageStore {
                 .map(message -> attachMessageChildren(tenantId, userId, message.sessionId(), List.of(message)).getFirst());
     }
 
+    public Optional<ChatMessage> findVisibleByOwnerAndId(String tenantId, String userId, String messageId) {
+        return mapper.findVisibleByOwnerAndId(tenantId, userId, messageId).map(this::toDomain);
+    }
+
     public Optional<String> findRoleByOwnerAndId(String tenantId, String userId, String messageId) {
         if (messageId == null || messageId.isBlank()) {
             return Optional.empty();

@@ -47,6 +47,16 @@ public class ChatSessionRow {
     /** 最后更新时间。 */
     private Instant updatedAt;
 
+    private String visibleFlag;
+
+    public String getVisibleFlag() {
+        return visibleFlag;
+    }
+
+    public void setVisibleFlag(String visibleFlag) {
+        this.visibleFlag = visibleFlag;
+    }
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getTenantId() { return tenantId; }

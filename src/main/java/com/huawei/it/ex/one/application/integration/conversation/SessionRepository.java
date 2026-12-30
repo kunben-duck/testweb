@@ -22,6 +22,11 @@ import java.util.stream.Collectors;
  * <p>所有查询都应通过 tenantId/userId 进行归属过滤；无 owner 条件的方法仅供内部已校验场景使用。</p>
  */
 public interface SessionRepository {
+    /** 仅在主动首问终态事务内调用；返回是否首次公开。 */
+    default boolean reveal(String tenantId, String userId, String sessionId, long messageSeq) {
+        throw new UnsupportedOperationException("仓储不支持主动会话交付");
+    }
+
     /**
      * 按会话 ID 查询会话。
      *

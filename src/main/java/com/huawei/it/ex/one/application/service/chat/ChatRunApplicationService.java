@@ -176,7 +176,16 @@ public class ChatRunApplicationService {
     }
 
     private ChatRun insertRunningAfterSessionValidation(CreateChatRunContext context) {
-        ChatRun saved = repository.insert(newRunning(context));
+        return insertRun(newRunning(context));
+    }
+
+    ChatRun insertForNewHiddenSession(CreateChatRunContext context, ProactiveRunContext origin) {
+        // Session was inserted in this transaction and cannot be read via the public owner lookup.
+        return insertRun(newRunning(context).withMetadata(Map.of(ProactiveRunContext.KEY, origin.snapshot(context.runId()))));
+    }
+
+    private ChatRun insertRun(ChatRun run) {
+        ChatRun saved = repository.insert(run);
         turns.committed(saved, null);
         return saved;
     }
@@ -215,7 +224,8 @@ public class ChatRunApplicationService {
                 null,
                 MessageChannel.forRun(MessageSkillContext.removeReserved(
                         RelayOutputModeMetadata.removePrivateRunMetadata(
-                                AgentDataPersistenceMetadata.removeRunPolicy(context.safeMetadata()))), context.channel()),
+                                AgentDataPersistenceMetadata.removeRunPolicy(
+                                        ProactiveRunContext.removeReserved(context.safeMetadata())))), context.channel()),
                 now,
                 now
         ));
@@ -251,6 +261,9 @@ public class ChatRunApplicationService {
             return run;
         }
         ChatRun next = nextRunForEvent(run, event);
+        if (ProactiveRunContext.active(run) && DomainAgentRefusal.from(event) != null) {
+            next = ProactiveRunContext.withRefusal(next);
+        }
         next = withEventRuntimeSession(next, event);
         ChatRun saved = repository.save(turns.decorate(next));
         turns.committed(saved, event.payload().get("code") instanceof String code ? code : null, finalAssistantId);

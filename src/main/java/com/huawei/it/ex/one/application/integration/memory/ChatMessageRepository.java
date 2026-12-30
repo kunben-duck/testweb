@@ -183,6 +183,11 @@ public interface ChatMessageRepository {
      */
     Optional<ChatMessage> findByOwnerAndId(String tenantId, String userId, String messageId);
 
+    /** For user operations addressed only by message ID, without a preceding session visibility check. */
+    default Optional<ChatMessage> findVisibleByOwnerAndId(String tenantId, String userId, String messageId) {
+        return findByOwnerAndId(tenantId, userId, messageId);
+    }
+
     /** Reads only trusted input fields needed by independent feedback/preference writes. */
     default Optional<ChatMessageInput> findInputByOwnerAndId(String tenantId, String userId, String messageId) {
         return findByOwnerAndId(tenantId, userId, messageId)

@@ -1,5 +1,9 @@
 # Chat Run 主流程数据库写入时序
 
+[服务主动首问](../proactive-runs.md)与下图的区别：隐藏会话与首问消息、Run 在同一次准入事务插入；
+不调自动标题和最近技能写入。首次 Run 进入终态时，在同一事务将 `fin_ex_chat_session_t.visible_flag`
+从 0 置 1 并推进未读水位。异步受理不公开；终态提交后再通知和统计，不增加任务表。
+
 主线：前端通过 `POST /v1/chat/runs` 发起普通 `NEXT` 提问，使用 `FULL` 留存，DomainAgent 或 Relay 正常回答。图中均为[初始化 DDL](../../src/main/resources/db/init-20260718.sql) 中的完整物理表名。色块标出准入和正常完成两个事务；启动响应只表示首事件已持久化，不表示回答已经保存。
 
 **观测图例：** 指向 ObservationWriter 的虚线表示提交快照；从 ObservationWriter 指向数据库的实线表示后台在独立事务中按主键写入或更新（UPSERT）。箭头位置表示快照的触发时点，不保证 SQL 实际执行顺序。业务响应不等观测写库；队列满或写入失败时可能缺少记录。`financeex.observability.enabled=false`（默认）时，跳过全部观测步骤，两张监测表均不写。

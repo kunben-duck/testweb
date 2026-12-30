@@ -216,6 +216,11 @@ public class LayeredChatMessageRepository implements ChatMessageRepository {
     }
 
     @Override
+    public Optional<ChatMessage> findVisibleByOwnerAndId(String tenantId, String userId, String messageId) {
+        return databaseStore.findVisibleByOwnerAndId(tenantId, userId, messageId);
+    }
+
+    @Override
     public Optional<String> findRoleByOwnerAndId(String tenantId, String userId, String messageId) {
         return databaseStore.findRoleByOwnerAndId(tenantId, userId, messageId);
     }

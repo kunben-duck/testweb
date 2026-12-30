@@ -14,6 +14,7 @@ import com.huawei.it.ex.one.application.config.AgentRuntimeForwardCookieProperti
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeCancelRequest;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeRequest;
+import com.huawei.it.ex.one.application.integration.agent.ProactiveDispatch;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeSessionMode;
@@ -99,6 +100,23 @@ class RelayWebSocketRuntimeAdapterTest {
                     "system-awareness");
         }
         verifyNoMoreInteractions(usage);
+    }
+
+    @Test
+    void automaticExpertRerouteInProactiveRunSendsFramesWithoutRecordingUsage() {
+        var client = new FakeWebSocketClient(List.of(
+                "{\"type\":\"session-ready\",\"session_id\":\"expert-session-1\"}",
+                "{\"type\":\"session-state\",\"state\":\"completed\"}"));
+        var adapter = adapter(client);
+        var usage = mock(SkillUsageRecorder.class);
+        adapter.setSkillUsageRecorder(usage);
+        var request = expertRequest("expert-session-1", RuntimeSessionMode.RESUME, MemoryContext.empty());
+        var dispatch = new ProactiveDispatch(request.runId());
+        StepVerifier.create(adapter.query(request).contextWrite(ctx -> ctx.put(ProactiveDispatch.class, dispatch)))
+                .expectNextCount(3).verifyComplete();
+        assertThat(dispatch.last()).isEqualTo(new ProactiveDispatch.Target("system-awareness", false));
+        assertThat(client.sent()).hasSize(2);
+        verifyNoInteractions(usage);
     }
 
     @Test

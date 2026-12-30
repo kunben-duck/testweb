@@ -7,6 +7,7 @@
         <result column="tenant_id" property="tenantId"/>
         <result column="user_id" property="userId"/>
         <result column="app_id" property="appId"/>
+        <result column="visible_flag" property="visibleFlag"/>
         <result column="app_name" property="appName"/>
         <result column="current_leaf_message_id" property="currentLeafMessageId"/>
         <result column="root_session_id" property="rootSessionId"/>
@@ -29,7 +30,11 @@
     <sql id="sessionColumns">
         id, tenant_id, user_id, title, status, channel, app_id, app_name, current_leaf_message_id,
         root_session_id, branch_source_session_id, branch_source_message_id,
-        last_node_order, latest_message_seq, last_read_seq, metadata_json, created_at, updated_at
+        last_node_order, latest_message_seq, last_read_seq, metadata_json, created_at, updated_at, visible_flag
+    </sql>
+
+    <sql id="visibleSession">
+        AND (visible_flag IS NULL OR visible_flag = '1')
     </sql>
 
     <!-- 入参: tenantId/userId 限定归属，sessionIds 为本页会话，keyword 为字面搜索词，keywordPattern 为已转义模式。
@@ -58,6 +63,7 @@
                     LIMIT 1
                 )
                 WHERE s.tenant_id = #{tenantId} AND s.user_id = #{userId} AND s.status &lt;&gt; 'DELETED'
+                  AND (s.visible_flag IS NULL OR s.visible_flag = '1')
                   AND s.id IN
                   <foreach collection="sessionIds" item="sessionId" open="(" separator="," close=")">#{sessionId}</foreach>
             ) hits
@@ -74,14 +80,22 @@
         INSERT INTO fin_ex_chat_session_t(
             id, tenant_id, user_id, title, status, channel, app_id, app_name, current_leaf_message_id,
             root_session_id, branch_source_session_id, branch_source_message_id,
-            last_node_order, latest_message_seq, last_read_seq, metadata_json, created_at, updated_at
+            last_node_order, latest_message_seq, last_read_seq, metadata_json, created_at, updated_at, visible_flag
         )
         VALUES (
             #{id}, #{tenantId}, #{userId}, #{title}, #{status}, #{channel}, #{appId}, #{appName}, #{currentLeafMessageId},
             #{rootSessionId}, #{branchSourceSessionId}, #{branchSourceMessageId},
-            #{lastNodeOrder}, #{latestMessageSeq}, #{lastReadSeq}, #{metadataJson}, #{createdAt}, #{updatedAt}
+            #{lastNodeOrder}, #{latestMessageSeq}, #{lastReadSeq}, #{metadataJson}, #{createdAt}, #{updatedAt}, #{visibleFlag}
         )
     </insert>
+
+    <!-- 主动首问仅可公开一次。入参：tenantId/userId/sessionId 限定归属，messageSeq 为终态事件序号。 -->
+    <update id="reveal">
+        UPDATE fin_ex_chat_session_t
+        SET visible_flag = '1', latest_message_seq = GREATEST(latest_message_seq, #{messageSeq})
+        WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND id = #{sessionId}
+          AND visible_flag = '0' AND status &lt;&gt; 'DELETED'
+    </update>
 
     <!--
       按会话归属更新会话标题、状态、当前 leaf 和分支信息，避免跨用户改写。
@@ -128,6 +142,7 @@
         SELECT <include refid="sessionColumns"/>
         FROM fin_ex_chat_session_t
         WHERE id = #{sessionId}
+        <include refid="visibleSession"/>
     </select>
 
     <!--
@@ -140,6 +155,7 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND id = #{sessionId}
+        <include refid="visibleSession"/>
     </select>
 
     <!--
@@ -164,6 +180,7 @@
         FROM fin_ex_chat_session_t
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
+        <include refid="visibleSession"/>
         ORDER BY updated_at DESC
     </select>
 
@@ -188,6 +205,7 @@
             WHERE tenant_id = #{tenantId}
               AND user_id = #{userId}
               AND status &lt;&gt; 'DELETED'
+              <include refid="visibleSession"/>
               <if test="channel != null and channel != ''">
               AND channel = #{channel}
               </if>
@@ -210,6 +228,7 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND status &lt;&gt; 'DELETED'
+          <include refid="visibleSession"/>
           <choose>
               <when test="mainSiteOnly">
               AND app_id IS NULL
@@ -260,6 +279,7 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND status &lt;&gt; 'DELETED'
+          <include refid="visibleSession"/>
           <choose>
               <when test="mainSiteOnly">
               AND app_id IS NULL
@@ -299,6 +319,7 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND status &lt;&gt; 'DELETED'
+          <include refid="visibleSession"/>
           <choose>
               <when test="mainSiteOnly">
               AND app_id IS NULL

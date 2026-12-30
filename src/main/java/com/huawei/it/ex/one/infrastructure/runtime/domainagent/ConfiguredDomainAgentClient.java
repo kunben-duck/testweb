@@ -10,6 +10,7 @@ import com.huawei.it.ex.one.application.integration.agent.DomainAgentCancelReque
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentClient;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentQuestionnaire;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
+import com.huawei.it.ex.one.application.integration.agent.ProactiveDispatch;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
 import com.huawei.it.ex.one.application.service.observation.AgentObservationRecorder;
@@ -125,26 +126,26 @@ public class ConfiguredDomainAgentClient implements DomainAgentClient {
     private Flux<ChatEvent> exchange(ExchangeRequest request) {
         String runId = request.runId();
         String sessionId = request.sessionId();
-        Map<String, Object> body = request.body();
-        RuntimeForwardHeaders forwardHeaders = request.forwardHeaders();
-        Runnable onSubmit = request.onSubmit();
-        return Flux.defer(() -> {
+        return Flux.deferContextual(context -> {
+            ProactiveDispatch dispatch = ProactiveDispatch.current(context, runId);
+            Runnable usage = dispatch == null ? request.recordUsage()
+                    : () -> dispatch.submitted(request.target().skillId(), true);
             var observation = observations.begin(request.context(), request.target());
             Flux<ChatEvent> source = Flux.defer(() -> {
                 DomainAgentResponseNormalizer.DomainAgentStreamState streamState = responseNormalizer.newStreamState();
                 DomainAgentUtf8StreamDecoder utf8Decoder = new DomainAgentUtf8StreamDecoder();
                 // HTTP 提交开始后无法证明答案未送达，失败时不得自动重发问卷答案。
-                onSubmit.run();
-                return chatClient(request.recordUsage())
+                request.onSubmit().run();
+                return chatClient(usage)
                         .post()
                         .uri(fullUrl(properties.getChatPath()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_NDJSON, MediaType.APPLICATION_JSON)
                         .headers(headers -> {
-                            applyOutboundHeaders(headers, forwardHeaders);
+                            applyOutboundHeaders(headers, request.forwardHeaders());
                             observation.headers(headers);
                         })
-                        .bodyValue(body)
+                        .bodyValue(request.body())
                         .retrieve()
                         /*
                          * DomainAgent 使用非标准的 "message: {...}" 私有 eventStream 帧。WebClient 在

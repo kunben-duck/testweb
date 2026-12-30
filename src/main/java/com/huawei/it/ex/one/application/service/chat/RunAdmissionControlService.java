@@ -33,8 +33,11 @@ public class RunAdmissionControlService {
 
     private final RunAdmissionProperties properties;
     private final Clock clock;
-    private final Map<String, Deque<Instant>> userWindows = new ConcurrentHashMap<>();
+    private final Map<UserWindowKey, Deque<Instant>> userWindows = new ConcurrentHashMap<>();
     private final Map<String, Semaphore> tenantSemaphores = new ConcurrentHashMap<>();
+    private final Semaphore proactiveSlots;
+
+    private record UserWindowKey(String tenantId, String ownerUserId, boolean proactive) { }
 
     @Autowired
     public RunAdmissionControlService(RunAdmissionProperties properties) {
@@ -44,6 +47,7 @@ public class RunAdmissionControlService {
     RunAdmissionControlService(RunAdmissionProperties properties, Clock clock) {
         this.properties = properties;
         this.clock = clock;
+        this.proactiveSlots = new Semaphore(properties.getProactiveMaxConcurrent());
     }
 
     /**
@@ -56,7 +60,38 @@ public class RunAdmissionControlService {
         if (!properties.isEnabled()) {
             return Permit.NOOP;
         }
-        enforceUserRate(user);
+        enforceUserRate(user, false);
+        return acquireTenant(user);
+    }
+
+    /** 仅服务端主动首问入口使用；两项并发检查都通过后才消耗主动频率额度。 */
+    Permit acquireProactive(UserContext user) {
+        if (!properties.isEnabled()) {
+            return Permit.NOOP;
+        }
+        if (!proactiveSlots.tryAcquire()) {
+            throw new IllegalStateException("PROACTIVE_RUN_CONCURRENCY_EXCEEDED: 当前实例主动任务过多，请稍后重试");
+        }
+        Permit tenant = Permit.NOOP;
+        try {
+            tenant = acquireTenant(user);
+            enforceUserRate(user, true);
+        } catch (RuntimeException failure) {
+            tenant.close();
+            proactiveSlots.release();
+            throw failure;
+        }
+        return proactivePermit(tenant);
+    }
+
+    private Permit proactivePermit(Permit tenant) {
+        return () -> {
+            tenant.close();
+            proactiveSlots.release();
+        };
+    }
+
+    private Permit acquireTenant(UserContext user) {
         Semaphore tenantSemaphore = tenantSemaphores.computeIfAbsent(user.tenantId(),
                 ignored -> new Semaphore(properties.normalizedMaxConcurrentRunsPerTenant()));
         if (!tenantSemaphore.tryAcquire()) {
@@ -65,19 +100,26 @@ public class RunAdmissionControlService {
         return tenantSemaphore::release;
     }
 
-    private void enforceUserRate(UserContext user) {
-        String key = user.tenantId() + ":" + user.ownerUserId();
-        Instant now = Instant.now(clock);
-        Deque<Instant> window = userWindows.computeIfAbsent(key, ignored -> new ArrayDeque<>());
-        synchronized (window) {
-            Instant earliest = now.minus(RATE_WINDOW);
-            while (!window.isEmpty() && window.peekFirst().isBefore(earliest)) {
-                window.removeFirst();
-            }
-            if (window.size() >= properties.normalizedMaxRunsPerUserPerMinute()) {
+    private void enforceUserRate(UserContext user, boolean proactive) {
+        var key = new UserWindowKey(user.tenantId(), user.ownerUserId(), proactive);
+        int limit = proactive ? properties.getProactiveMaxRunsPerUserPerMinute()
+                : properties.normalizedMaxRunsPerUserPerMinute();
+        // 追加和清理都按同一 key 原子执行，避免请求写入已被清理线程移除的窗口。
+        userWindows.compute(key, (ignored, current) -> {
+            Instant now = Instant.now(clock);
+            Deque<Instant> window = current == null ? new ArrayDeque<>() : current;
+            expire(window, now.minus(RATE_WINDOW));
+            if (window.size() >= limit) {
                 throw new IllegalStateException("RUN_RATE_LIMITED: 当前用户提问过于频繁，请稍后重试");
             }
             window.addLast(now);
+            return window;
+        });
+    }
+
+    private static void expire(Deque<Instant> window, Instant earliest) {
+        while (!window.isEmpty() && window.peekFirst().isBefore(earliest)) {
+            window.removeFirst();
         }
     }
 
@@ -90,15 +132,10 @@ public class RunAdmissionControlService {
     @Scheduled(fixedDelay = 60_000L)
     void cleanupExpiredUserWindows() {
         Instant earliest = Instant.now(clock).minus(RATE_WINDOW);
-        userWindows.entrySet().removeIf(entry -> {
-            Deque<Instant> window = entry.getValue();
-            synchronized (window) {
-                while (!window.isEmpty() && window.peekFirst().isBefore(earliest)) {
-                    window.removeFirst();
-                }
-                return window.isEmpty();
-            }
-        });
+        userWindows.keySet().forEach(key -> userWindows.computeIfPresent(key, (ignored, window) -> {
+            expire(window, earliest);
+            return window.isEmpty() ? null : window;
+        }));
     }
 
     /**

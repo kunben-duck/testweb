@@ -54,6 +54,10 @@ final class StandardRunAdmissionCoordinator {
         return completeAdmission(prepared, result);
     }
 
+    Admission admitProactive(StandardRunInputPreparer.PreparedRun prepared, ProactiveRunContext origin) {
+        return completeAdmission(prepared, admissionCoordinator.admitProactive(prepared, origin));
+    }
+
     Admission admitCandidateSwitch(
             StandardRunInputPreparer.PreparedRun prepared,
             CandidateSwitchRunSource source) {
@@ -78,7 +82,7 @@ final class StandardRunAdmissionCoordinator {
         chatRunService.synchronizeCommittedRunCache(run);
         runStartCoordinator.ensureActive(
                 prepared.startAttempt(), "after-run-cache-sync");
-        if (sessionTitleService != null) {
+        if (sessionTitleService != null && !prepared.session().hidden()) {
             sessionTitleService.schedule(
                     prepared.user(), prepared.command(), prepared.session(), messagePlan, run);
         }

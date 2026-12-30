@@ -43,10 +43,16 @@ ChatService 的长短期记忆是可选 SuperAgent 增强能力，默认关闭�
 - `infrastructure`：Redis、数据库/MyBatis、用例库 HTTP、DomainAgent HTTP、Relay Runtime WebSocket、DocumentProvider 和对象存储等适配。
 - MyBatis Mapper 接口只保留方法签名，当前 openGauss SQL 统一维护在 `src/main/resources/mapper/**/*.opengauss.xml`；`db/init-20260718.sql` 只保留 DDL。后续适配其他数据库时，通过切换 `mybatis.mapper-locations` 选择对应方言 XML。
 
+## 服务主动首问
+
+企业网关授权的服务可调用 [主动首问](docs/proactive-runs.md) 为用户新建会话并直连领域技能。
+**升级前先执行 [会话可见性增量脚本](src/main/resources/db/incremental-20261231-proactive-session-visibility.sql)**。
+所有读写实例升级且网关完成代用户授权前不得开放入口。首次 Run 结束才公开，用户接手后使用普通聊天协议。
+
 ## 最近使用的技能
 
 ChatService 在 DomainAgent 或 Relay 专家实际发起业务调用时，异步更新 `fin_ex_user_skill_usage_t`。
-同一租户和用户跨应用去重，问卷续跑也刷新时间。列表查询及技能名称由其他服务负责。
+同一租户和用户跨应用去重，问卷续跑也刷新时间。服务主动首问及其同 Run 改派除外。列表查询及技能名称由其他服务负责。
 该写入独立于观测和意图记录开关，部署前请先核对[建表脚本](src/main/resources/db/incremental-20261212-user-skill-usage.sql)
 及[写入、查询和逻辑删除约定](docs/user-skill-usage.md)。
 
@@ -679,6 +685,9 @@ export FINANCEEX_WEBSOCKET_IDLE_TIMEOUT=10m
 # run 准入与外部慢资源 bulkhead
 export FINANCEEX_RUN_MAX_PER_USER_PER_MINUTE=60
 export FINANCEEX_RUN_MAX_CONCURRENT_PER_TENANT=200
+# 主动首问与普通提问分别计频；本实例跨租户合计最多 8 个主动执行流，仍占租户总额度
+export FINANCEEX_RUN_PROACTIVE_MAX_PER_USER_PER_MINUTE=10
+export FINANCEEX_RUN_PROACTIVE_MAX_CONCURRENT=8
 export FINANCEEX_AGENT_RUNTIME_MAX_CONCURRENT=64
 export FINANCEEX_DOMAIN_AGENT_MAX_CONCURRENT=64
 export FINANCEEX_DOCUMENT_STORAGE_MAX_CONCURRENT=32

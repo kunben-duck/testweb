@@ -121,6 +121,7 @@ public class ChatRequestTranslator {
     private Map<String, Object> sanitizeClientMetadata(Map<String, Object> metadata) {
         Map<String, Object> sanitized = ObservationMetadata.remove(
                 normalizeMetadata(metadata));
+        sanitized = com.huawei.it.ex.one.application.service.chat.ProactiveRunContext.removeReserved(sanitized);
         sanitized = SelectedIntentContext.removeReserved(sanitized);
         sanitized = MessageSkillContext.removeReserved(sanitized);
         sanitized = com.huawei.it.ex.one.application.integration.agent.IntentExpertContext.removeReserved(sanitized);

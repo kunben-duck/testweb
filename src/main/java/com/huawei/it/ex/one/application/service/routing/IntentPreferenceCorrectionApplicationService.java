@@ -194,7 +194,7 @@ public class IntentPreferenceCorrectionApplicationService {
 
     private ChatMessage requireOwnedUserMessage(UserContext user, String messageId) {
         ChatMessage message = messageRepository
-                .findByOwnerAndId(user.tenantId(), user.ownerUserId(), messageId)
+                .findVisibleByOwnerAndId(user.tenantId(), user.ownerUserId(), messageId)
                 .orElseThrow(() -> new SecurityException("消息不存在或不属于当前用户"));
         if (!"user".equals(message.role())) {
             throw new IllegalArgumentException("sourceMessageId必须指向user消息");

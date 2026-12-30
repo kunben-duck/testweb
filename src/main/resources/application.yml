@@ -342,6 +342,8 @@ financeex:
     enabled: ${FINANCEEX_RUN_ADMISSION_ENABLED:true}
     max-runs-per-user-per-minute: ${FINANCEEX_RUN_MAX_PER_USER_PER_MINUTE:60}
     max-concurrent-runs-per-tenant: ${FINANCEEX_RUN_MAX_CONCURRENT_PER_TENANT:200}
+    proactive-max-runs-per-user-per-minute: ${FINANCEEX_RUN_PROACTIVE_MAX_PER_USER_PER_MINUTE:10}
+    proactive-max-concurrent: ${FINANCEEX_RUN_PROACTIVE_MAX_CONCURRENT:8}
   resource-isolation:
     agent-runtime-max-concurrent: ${FINANCEEX_AGENT_RUNTIME_MAX_CONCURRENT:64}
     domain-agent-max-concurrent: ${FINANCEEX_DOMAIN_AGENT_MAX_CONCURRENT:64}

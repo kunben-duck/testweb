@@ -168,13 +168,29 @@ public class ChatRunAdmissionCommitService {
                 new ExplicitRuntimeTarget(ExplicitRuntimeTarget.Type.DOMAIN_AGENT, command.targetId())));
     }
 
+    /** A fresh session has no waiting interaction or binding to cancel. */
+    @Transactional(timeoutString = "${financeex.chat-run.external-terminal-transaction-timeout-seconds:10}")
+    public AdmissionResult commitProactive(UserContext user, ChatCommand command, ChatSession session,
+                                           String runId, ProactiveRunContext origin) {
+        if (!session.tenantId().equals(user.tenantId()) || !session.userId().equals(user.ownerUserId())
+                || !session.id().equals(command.sessionId()) || !origin.skillId().equals(command.targetId())) {
+            throw new IllegalArgumentException("主动首问归属或技能不匹配");
+        }
+        sessionService.insertHiddenSession(session);
+        return commitRun(new RunAdmissionContext(user, command, session, runId, List.of(), null, false), origin);
+    }
+
     private AdmissionResult commitRun(RunAdmissionContext context) {
+        return commitRun(context, null);
+    }
+
+    private AdmissionResult commitRun(RunAdmissionContext context, ProactiveRunContext origin) {
         UserContext user = context.user();
         ChatCommand command = context.command();
         ChatSession session = context.session();
         ChatRunMessagePlan messagePlan = sessionService.prepareRunMessage(
                 user, command, session, context.runId(), context.attachments());
-        ChatRun run = chatRunService.insertRunning(new CreateChatRunContext(
+        CreateChatRunContext creation = new CreateChatRunContext(
                 context.runId(),
                 user,
                 session.id(),
@@ -186,7 +202,9 @@ public class ChatRunAdmissionCommitService {
                 messagePlan.parentMessageId(),
                 messagePlan.userMessage().id(),
                 MessageChannel.fromRequest(command.channel())
-        ));
+        );
+        ChatRun run = origin == null ? chatRunService.insertRunning(creation)
+                : chatRunService.insertForNewHiddenSession(creation, origin);
         return new AdmissionResult(messagePlan, run, List.of(), List.of(), context.intentExpertScope(),
                 context.emitIntentExpertSelection());
     }

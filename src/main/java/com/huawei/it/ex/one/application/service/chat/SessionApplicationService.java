@@ -1081,15 +1081,32 @@ public class SessionApplicationService implements ChatSessionFacade {
     }
 
     private ChatSession createOwnedSession(String tenantId, String userId, SessionCreationSpec creation) {
+        return sessionRepository.save(newSession(tenantId, userId, creation, false));
+    }
+
+    ChatSession prepareHiddenSession(ChatCommand command) {
+        return newSession(command.tenantId(), command.userId(), new SessionCreationSpec(
+                shortTitle(command.message()), command.channel(), new SessionAppTag(command.appId(), command.appName()),
+                SessionTitleSummarySource.AUTO), true);
+    }
+
+    void insertHiddenSession(ChatSession session) {
+        if (!session.hidden()) {
+            throw new IllegalArgumentException("主动首问需要全新隐藏会话");
+        }
+        sessionRepository.save(session);
+    }
+
+    private ChatSession newSession(String tenantId, String userId, SessionCreationSpec creation, boolean hidden) {
         Instant now = Instant.now();
         String sessionId = idGenerator.newId("session", IdGenerateContext.of(tenantId, userId));
         String safeTitle = creation.title() == null || creation.title().isBlank() ? "新会话" : creation.title();
         String requestedChannel = normalizeTag(creation.channel());
         String safeChannel = requestedChannel == null ? "web" : requestedChannel;
         String metadataJson = initializeTitleMetadata(null, creation.titleSource());
-        return sessionRepository.save(new ChatSession(sessionId, tenantId, userId, safeTitle, STATUS_ACTIVE, safeChannel,
+        return new ChatSession(sessionId, tenantId, userId, safeTitle, STATUS_ACTIVE, safeChannel,
                 creation.appTag().appId(), creation.appTag().appName(), null, sessionId, null, null, 0L,
-                metadataJson, now, now));
+                0L, 0L, metadataJson, now, now, hidden);
     }
 
     private record SessionCreationSpec(

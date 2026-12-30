@@ -51,6 +51,23 @@ final class StandardRunInputPreparer {
         this.admissionCoordinator = admissionCoordinator;
     }
 
+    PreparedRun prepareProactive(Request request) {
+        runStartCoordinator.ensureActive(request.startAttempt(), "before-proactive-prepare");
+        InitialTarget initial = prepareTarget(request);
+        ChatCommand command = initial.command();
+        if (!initial.directBypass() || !initial.explicitTarget().domainAgent() || command.sessionId() != null
+                || !command.attachments().isEmpty()) {
+            throw new IllegalArgumentException("主动调用仅支持新会话领域技能直连");
+        }
+        ChatSession session = sessionService.prepareHiddenSession(command);
+        ChatCommand normalized = normalizedCommand(request.user(), session, command, command.message(), List.of());
+        MemoryContext memory = prepareMemory(normalized, session);
+        runStartCoordinator.ensureActive(request.startAttempt(), "after-proactive-prepare");
+        return new PreparedRun(request.user(), request.traceContext(), initial.headers(), normalized, session,
+                List.of(), List.of(), memory, preparedRunId(request.user(), session, request.startAttempt()),
+                initial.explicitTarget(), false, true, request.startAttempt());
+    }
+
     PreparedRun prepare(Request request) {
         RunStartAttempt startAttempt = request.startAttempt();
         runStartCoordinator.ensureActive(startAttempt, "before-run-prepare");

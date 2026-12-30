@@ -6,7 +6,7 @@ info:
     FinanceEX ChatService 当前公开业务接口的 OpenAPI 3.0.3 定义。
 
     本文档以当前代码实现为准，覆盖聊天 Run、会话与消息、流式恢复、反馈、分享、文档和
-    WebSocket 实时订阅。除显式列出的 DomainAgent 异步回调和管理侧技能缓存失效接口外，Actuator 以及 IntentAgent、
+    WebSocket 实时订阅。除显式列出的主动首问、DomainAgent 异步回调和管理侧技能缓存失效接口外，Actuator 以及 IntentAgent、
     DomainAgent、Relay 的其他内部服务接口不属于公开 API。
 
     所有接口依赖企业网关或企业框架在服务端建立身份上下文。本文档不约定或虚构固定的身份
@@ -36,10 +36,12 @@ tags:
     description: 仅允许企业网关ACL内的DomainAgent调用
   - name: Internal Skill Administration
     description: 仅允许企业平台授权的 ex-admin 调用
+  - name: Internal Proactive Runs
+    description: 仅限企业网关已授权代指定用户提问的服务，不对浏览器开放
 
 x-enterprise-authentication:
   description: |
-    身份由企业网关或企业框架在进入 Controller 前建立。请求体不得提交 tenantId、userId 或
+    身份由企业网关或企业框架在进入 Controller 前建立。除主动首问显式指定目标用户外，请求体不得提交 tenantId、userId 或
     employeeNumber。身份上下文缺失返回 401/AUTH_CONTEXT_MISSING；资源越权按当前兼容语义
     可能返回 HTTP 200/ACCESS_DENIED。
 x-sequence-rules:
@@ -155,7 +157,7 @@ paths:
       operationId: createChatRun
       summary: 创建聊天 Run 或续接 Interaction
       description: |
-        唯一的提问和 Interaction 续接入口。普通请求通常使用 `runMode=NEXT`；WAIT 场景使用
+        前端提问和 Interaction 续接入口。普通请求通常使用 `runMode=NEXT`；WAIT 场景使用
         `runMode=CONTINUE_INTERACTION` 和服务端返回的 `interactionId`。
 
         接口只等待首个已经持久化的 ChatEvent，然后返回 runId、userMessageId、firstSeq 和 streamTopicId。
@@ -890,6 +892,71 @@ paths:
                 error: Service Unavailable
                 code: INTENT_PREFERENCE_UNAVAILABLE
                 message: 意图偏好记录暂不可用，请稍后重试
+
+  /v1/internal/chat/proactive-runs:
+    post:
+      tags: [Internal Proactive Runs]
+      operationId: startProactiveChatRun
+      summary: 服务代指定用户新建隐藏会话并发起一次领域技能直连
+      x-enterprise-gateway-acl: required
+      description: |
+        仅供可信服务。网关必须校验调用者及其对租户、目标用户、应用和技能的授权，禁止直连绕过。
+        每次独立建会话，无幂等或查单能力，超时切勿自动重发。仅当 run.started 已持久化才确认受理。
+        单实例默认按租户和目标用户独立限制主动首问 10 次/分钟，所有租户共享 8 个主动执行名额。
+        仍计入租户总并发，不消耗普通用户提问频率。返回 202 不代表执行名额已释放。
+        ASYNC_WAITING 仍隐藏。首次 Run 结束后公开并标未读；需要用户处理时从对话页按原 Runs 协议继续。
+        不传 sessionId、requestId、runMode、交互或附件字段，即使 null 也不允许。转发 Cookie 遵循普通聊天配置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProactiveRunRequest'}
+            examples:
+              mainSite:
+                value: {tenantId: '10001', globalUserId: '12345678', skillId: expense-agent, query: 查询本月费用执行情况}
+              application:
+                value:
+                  tenantId: '10001'
+                  globalUserId: '12345678'
+                  skillId: expense-agent
+                  query: 查询本月费用执行情况
+                  appId: finance
+                  appName: 财务工作台
+                  metadata: {sceneParam: {departmentId: D001}}
+      responses:
+        '202':
+          description: 首事件已持久化，并非任务完成，首次 runId 即调用标识
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sessionId, runId, status]
+                properties:
+                  sessionId: {type: string, description: 新建会话 ID}
+                  runId: {type: string, description: 首次 Run ID}
+                  status: {type: string, enum: [ACCEPTED]}
+              example: {sessionId: session_01, runId: run_A, status: ACCEPTED}
+        '400':
+          description: 无效身份、参数不完整、附带会话或代答字段等
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorResponse'}
+        '403': {description: 企业网关拒绝代用户调用}
+        '413': {description: 请求超过限制，Servlet 为 256 KiB，WebFlux 按部署解码限制}
+        '429':
+          description: 主动首问频率、实例主动并发或租户总并发超限，未建会话、未排队
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorResponse'}
+              example:
+                timestamp: '2026-12-31T08:00:00Z'
+                path: /v1/internal/chat/proactive-runs
+                status: 429
+                error: Too Many Requests
+                code: RUN_LIMITED
+                message: 主动调用未确认受理
+        '503': {description: 未确认启动成功，调用有可能已经执行，禁止自动重试}
 
   /v1/internal/domain-agent/skills/cache/invalidate:
     post:
@@ -2875,6 +2942,28 @@ components:
                 autoActionType: IGNORE_QUESTIONNAIRE
 
   schemas:
+    ProactiveRunRequest:
+      type: object
+      additionalProperties: false
+      required: [tenantId, globalUserId, skillId, query]
+      properties:
+        tenantId: {type: string, minLength: 1, maxLength: 64, description: 目标租户，不允许空白}
+        globalUserId: {type: string, pattern: '^[0-9]+$', maxLength: 64, description: 目标用户，十进制字符串，须能转为 Java Long}
+        skillId: {type: string, minLength: 1, maxLength: 128, description: 直连领域技能的最终 ID，不允许空白}
+        query: {type: string, minLength: 1, maxLength: 20000, description: 首问正文，不允许空白}
+        channel: {type: string, maxLength: 64, default: web, description: 会话及首轮消息来源}
+        appId: {type: string, maxLength: 128, description: 与 appName 同传，均省略则属于主站}
+        appName: {type: string, maxLength: 256, description: 所属应用展示名}
+        employeeNumber: {type: string, maxLength: 64, description: 运营用员工账号，保留前导零}
+        employeeName: {type: string, maxLength: 128, description: 运营用姓名}
+        skillName: {type: string, maxLength: 256, description: 初始技能名称快照，不影响路由}
+        entrance: {type: string, maxLength: 64, description: 运营入口，副屏必须提供 subScreenId}
+        subScreenId: {type: string, maxLength: 128, description: 仅传此项时按副屏统计}
+        metadata:
+          type: object
+          maxProperties: 50
+          additionalProperties: true
+          description: 按普通直连展开；不得使用私有键、控制参数、身份及凭据，顶层值不能为 null
     ApiErrorResponse:
       type: object
       required: [timestamp, status, error, code, message]
@@ -5335,7 +5424,9 @@ components:
       description: |
         16KiB以内的best-effort用户级提示，不提供离线补发或Run序号。
         session.title.updated的data仅含sessionId；session.async.finished含sessionId/runId/status，
-        status为COMPLETED、FAILED或CANCELLED，超时为FAILED。前端忽略未来未知通知类型。
+        status为COMPLETED、FAILED或CANCELLED，超时为FAILED。
+        session.proactive.visible 同样含 sessionId/runId/status，另允许 WAITING_USER；异步终态只发 session.async.finished。
+        前端忽略未来未知通知类型。
       properties:
         type:
           type: string

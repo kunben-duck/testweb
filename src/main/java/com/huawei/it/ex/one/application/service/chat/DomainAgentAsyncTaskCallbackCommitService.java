@@ -41,6 +41,12 @@ import java.util.Map;
 public class DomainAgentAsyncTaskCallbackCommitService {
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
+    private ProactiveRunCompletionService proactive;
+
+    @Autowired
+    void setProactiveCompletion(ProactiveRunCompletionService proactive) {
+        this.proactive = proactive;
+    }
 
     @Autowired(required = false)
     void setObservationSupport(TurnTraceCoordinator value) { this.turns = value; }
@@ -112,7 +118,8 @@ public class DomainAgentAsyncTaskCallbackCommitService {
                 ordered.stream().map(duration::decorate).toList(), persistenceState);
         ChatEvent terminal = sequenced.getLast().event();
 
-        updateAssistant(callback, new AssistantUpdateContext(session, initial, existing, assembly, duration));
+        ChatMessage saved = updateAssistant(callback,
+                new AssistantUpdateContext(session, initial, existing, assembly, duration));
         ChatRun metadataCleared = claimedRun.withMetadataSnapshot(
                 DomainAgentAsyncTaskMetadata.clearRunMetadata(claimedRun.metadata()));
         runRepository.save(turns.decorate(metadataCleared));
@@ -122,14 +129,20 @@ public class DomainAgentAsyncTaskCallbackCommitService {
                         terminalStatus, terminal.sequence(), initial.cancelReason(), finishedAt));
         executionRepository.markTerminal(initial.id(), callback.completed()
                 ? ChatRunExecutionStatus.COMPLETED : ChatRunExecutionStatus.FAILED);
-        sessionService.advanceLatestMessageSeq(
-                new UserContext(initial.tenantId(), initial.userId(), initial.userId()),
-                session,
-                terminal.sequence());
+        updateVisibility(committedRun, terminal, session, saved);
         notifyAsyncFinished(initial, terminalStatus);
         turns.committed(committedRun, terminal.payload().get("code") instanceof String code ? code : null,
                 callback.completed() ? existing.id() : null);
         return new CommitResult(true, committedRun, existing.id(), List.copyOf(sequenced));
+    }
+
+    private void updateVisibility(ChatRun run, ChatEvent terminal, ChatSession session, ChatMessage saved) {
+        if (ProactiveRunContext.active(run)) {
+            proactive.complete(run, terminal, session, ProactiveRunCompletionService.Result.external(saved, true, run));
+        } else {
+            sessionService.advanceLatestMessageSeq(
+                    new UserContext(run.tenantId(), run.userId(), run.userId()), session, terminal.sequence());
+        }
     }
 
     private void notifyAsyncFinished(ChatRun initial, ChatRunStatus terminalStatus) {
@@ -139,6 +152,9 @@ public class DomainAgentAsyncTaskCallbackCommitService {
     }
 
     private ChatSession lockCallbackSession(ChatRun initial) {
+        if (ProactiveRunContext.active(initial)) {
+            return sessionService.lockSessionForAsyncTerminal(initial.tenantId(), initial.userId(), initial.sessionId());
+        }
         ChatSession session = sessionRepository.findByTenantIdAndUserIdAndId(
                         initial.tenantId(), initial.userId(), initial.sessionId())
                 .orElseThrow(() -> new IllegalStateException("DomainAgent async callback session is unavailable"));
@@ -277,7 +293,7 @@ public class DomainAgentAsyncTaskCallbackCommitService {
         return assembly;
     }
 
-    private void updateAssistant(
+    private ChatMessage updateAssistant(
             PreparedCallback callback,
             AssistantUpdateContext context) {
         ChatSession session = context.session();
@@ -292,15 +308,14 @@ public class DomainAgentAsyncTaskCallbackCommitService {
         metadata = context.duration().mergeMetadata(objectMapper, metadata);
         if (!callback.resultProvided()) {
             // 仅完成通知只更新异步 metadata，不碰已保存的正文和 Parts。
-            sessionService.updateAssistantMetadataForInternalUse(session, existing, metadata);
-            return;
+            return sessionService.updateAssistantMetadataForInternalUse(session, existing, metadata);
         }
         boolean replace = "REPLACE".equals(callback.resultMode());
         String resultContent = assembly.finalContent();
         String content = assembly.persistenceState().placeholderMode()
                 ? existing.content()
                 : replace ? resultContent : nullToEmpty(existing.content()) + resultContent;
-        sessionService.updateAssistantAsyncResult(new AsyncAssistantResultUpdateCommand(
+        return sessionService.updateAssistantAsyncResult(new AsyncAssistantResultUpdateCommand(
                 run.tenantId(), run.userId(), session, existing, content, resultContent, run.id(),
                 assembly.parts(), metadata,
                 !assembly.persistenceState().placeholderMode() && assembly.appendAnswerPart(),

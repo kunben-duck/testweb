@@ -6,6 +6,7 @@ package com.huawei.it.ex.one.application.service.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import com.huawei.it.ex.one.application.config.ChatRunOperationalProperties;
 import com.huawei.it.ex.one.application.config.RunAdmissionProperties;
@@ -136,6 +137,9 @@ class ChatRunUserMessageIdFlowTest extends ChatFlowTestSupport {
             release.tryEmitEmpty();
         }
         awaitEvent(events, "run.completed");
+        // The in-memory event store is visible before the terminal transaction saves the answer.
+        await().atMost(Duration.ofSeconds(2)).until(() -> runs.runs.values().stream()
+                .anyMatch(run -> run.status() == ChatRunStatus.COMPLETED));
         assertThat(sessions.findById("session1").orElseThrow().channel()).isEqualTo(sourceChannel);
         assertThat(messages.messages).filteredOn(message -> "assistant".equals(message.role())
                         && !"original-assistant".equals(message.id()))

@@ -61,6 +61,12 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ChatRunTerminalCommitService {
 
     private TurnTraceCoordinator turns = TurnTraceCoordinator.DISABLED;
+    private ProactiveRunCompletionService proactive;
+
+    @Autowired
+    void setProactiveCompletion(ProactiveRunCompletionService proactive) {
+        this.proactive = proactive;
+    }
 
     @Autowired(required = false)
     void setObservationSupport(TurnTraceCoordinator value) { this.turns = value; }
@@ -186,7 +192,7 @@ public class ChatRunTerminalCommitService {
         if (reusableInteraction(command.context())) {
             chatInteractionService.markAnswered(command.context().continuationInteractionRequest());
         }
-        observeRun(stored, savedAssistant.id());
+        observeTerminal(stored, command.context(), savedAssistant, null);
         markExecutionTerminal(stored);
         binding = observeRuntimeBindingEvent(binding, stored);
         return new CommitResult(stored, binding, replaceBindingCache, completedEvents.precedingEvents());
@@ -210,7 +216,7 @@ public class ChatRunTerminalCommitService {
             chatInteractionService.markAnswered(command.context().continuationInteractionRequest());
         }
         chatInteractionService.saveInteraction(command.waitingRequest());
-        observeRun(stored, null);
+        observeTerminal(stored, command.context(), savedAssistant, command.waitingRequest());
         markExecutionTerminal(stored);
         binding = observeRuntimeBindingEvent(binding, stored);
         return new CommitResult(stored, binding);
@@ -218,11 +224,14 @@ public class ChatRunTerminalCommitService {
 
     @Transactional(timeoutString = "${financeex.chat-run.external-terminal-transaction-timeout-seconds:10}")
     public CommitResult commitTerminalOnly(TerminalOnlyCommitCommand command) {
+        if (command.context().session().hidden()) {
+            lockOwnerTerminalSession(command.context());
+        }
         fenceOwnerTerminalCommit(command.context());
         RunDuration duration = RunDuration.between(command.context().runStartedAt(), java.time.Instant.now());
         ChatEvent stored = append(duration.decorate(command.event()), command.context());
         command.context().assistant().observe(stored);
-        observeRun(stored, null);
+        observeTerminal(stored, command.context(), null, null);
         boolean cancelFailedRelayInteraction = cancelFailedRelayInteraction(command.context(), stored);
         if (cancelFailedRelayInteraction) {
             ChatInteractionRequest request = command.context().continuationInteractionRequest();
@@ -263,12 +272,7 @@ public class ChatRunTerminalCommitService {
      */
     @Transactional(timeoutString = "${financeex.chat-run.external-terminal-transaction-timeout-seconds:10}")
     public ExternalTerminalCommitResult commitExternalTerminal(ExternalTerminalCommitCommand command) {
-        if (command == null || command.event() == null || command.run() == null) {
-            throw new IllegalArgumentException("外部终态提交参数不能为空");
-        }
-        if (!"run.cancelled".equals(command.event().type()) && !"run.failed".equals(command.event().type())) {
-            throw new IllegalArgumentException("外部终态只支持 run.cancelled/run.failed");
-        }
+        validateExternalTerminal(command);
         ChatSession asyncTerminalSession = lockExternalPartialAssistantSession(command);
         ChatRunStatus terminalStatus = "run.cancelled".equals(command.event().type())
                 ? ChatRunStatus.CANCELLED
@@ -285,12 +289,13 @@ public class ChatRunTerminalCommitService {
                         "外部终态抢占成功后run回读失败: " + command.run().id()));
         String skillId = MessageSkillContext.runSkillId(latestRun.metadata());
         boolean asyncTask = DomainAgentAsyncTaskMetadata.isAsyncRunning(latestRun);
+        ChatMessage saved;
         if (asyncTask) {
-            persistAsyncTerminalAssistant(latestRun, terminalStatus, duration, asyncTerminalSession);
+            saved = persistAsyncTerminalAssistant(latestRun, terminalStatus, duration, asyncTerminalSession);
             latestRun = runRepository.save(latestRun.withMetadataSnapshot(
                     DomainAgentAsyncTaskMetadata.clearRunMetadata(latestRun.metadata())));
         } else {
-            persistExternalPartialAssistant(command, latestRun, skillId, duration);
+            saved = persistExternalPartialAssistant(command, latestRun, skillId, duration);
         }
         ChatEvent stored = chatStreamService.appendWithoutPublish(duration.decorate(command.event()));
         ChatRun committedRun = finalizeExternalRun(latestRun, terminalStatus, stored, finishedAt);
@@ -301,6 +306,10 @@ public class ChatRunTerminalCommitService {
             releaseContinuationInteractionClaim(committedRun, command.interactionId());
         }
         markExecutionTerminal(stored);
+        if (ProactiveRunContext.active(committedRun)) {
+            proactive.complete(committedRun, stored, asyncTerminalSession,
+                    ProactiveRunCompletionService.Result.external(saved, asyncTask, committedRun));
+        }
         if (asyncTask) {
             notifyAsyncFinished(committedRun, terminalStatus);
         }
@@ -308,6 +317,15 @@ public class ChatRunTerminalCommitService {
             turns.committed(committedRun, stored.payload().get("code") instanceof String code ? code : null);
         }
         return new ExternalTerminalCommitResult(stored, committedRun, true);
+    }
+
+    private void validateExternalTerminal(ExternalTerminalCommitCommand command) {
+        if (command == null || command.event() == null || command.run() == null) {
+            throw new IllegalArgumentException("外部终态提交参数不能为空");
+        }
+        if (!"run.cancelled".equals(command.event().type()) && !"run.failed".equals(command.event().type())) {
+            throw new IllegalArgumentException("外部终态只支持 run.cancelled/run.failed");
+        }
     }
 
     private void notifyAsyncFinished(ChatRun committedRun, ChatRunStatus terminalStatus) {
@@ -352,18 +370,18 @@ public class ChatRunTerminalCommitService {
                 ));
     }
 
-    private void persistAsyncTerminalAssistant(ChatRun run, ChatRunStatus terminalStatus, RunDuration duration,
+    private ChatMessage persistAsyncTerminalAssistant(ChatRun run, ChatRunStatus terminalStatus, RunDuration duration,
                                                ChatSession lockedSession) {
         // 删除后只闭合任务控制面，不再修改已删除会话的回答、Parts 或消息树。
         if (lockedSession != null && "DELETED".equals(lockedSession.status())) {
-            return;
+            return null;
         }
         String assistantMessageId = DomainAgentAsyncTaskMetadata.assistantMessageId(run);
         if (assistantMessageId == null || assistantMessageId.isBlank()) {
             assistantMessageId = run.assistantMessageId();
         }
         if (assistantMessageId == null || assistantMessageId.isBlank()) {
-            return;
+            return null;
         }
         ChatSession session = lockedSession != null ? lockedSession : sessionService.requireSessionForInternalUpdate(
                 run.tenantId(), run.userId(), run.sessionId());
@@ -372,18 +390,18 @@ public class ChatRunTerminalCommitService {
         String metadata = DomainAgentAsyncTaskMetadata.mergeAssistantMetadata(
                 objectMapper, existing.metadataJson(), status, null);
         metadata = duration.mergeMetadata(objectMapper, metadata);
-        sessionService.updateAssistantMessage(new AssistantMessageUpdateCommand(
+        return sessionService.updateAssistantMessage(new AssistantMessageUpdateCommand(
                 run.tenantId(), run.userId(), session, existing.id(), existing.content(), run.id(),
                 java.util.List.of(), metadata, false));
     }
 
-    private void persistExternalPartialAssistant(
+    private ChatMessage persistExternalPartialAssistant(
             ExternalTerminalCommitCommand command,
             ChatRun latestRun,
             String skillId, RunDuration duration) {
         AssistantMessageSaveCommand partialAssistant = command.partialAssistant();
         if (partialAssistant == null) {
-            return;
+            return null;
         }
         String expectedId = partialAssistant.normalizedMessageId();
         ChatMessage saved;
@@ -411,6 +429,7 @@ public class ChatRunTerminalCommitService {
             throw new IllegalStateException("stop partial assistant ID 与预分配 ID 不一致");
         }
         bindAssistantMessage(latestRun.id(), saved.id());
+        return saved;
     }
 
     private boolean interactionContinuation(ChatRun run) {
@@ -495,7 +514,7 @@ public class ChatRunTerminalCommitService {
                 throw new IllegalArgumentException("stop partial assistant 与 run 归属不一致");
             }
         }
-        if (DomainAgentAsyncTaskMetadata.isAsyncRunning(run)) {
+        if (DomainAgentAsyncTaskMetadata.isAsyncRunning(run) || ProactiveRunContext.active(run)) {
             return sessionService.lockSessionForAsyncTerminal(run.tenantId(), run.userId(), run.sessionId());
         }
         if (partialAssistant != null) {
@@ -725,7 +744,22 @@ public class ChatRunTerminalCommitService {
     }
 
     private void advanceLatestMessageSeq(TerminalCommitContext context, ChatEvent stored) {
-        sessionService.advanceLatestMessageSeq(context.user(), context.session(), stored.sequence());
+        if (!context.session().hidden()) {
+            sessionService.advanceLatestMessageSeq(context.user(), context.session(), stored.sequence());
+        }
+    }
+
+    private void observeTerminal(ChatEvent stored, TerminalCommitContext context, ChatMessage saved,
+                                 ChatInteractionRequest waiting) {
+        ChatRun run = observeRun(stored, waiting == null && saved != null ? saved.id() : null);
+        if (context.session().hidden()) {
+            if (!ProactiveRunContext.active(run)) {
+                throw new IllegalStateException("隐藏会话缺少主动调用来源");
+            }
+            proactive.complete(run, stored, context.session(), new ProactiveRunCompletionService.Result(
+                    context.messagePlan().userMessage(), saved, waiting, false,
+                    context.assistant().messageSkill().lastSubmitted()));
+        }
     }
 
     private ChatRun observeRun(ChatEvent event, String finalAssistantId) {

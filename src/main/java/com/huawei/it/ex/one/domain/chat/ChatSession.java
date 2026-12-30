@@ -27,6 +27,7 @@ import java.time.Instant;
  * @param metadataJson 会话扩展元数据 JSON。
  * @param createdAt 创建时间。
  * @param updatedAt 最近更新时间。
+ * @param hidden 主动首问等待交付；仅限内部执行快照。
  */
 public record ChatSession(
         String id,
@@ -46,8 +47,18 @@ public record ChatSession(
         long lastReadSeq,
         String metadataJson,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        boolean hidden
 ) {
+    public ChatSession(String id, String tenantId, String userId, String title, String status, String channel,
+                       String appId, String appName, String currentLeafMessageId, String rootSessionId,
+                       String branchSourceSessionId, String branchSourceMessageId, Long lastNodeOrder,
+                       long latestMessageSeq, long lastReadSeq, String metadataJson, Instant createdAt, Instant updatedAt) {
+        this(id, tenantId, userId, title, status, channel, appId, appName, currentLeafMessageId, rootSessionId,
+                branchSourceSessionId, branchSourceMessageId, lastNodeOrder, latestMessageSeq, lastReadSeq,
+                metadataJson, createdAt, updatedAt, false);
+    }
+
     /**
      * 兼容普通会话创建的便捷构造器；新代码应显式维护 current leaf 和分支字段。
      */
@@ -106,7 +117,7 @@ public record ChatSession(
     public ChatSession withMessageWatermarks(long latestSeq, long readSeq) {
         return new ChatSession(id, tenantId, userId, title, status, channel, appId, appName,
                 currentLeafMessageId, rootSessionId, branchSourceSessionId, branchSourceMessageId,
-                lastNodeOrder, latestSeq, readSeq, metadataJson, createdAt, updatedAt);
+                lastNodeOrder, latestSeq, readSeq, metadataJson, createdAt, updatedAt, hidden);
     }
 
     private static String normalize(String value) {

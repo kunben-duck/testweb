@@ -200,6 +200,17 @@ public interface ChatMessageMapper {
     );
 
     /**
+     * 按归属读取已公开会话的单条消息，不加载附件和 Parts。
+     * @param tenantId 归属租户
+     * @param userId 归属用户
+     * @param messageId 目标消息
+     * @return 仅用户可见的消息行
+     */
+    Optional<ChatMessageRow> findVisibleByOwnerAndId(
+            @Param("tenantId") String tenantId, @Param("userId") String userId,
+            @Param("messageId") String messageId);
+
+    /**
      * 按owner边界轻量查询单条消息角色。
      *
      * @param tenantId 租户标识。

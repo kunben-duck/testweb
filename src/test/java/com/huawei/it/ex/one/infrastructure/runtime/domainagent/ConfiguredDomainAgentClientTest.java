@@ -14,6 +14,7 @@ import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.integration.agent.AgentRuntimeInteractionResponseRequest;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentCancelRequest;
 import com.huawei.it.ex.one.application.integration.agent.DomainAgentRequest;
+import com.huawei.it.ex.one.application.integration.agent.ProactiveDispatch;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeForwardHeaders;
 import com.huawei.it.ex.one.application.integration.agent.RuntimeInteractionDispatchState;
 import com.huawei.it.ex.one.application.integration.agent.SkillUsageRecorder;
@@ -74,8 +75,13 @@ class ConfiguredDomainAgentClientTest {
         var query = new DomainAgentRequest(owner, "s", "run", "actual", "session", "q", List.of(),
                 Map.of("skillId", "forged", "globalUserId", 222L), RuntimeForwardHeaders.empty());
         var call = client.query(query);
+        var dispatch = new ProactiveDispatch("run");
+        StepVerifier.create(call.contextWrite(ctx -> ctx.put(ProactiveDispatch.class, dispatch)))
+                .expectErrorMessage("network failure").verify();
+        assertThat(dispatch.last()).isEqualTo(new ProactiveDispatch.Target("actual", true));
         verifyNoInteractions(usage);
-        StepVerifier.create(call).expectErrorMessage("network failure").verify();
+        StepVerifier.create(call.contextWrite(ctx -> ctx.put(ProactiveDispatch.class, new ProactiveDispatch("other"))))
+                .expectErrorMessage("network failure").verify();
         verify(usage).record("t", "101", 101L, SkillUsageRecorder.TargetType.DOMAIN_AGENT, "actual");
 
         var reply = new AgentRuntimeInteractionResponseRequest("t", "fallback-user", "account", null,

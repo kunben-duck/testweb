@@ -20,8 +20,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.Type;
 
-/** Bound the raw batch before MVC lets Jackson materialize its skillIds array. */
-@ControllerAdvice(assignableTypes = DomainAgentSkillCacheController.class)
+/** Bound internal JSON bodies before MVC materializes either the byte array or the list of skills. */
+@ControllerAdvice(assignableTypes = {DomainAgentSkillCacheController.class, ProactiveRunController.class})
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SkillCacheInvalidationBodyAdvice extends RequestBodyAdviceAdapter {
     private static final int MAX_BODY_BYTES = 256 * 1024;
@@ -29,7 +29,8 @@ public class SkillCacheInvalidationBodyAdvice extends RequestBodyAdviceAdapter {
     @Override
     public boolean supports(MethodParameter parameter, Type targetType,
             Class<? extends HttpMessageConverter<?>> converter) {
-        return targetType == InvalidateSkillCacheRequest.class;
+        return targetType == InvalidateSkillCacheRequest.class
+                || (targetType == byte[].class && parameter.getContainingClass() == ProactiveRunController.class);
     }
 
     @Override
@@ -44,7 +45,7 @@ public class SkillCacheInvalidationBodyAdvice extends RequestBodyAdviceAdapter {
 
     private static void checkSize(long size) {
         if (size > MAX_BODY_BYTES) {
-            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Skill cache batch exceeds 256 KiB");
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Request body exceeds 256 KiB");
         }
     }
 }

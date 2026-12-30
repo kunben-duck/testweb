@@ -18,6 +18,23 @@ import java.util.Map;
 
 class ChatSessionSearchSqlTest {
     @Test
+    void hiddenSessionsAreExcludedFromUserReadsButRecoverableByTheTerminalTransaction() throws Exception {
+        Configuration config = configuration();
+        for (String id : java.util.List.of("findById", "findByOwnerAndId", "findByOwner", "findAppsByOwner",
+                "findPageByOwner", "countPageByOwner", "findNumberPageByOwner")) {
+            assertThat(sql(statement(config, id, parameters()))).as(id)
+                    .contains("visible_flag IS NULL OR visible_flag = '1'");
+        }
+        assertThat(sql(statement(config, "findByOwnerAndIdForUpdate", parameters())))
+                .contains("FOR UPDATE").doesNotContain("visible_flag IS NULL");
+        assertThat(sql(statement(config, "update", parameters()))).doesNotContain("visible_flag");
+        assertThat(sql(statement(config, "reveal", parameters())))
+                .contains("visible_flag = '1'", "GREATEST(latest_message_seq, ?)",
+                        "tenant_id = ? AND user_id = ? AND id = ?", "visible_flag = '0'", "status <> 'DELETED'")
+                .doesNotContain("last_read_seq", "current_leaf_message_id");
+    }
+
+    @Test
     void promotionOnlyClearsAppTagsWithinOwnerAndNonDeletedSession() throws Exception {
         Configuration configuration = configuration();
         BoundSql bound = statement(configuration, "promoteToMainSite",

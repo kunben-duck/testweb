@@ -510,6 +510,7 @@ class MyBatisSessionRepositoryTest {
         private long lastReadThroughSeq;
 
         @Override public int insert(ChatSessionRow row) { return 1; }
+        @Override public int reveal(String tenant, String user, String id, long seq) { return 1; }
         @Override public int update(ChatSessionRow row) { return 1; }
         @Override public int promoteToMainSite(String tenantId, String userId, String sessionId) { return 1; }
         @Override public ChatSessionRow findById(String sessionId) { return null; }

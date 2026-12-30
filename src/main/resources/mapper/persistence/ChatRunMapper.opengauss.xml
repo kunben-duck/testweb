@@ -463,6 +463,8 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND id = #{runId}
+          AND NOT EXISTS (SELECT 1 FROM fin_ex_chat_session_t hidden
+                          WHERE hidden.id = fin_ex_chat_run_t.session_id AND hidden.visible_flag = '0')
     </select>
 
     <!--

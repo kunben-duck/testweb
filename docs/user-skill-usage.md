@@ -6,6 +6,9 @@ ChatService 只写 `fin_ex_user_skill_usage_t`，不提供列表查询、删除�
 
 ## 记录时机
 
+例外：[主动调用](proactive-runs.md)的首次 Run 及该 Run 内的所有自动改派均不更新最近技能。
+该规则按服务端首次 Run 的订阅和 ID 隔离，用户在会话页回答问卷或再次提问仍按下表记录。
+
 | 场景 | 处理 |
 |---|---|
 | DomainAgent 普通提问、问卷续跑 | WebClient 组装请求后，在调用底层 HTTP exchange 时记录实际出站的 `skillId`。 |

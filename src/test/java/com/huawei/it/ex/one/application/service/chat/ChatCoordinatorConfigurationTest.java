@@ -11,7 +11,9 @@ import com.huawei.it.ex.one.application.config.ChatRunOperationalProperties;
 import com.huawei.it.ex.one.application.config.DomainAgentProperties;
 import com.huawei.it.ex.one.application.facade.DocumentFacade;
 import com.huawei.it.ex.one.application.facade.FinanceChatFacade;
+import com.huawei.it.ex.one.application.integration.conversation.SessionRepository;
 import com.huawei.it.ex.one.application.integration.id.IdGenerator;
+import com.huawei.it.ex.one.application.integration.memory.ChatMessageRepository;
 import com.huawei.it.ex.one.application.integration.notification.UserNotificationPublisher;
 import com.huawei.it.ex.one.application.service.agentdatapersistence.AgentDataPersistenceGate;
 import com.huawei.it.ex.one.application.service.memory.MemoryApplicationService;
@@ -21,6 +23,7 @@ import com.huawei.it.ex.one.application.service.routing.RouteSignalApplicationSe
 import com.huawei.it.ex.one.application.service.runtime.AgentRuntimeExecutor;
 import com.huawei.it.ex.one.application.service.runtime.RuntimeBindingApplicationService;
 import com.huawei.it.ex.one.application.service.runtime.SystemResponseExecutor;
+import com.huawei.it.ex.one.application.service.security.PermissionChecker;
 import com.huawei.it.ex.one.domain.routing.SensitiveInformationAccessNameResolver;
 
 import reactor.core.scheduler.Scheduler;
@@ -35,6 +38,9 @@ class ChatCoordinatorConfigurationTest {
     private final ApplicationContextRunner contextRunner =
             new ApplicationContextRunner()
                     .withUserConfiguration(TestConfiguration.class)
+                    .withBean(PermissionChecker.class, PermissionChecker::new)
+                    .withBean(SessionRepository.class, () -> mock(SessionRepository.class))
+                    .withBean(ChatMessageRepository.class, () -> mock(ChatMessageRepository.class))
                     .withBean(SessionApplicationService.class,
                             () -> mock(SessionApplicationService.class))
                     .withBean(MemoryApplicationService.class,
@@ -104,6 +110,8 @@ class ChatCoordinatorConfigurationTest {
             assertThat(context.getBean(FinanceChatFacade.class))
                     .isInstanceOf(FinanceEXChatService.class);
             assertThat(context).hasSingleBean(FinanceChatOrchestrator.class);
+            assertThat(context).hasSingleBean(ProactiveRunApplicationService.class);
+            assertThat(context).hasSingleBean(ProactiveRunCompletionService.class);
             assertThat(context).hasSingleBean(ChatRuntimeDispatchCoordinator.class);
             assertThat(context).hasSingleBean(ChatEventPipeline.class);
             assertThat(context).hasSingleBean(DomainAgentRefusalCoordinator.class);
@@ -116,6 +124,8 @@ class ChatCoordinatorConfigurationTest {
             ChatFlowFoundationConfiguration.class,
             ChatEventCoordinatorConfiguration.class,
             ChatRuntimeCoordinatorConfiguration.class,
+            ProactiveRunApplicationService.class,
+            ProactiveRunCompletionService.class,
             FinanceEXChatService.class
     })
     static class TestConfiguration {

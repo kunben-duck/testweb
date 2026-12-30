@@ -6,7 +6,7 @@
 业务依赖 `UserNotificationPublisher`；公共发布器完成校验、JSON快照及提交后调度，
 `RedisUserNotificationBus` 负责按环境、租户、用户隔离的跨实例投递。既有 Run 事件总线不变。
 
-首批仅发布自动标题更新和 DomainAgent 异步任务终态；普通 Run 的启动、完成及 WAIT 不发布用户通知。
+发布自动标题更新、DomainAgent 异步任务终态和主动会话首次公开；普通 Run 的启动、完成及 WAIT 不发布用户通知。
 待办到期判断、定时调度、离线记录、已读及业务权限仍由业务模块负责，本轮不提供这些功能或对外发送API。
 
 ## 业务接入
@@ -76,6 +76,15 @@ notificationPublisher.publish(
 
 前端调用 `GET /v1/chat/sessions/{sessionId}`，只更新该会话标题，不标记已读、不调用模型。
 人工重命名、版本保护跳过及保存失败不发布此通知。
+
+主动首问公开时（[服务接入](proactive-runs.md)）：
+
+```json
+{"type":"notification","notification":{"type":"session.proactive.visible","data":{"sessionId":"session_01","runId":"run_A","status":"WAITING_USER"}}}
+```
+
+状态为 WAITING_USER、COMPLETED、FAILED 或 CANCELLED。异步终态只复用下方通知，不发两次。
+按 sessionId 合并刷新列表，待办从 stream-status 恢复；后续用户操作不重复触发首次公开。
 
 DomainAgent 异步回调、Stop或Watchdog成功收口后：
 

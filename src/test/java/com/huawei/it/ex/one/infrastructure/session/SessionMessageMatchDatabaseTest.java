@@ -78,6 +78,7 @@ class SessionMessageMatchDatabaseTest {
         try (var sql = connection.createStatement()) {
             sql.execute("""
                     CREATE TEMP TABLE fin_ex_chat_session_t (
+                        visible_flag VARCHAR(1),
                         id TEXT PRIMARY KEY, tenant_id TEXT, user_id TEXT, status TEXT, title TEXT,
                         channel TEXT, app_id TEXT, app_name TEXT, current_leaf_message_id TEXT, root_session_id TEXT,
                         branch_source_session_id TEXT, branch_source_message_id TEXT, last_node_order BIGINT DEFAULT 0,

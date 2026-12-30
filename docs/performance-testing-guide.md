@@ -88,8 +88,10 @@ starts_per_minute = starts_per_second * 60
 | Relay 并发许可 | `financeex.resource-isolation.agent-runtime-max-concurrent` | 64 |
 | DomainAgent 并发许可 | `financeex.resource-isolation.domain-agent-max-concurrent` | 64 |
 | 文档存储并发许可 | `financeex.resource-isolation.document-storage-max-concurrent` | 32 |
-| 单租户活跃 run | `financeex.run-admission.max-concurrent-runs-per-tenant` | 200 |
-| 单用户每分钟 run | `financeex.run-admission.max-runs-per-user-per-minute` | 60 |
+| 单租户本机执行流（含主动） | `financeex.run-admission.max-concurrent-runs-per-tenant` | 200 |
+| 单用户每分钟普通 run | `financeex.run-admission.max-runs-per-user-per-minute` | 60 |
+| 单用户每分钟主动首问 | `financeex.run-admission.proactive-max-runs-per-user-per-minute` | 10 |
+| 单实例主动首问并发（跨租户） | `financeex.run-admission.proactive-max-concurrent` | 8 |
 | 单用户 WebSocket | `financeex.websocket.max-connections-per-user` | 8 |
 | 单连接出站队列 | `financeex.websocket.outbound-queue-size` | 256 |
 | Servlet WS 队列字节 | `financeex.websocket.servlet-send-queue-max-bytes` | 2 MB |
@@ -101,7 +103,7 @@ starts_per_minute = starts_per_second * 60
 
 1. Relay 和 DomainAgent 使用两套独立 semaphore，配置 `64 + 64` 理论上允许 128 个 Runtime 调用，不能把
    单个 `64` 解释为实例总上限。
-2. 当前没有跨租户的实例级统一 run 限制。单租户 200 不能保护多租户合计容量。
+2. 只有主动首问额外受跨租户的实例级上限限制。单租户 200 不能保护所有普通请求的合计容量。
 3. 流式事件先写入 `fin_ex_chat_event_t`，成功后才进入状态观察、Redis 和前端发布。
 4. Relay 和 DomainAgent 普通事件按同一 run 组批；控制事件、拒答、Interaction 和终态立即写入。
 5. assistant 内容和用户可见 parts 在 run 期间保存在内存，终态时再保存完整 assistant。
@@ -122,6 +124,12 @@ starts_per_minute = starts_per_second * 60
 临时提高限制只用于隔离压测环境，并且必须逐档升压和启用自动停止。容量发现结束后，不得把临时高值直接带入生产；
 生产值必须按照第 19.4 节重新计算。由 `RUN_RATE_LIMITED`、Runtime permit 或配置上限产生的预期拒绝只说明保护配置生效，
 不能作为实例失败拐点。
+
+### 4.2 主动首问与普通聊天混合验证
+
+固定普通请求负载并采集基线，再叠加[主动首问](proactive-runs.md)流量。单实例先验证同一用户两种频率互不占用，再用不同租户、不同用户保持 8 个未结束的主动执行流，第 9 个主动请求应返回 429。普通聊天和待办续跑在原有额度内仍应获准。另验证租户总名额耗尽时两种入口均受限。
+
+按实例记录普通聊天拒绝率、首帧 P90/P99、下游繁忙率和连接池等待。按实际实例数复测，单独观察异步受理后待回调的任务量：原执行流结束后会归还名额，不能用 202 数量或待回调数代替并发占用量。
 
 ## 5. 角色和职责
 

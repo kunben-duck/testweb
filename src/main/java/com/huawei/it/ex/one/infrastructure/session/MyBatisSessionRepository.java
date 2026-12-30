@@ -258,6 +258,13 @@ public class MyBatisSessionRepository implements SessionRepository {
     @Override
     public ChatSession save(ChatSession session) {
         ChatSessionRow row = toRow(session);
+        if (session.hidden()) {
+            // 主动首问是严格新建，不能用重复主键回退 UPDATE 覆盖已有会话。
+            if (mapper.insert(row) != 1) {
+                throw new IllegalStateException("主动会话创建失败");
+            }
+            return session;
+        }
         int updated = mapper.update(row);
         if (updated == 0) {
             try {
@@ -343,6 +350,12 @@ public class MyBatisSessionRepository implements SessionRepository {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean reveal(String tenantId, String userId, String sessionId, long messageSeq) {
+        return mapper.reveal(tenantId, userId, sessionId, messageSeq) == 1;
+    }
+
+    @Override
     public ChatSession markReadThrough(String tenantId, String userId, String sessionId, long readThroughSeq) {
         if (readThroughSeq < 0L) {
             throw new IllegalArgumentException("readThroughSeq 不能小于 0");
@@ -361,7 +374,7 @@ public class MyBatisSessionRepository implements SessionRepository {
                 row.getLatestMessageSeq() == null ? 0L : row.getLatestMessageSeq(),
                 row.getLastReadSeq() == null ? 0L : row.getLastReadSeq(), row.getMetadataJson(),
                 row.getCreatedAt() == null ? Instant.EPOCH : row.getCreatedAt(),
-                row.getUpdatedAt() == null ? Instant.EPOCH : row.getUpdatedAt());
+                row.getUpdatedAt() == null ? Instant.EPOCH : row.getUpdatedAt(), "0".equals(row.getVisibleFlag()));
     }
 
     private ChatSessionRow toRow(ChatSession session) {
@@ -371,6 +384,7 @@ public class MyBatisSessionRepository implements SessionRepository {
         row.setUserId(session.userId());
         row.setTitle(session.title());
         row.setStatus(session.status());
+        row.setVisibleFlag(session.hidden() ? "0" : "1");
         row.setChannel(session.channel());
         row.setAppId(session.appId());
         row.setAppName(session.appName());
@@ -393,7 +407,8 @@ public class MyBatisSessionRepository implements SessionRepository {
                 session.id(), session.tenantId(), session.userId(), title, session.status(), session.channel(),
                 session.appId(), session.appName(), session.currentLeafMessageId(), session.rootSessionId(),
                 session.branchSourceSessionId(), session.branchSourceMessageId(), session.lastNodeOrder(),
-                session.latestMessageSeq(), session.lastReadSeq(), metadataJson, session.createdAt(), updatedAt);
+                session.latestMessageSeq(), session.lastReadSeq(), metadataJson, session.createdAt(), updatedAt,
+                session.hidden());
     }
 
     private String encodeCursor(ChatSession session, SessionListFilter filter) {

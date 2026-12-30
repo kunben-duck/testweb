@@ -168,7 +168,8 @@ public class ChatFeedbackApplicationService {
 
     private ChatMessage requireFeedbackTarget(UserContext user, String messageId) {
         String normalizedMessageId = normalizeMessageId(messageId);
-        ChatMessage message = messageRepository.findByOwnerAndId(user.tenantId(), user.ownerUserId(), normalizedMessageId)
+        ChatMessage message = messageRepository.findVisibleByOwnerAndId(
+                        user.tenantId(), user.ownerUserId(), normalizedMessageId)
                 .orElseThrow(() -> new SecurityException("消息不存在或不属于当前用户"));
         if (!"assistant".equals(message.role())) {
             throw new IllegalArgumentException("只能反馈 assistant 消息");

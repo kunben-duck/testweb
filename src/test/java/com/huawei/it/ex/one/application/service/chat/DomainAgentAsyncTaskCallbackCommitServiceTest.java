@@ -334,6 +334,30 @@ class DomainAgentAsyncTaskCallbackCommitServiceTest {
     }
 
     @Test
+    void proactiveCallbackUsesLockedHiddenSessionAndOnlyTheAsyncNotification() {
+        var fixture = new StoredFixture("ACTIVE", false);
+        var origin = new ProactiveRunContext("skill1", null, null, null, null, null);
+        fixture.run.set(fixture.run.get().withMetadata(Map.of(ProactiveRunContext.KEY, origin.snapshot("run1"))));
+        var base = fixture.base;
+        when(base.sessionRepository.reveal(eq("tenant1"), eq("user1"), eq("session1"), any(Long.class)))
+                .thenReturn(true);
+        try (var completion = new ProactiveRunCompletionService(base.sessionRepository, fixture.messages,
+                base.notifications, Optional.empty(), Optional.empty())) {
+            fixture.service.setProactiveCompletion(completion);
+            var first = fixture.transaction(() -> fixture.service.commit(fixture.callback("REPLACE")));
+            assertThat(first.accepted()).isTrue();
+            assertThat(fixture.transaction(() -> fixture.service.commit(fixture.callback("REPLACE"))).accepted())
+                    .isFalse();
+            verify(base.sessionRepository).reveal("tenant1", "user1", "session1",
+                    first.events().getLast().event().sequence());
+            verify(base.notifications).publish(any(), any());
+            verify(base.notifications).publish(new UserNotificationRecipient("tenant1", "user1"),
+                    new UserNotification("session.async.finished", Map.of(
+                            "sessionId", "session1", "runId", "run1", "status", "COMPLETED")));
+        }
+    }
+
+    @Test
     void completedCallbackPersistsNotificationAndUpdatesOnlyAssistantMetadata() throws Exception {
         Fixture fixture = new Fixture();
         fixture.prepare(ChatRunStatus.COMPLETED, 12L, 10L);

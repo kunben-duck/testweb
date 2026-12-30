@@ -40,6 +40,12 @@ final class ChatRunAdmissionCoordinator {
         return commitService != null;
     }
 
+    ChatRunAdmissionCommitService.AdmissionResult admitProactive(
+            StandardRunInputPreparer.PreparedRun prepared, ProactiveRunContext origin) {
+        return commitService.commitProactive(prepared.user(), prepared.command(), prepared.session(),
+                prepared.runId(), origin);
+    }
+
     ChatRunAdmissionCommitService.AdmissionResult admitStandard(
             StandardAdmission request) {
         ChatRunAdmissionCommitService service = commitService;

@@ -508,13 +508,29 @@
       按 owner 和 message ID 查询消息，作为反馈、分享、编辑和分支的归属校验入口。
       入参: tenantId/userId 为归属边界，messageId 为目标消息。
     -->
-    <select id="findByOwnerAndId" resultMap="chatMessageResultMap">
+    <sql id="ownedMessage">
         SELECT
         <include refid="chatMessageColumns"/>
         FROM fin_ex_chat_message_t
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND id = #{messageId}
+    </sql>
+
+    <sql id="excludeHiddenSession">
+        AND NOT EXISTS (SELECT 1 FROM fin_ex_chat_session_t hidden
+                        WHERE hidden.id = fin_ex_chat_message_t.session_id AND hidden.visible_flag = '0')
+    </sql>
+
+    <!-- 内部消息树及异步收尾读取，允许尚未公开的会话。入参：tenantId/userId/messageId。 -->
+    <select id="findByOwnerAndId" resultMap="chatMessageResultMap">
+        <include refid="ownedMessage"/>
+    </select>
+
+    <!-- 用户反馈和纠偏排除隐藏会话。入参：tenantId/userId/messageId。 -->
+    <select id="findVisibleByOwnerAndId" resultMap="chatMessageResultMap">
+        <include refid="ownedMessage"/>
+        <include refid="excludeHiddenSession"/>
     </select>
 
     <!--
@@ -527,6 +543,7 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND id = #{messageId}
+        <include refid="excludeHiddenSession"/>
     </select>
 
     <!-- Read a trusted input without metadata, Parts or attachments. 入参: tenantId/userId/messageId. -->
@@ -536,6 +553,7 @@
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
           AND id = #{messageId}
+        <include refid="excludeHiddenSession"/>
     </select>
 
     <!--
