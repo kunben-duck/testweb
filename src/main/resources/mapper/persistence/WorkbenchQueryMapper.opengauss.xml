@@ -11,14 +11,14 @@
     </sql>
     <sql id="summary">
         t.task_id, t.title, t.status, t.owner_id, t.owner_name, t.app_id, t.app_name,
-        t.responsible_agent_name, t.creation_date
+        t.responsible_agent_name, t.creation_date, t.started_at, t.finished_at
     </sql>
     <!-- 读取当前成员可见的任务详情快照。入参：tenant、user、taskId。 -->
     <select id="task" resultType="map">
         SELECT <include refid="summary"/>, t.locale, t.business_code, t.description, t.status_description,
                t.progress_summary, t.creator_id, t.creator_type, t.creator_name, t.tags_json,
                t.executing_agents_json, t.collaborators_json, t.skills_json, t.extensions_json, t.plan_start_at,
-               t.plan_end_at, t.started_at, t.finished_at, t.task_version, t.assignment_version,
+               t.plan_end_at, t.task_version, t.assignment_version,
                t.last_feed_seq, t.last_task_output_seq
         FROM fin_ex_wb_task_t t WHERE t.task_id = #{taskId} AND <include refid="visible"/>
     </select>
@@ -134,9 +134,12 @@
         SELECT step_id, summary, status, step_version, last_output_seq, execution_details_json, result_url FROM fin_ex_wb_task_step_t
         WHERE task_id = #{taskId} AND step_id = #{stepId}
     </select>
+    <sql id="cardTaskFields">
+        t.title AS task_title,t.status AS task_status,t.responsible_agent_name
+    </sql>
     <sql id="confirmationFields">
         task_id,step_id,card_id,wait_event_id,app_id,card_type,title,card_url,card_status,data_json,creation_date,
-        first_output_seq,handled_at,handled_by,result_summary,result_data_json
+        first_output_seq,handled_at,handled_by,result_summary,result_data_json,task_title,task_status,responsible_agent_name
     </sql>
     <!-- 一个私聊只绑定一个任务；消息读取可同时涉及多步，轮次、授权与最新受众都按步骤隔离。 -->
     <sql id="visibleConfirmations">
@@ -173,6 +176,7 @@
             FROM fin_ex_wb_task_human_card_t c JOIN targets r ON r.task_id=c.task_id AND r.step_id=c.step_id
         ), visible_cards AS (
             SELECT c.task_id,c.step_id,c.card_id,c.wait_event_id,c.app_id,c.card_type,c.title,c.card_url,c.data_json,c.creation_date,
+                   <include refid="cardTaskFields"/>,
                    c.first_output_seq,c.handled_at,c.handled_by,c.result_summary,c.result_data_json, CASE
                 WHEN c.receipt_id IS NOT NULL THEN 'HANDLED'
                 WHEN c.action = 'REMOVE' THEN 'WITHDRAWN'
@@ -247,6 +251,7 @@
                 SELECT l.message_id,l.session_id,l.task_id,l.step_id,NULL AS group_id,NULL AS summary,
                        v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
                        v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at,
+                       v.task_title,v.task_status,v.responsible_agent_name,NULL AS started_at,NULL AS finished_at,
                        'workbench.human.reference' AS reference_type
                 FROM links l JOIN visible_cards v ON l.task_id=v.task_id AND l.step_id=v.step_id
                     AND l.wait_event_id=v.wait_event_id AND l.card_id=v.card_id
@@ -261,6 +266,7 @@
                        NULL AS card_status,NULL AS data_json,NULL AS result_summary,NULL AS result_data_json,
                        NULL AS card_id,NULL AS wait_event_id,NULL AS app_id,NULL AS card_type,NULL AS card_url,
                        NULL AS creation_date,NULL AS handled_by,NULL AS handled_at,
+                       <include refid="cardTaskFields"/>,t.started_at,t.finished_at,
                        'workbench.group.reference' AS reference_type
                 FROM fin_ex_wb_task_group_msg_t m JOIN bound_session b ON b.task_id=m.task_id AND b.session_id=m.session_id
                 JOIN fin_ex_wb_task_t t ON t.task_id=m.task_id
@@ -273,7 +279,8 @@
             </if>
         )
         SELECT v.message_id,v.task_id,v.step_id,v.group_id,v.summary,v.title,v.card_status,v.data_json,v.result_summary,v.result_data_json,
-               v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at
+               v.card_id,v.wait_event_id,v.app_id,v.card_type,v.card_url,v.creation_date,v.handled_by,v.handled_at,
+               v.task_title,v.task_status,v.responsible_agent_name,v.started_at,v.finished_at
         <if test="ids != null">
             ,p.id AS part_id,p.part_order,p.created_at AS part_created_at,
             a.parent_message_id,a.node_order,a.tree_depth,a.sibling_index,a.channel,a.created_at

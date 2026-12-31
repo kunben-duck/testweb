@@ -374,7 +374,8 @@
                           "responsibleAgent": {
                             "name": "月结主责"
                           },
-                          "createdAt": "2026-11-30T01:01:00Z"
+                          "createdAt": "2026-11-30T01:01:00Z",
+                          "elapsedSeconds": 240
                         }
                       ],
                       "nextCursor": null
@@ -498,7 +499,15 @@
                           "progress": {
                             "completed": 0,
                             "total": 2
-                          }
+                          },
+                          "taskId": "task_0123456789abcdef0123456789abcdef",
+                          "stepId": "s1",
+                          "taskTitle": "十一月月结账差复核",
+                          "taskStatus": "RUNNING",
+                          "responsibleAgent": {
+                            "name": "月结主责"
+                          },
+                          "elapsedSeconds": 240
                         }
                       ],
                       "steps": [
@@ -874,6 +883,11 @@
                           {
                             "taskId": "task_0123456789abcdef0123456789abcdef",
                             "stepId": "s1",
+                            "taskTitle": "十一月月结账差复核",
+                            "taskStatus": "RUNNING",
+                            "responsibleAgent": {
+                              "name": "月结主责"
+                            },
                             "cardId": "card-b",
                             "waitEventId": "wait-1",
                             "appId": "finance",
@@ -892,6 +906,11 @@
                             {
                               "taskId": "task_0123456789abcdef0123456789abcdef",
                               "stepId": "s1",
+                              "taskTitle": "十一月月结账差复核",
+                              "taskStatus": "RUNNING",
+                              "responsibleAgent": {
+                                "name": "月结主责"
+                              },
                               "cardId": "card-a",
                               "waitEventId": "wait-1",
                               "appId": "finance",
@@ -1725,6 +1744,11 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "elapsedSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "整单从首次启动至结束或当前的累计秒数，含等待和暂停。未启动时省略。"
           }
         },
         "required": [
@@ -1996,7 +2020,8 @@
           },
           "elapsedSeconds": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "整单从首次启动至结束或当前的累计秒数，含等待和暂停。未启动时省略。"
           },
           "taskVersion": {
             "type": "string",
@@ -2058,12 +2083,66 @@
                   "pattern": "\\S",
                   "maxLength": 65536,
                   "description": "主责 Agent 提供的分组整体摘要，独立于组内步骤摘要和完成进度。上报非空摘要后，已绑定的授权私聊通过 session.card.updated 收到只读 GROUP_SUMMARY 回答；同组原位更新。"
+                },
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                },
+                "taskTitle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "taskStatus": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "RUNNING",
+                    "WAITING_HUMAN",
+                    "PAUSED",
+                    "FAILED",
+                    "COMPLETED",
+                    "TERMINATED"
+                  ]
+                },
+                "responsibleAgent": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                "stepId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                  "description": "组内未移除步骤按 sortOrder、stepId 升序取首项，空组为 null。",
+                  "nullable": true
+                },
+                "elapsedSeconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "整单从首次启动至结束或当前的累计秒数，含等待和暂停。未启动时省略。"
                 }
               },
               "required": [
                 "groupId",
                 "title",
-                "sortOrder"
+                "sortOrder",
+                "taskId",
+                "taskTitle",
+                "taskStatus",
+                "responsibleAgent",
+                "stepId"
               ],
               "additionalProperties": false
             }
@@ -2699,6 +2778,36 @@
                   "maxLength": 128,
                   "pattern": "^[A-Za-z0-9_.-]{1,128}$"
                 },
+                "taskTitle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "taskStatus": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "RUNNING",
+                    "WAITING_HUMAN",
+                    "PAUSED",
+                    "FAILED",
+                    "COMPLETED",
+                    "TERMINATED"
+                  ]
+                },
+                "responsibleAgent": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
                 "stepId": {
                   "type": "string",
                   "minLength": 1,
@@ -2764,6 +2873,9 @@
               },
               "required": [
                 "taskId",
+                "taskTitle",
+                "taskStatus",
+                "responsibleAgent",
                 "stepId",
                 "cardId",
                 "waitEventId",
@@ -2792,6 +2904,36 @@
                           "minLength": 1,
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "taskTitle": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        },
+                        "taskStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "RUNNING",
+                            "WAITING_HUMAN",
+                            "PAUSED",
+                            "FAILED",
+                            "COMPLETED",
+                            "TERMINATED"
+                          ]
+                        },
+                        "responsibleAgent": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
                         },
                         "stepId": {
                           "type": "string",
@@ -2876,6 +3018,9 @@
                       },
                       "required": [
                         "taskId",
+                        "taskTitle",
+                        "taskStatus",
+                        "responsibleAgent",
                         "stepId",
                         "cardId",
                         "waitEventId",
@@ -2896,6 +3041,36 @@
                           "minLength": 1,
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                        },
+                        "taskTitle": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        },
+                        "taskStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "RUNNING",
+                            "WAITING_HUMAN",
+                            "PAUSED",
+                            "FAILED",
+                            "COMPLETED",
+                            "TERMINATED"
+                          ]
+                        },
+                        "responsibleAgent": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
                         },
                         "stepId": {
                           "type": "string",
@@ -2963,6 +3138,9 @@
                       },
                       "required": [
                         "taskId",
+                        "taskTitle",
+                        "taskStatus",
+                        "responsibleAgent",
                         "stepId",
                         "cardId",
                         "waitEventId",

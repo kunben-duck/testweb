@@ -64,31 +64,12 @@ public class WorkbenchTaskLedger {
         signals.changed(taskId, null);
     }
 
-    void refreshCards(String taskId, JsonNode changes, Set<String> reorderedGroups) {
-        refreshGroups(taskId, changes, reorderedGroups);
-        var steps = new LinkedHashSet<String>();
-        for (var change : changes) {
-            String type = change.path("type").asText();
-            var data = change.path("data");
-            if (affectsTaskCards(type, data)) {
-                signals.cardsChanged(taskId, null, null, null);
-                return;
-            }
-            if (type.startsWith("step.") && (data.has("status")
-                    || data.has("executingAgents") || "step.removed".equals(type)
-                    || "step.card_handled".equals(type))) {
-                steps.add(data.path("stepId").asText());
-            }
-        }
-        steps.forEach(step -> signals.cardsChanged(taskId, step, null, null));
-    }
-
     // Collect the whole batch first: a task-level change can precede the group's final summary.
-    private void refreshGroups(String taskId, JsonNode changes, Set<String> reorderedGroups) {
+    void refreshCards(String taskId, JsonNode changes, Set<String> reorderedGroups, boolean refreshAll) {
+        var steps = new LinkedHashSet<String>();
         var summaries = new LinkedHashSet<String>();
         // A step move may change the first step in both groups without changing either summary.
         var refresh = new LinkedHashSet<>(reorderedGroups);
-        boolean refreshAll = false;
         for (var change : changes) {
             var data = change.path("data");
             switch (change.path("type").asText()) {
@@ -99,19 +80,19 @@ public class WorkbenchTaskLedger {
                 }
                 case "group.removed" -> refresh.add(data.path("groupId").asText());
                 case "task.updated" -> refreshAll |= data.has("owner") || data.has("participants");
-                case "task.deleted" -> refreshAll = true;
+                case "task.assigned", "task.deleted" -> refreshAll = true;
+                case "step.removed", "step.card_handled" -> steps.add(data.path("stepId").asText());
+                case "step.updated", "step.upsert" -> {
+                    if (data.has("status") || data.has("executingAgents")) steps.add(data.path("stepId").asText());
+                }
                 default -> { }
             }
         }
         if (refreshAll || !refresh.isEmpty()) {
             signals.groupsChanged(new WorkbenchTaskSignals.GroupChange(taskId, summaries, refresh, refreshAll));
         }
-    }
-
-    private static boolean affectsTaskCards(String type, JsonNode data) {
-        if (!"task.updated".equals(type)) return "task.assigned".equals(type) || "task.deleted".equals(type);
-        String status = data.path("status").asText();
-        return data.has("participants") || data.has("owner") || "COMPLETED".equals(status) || "TERMINATED".equals(status);
+        if (refreshAll) signals.cardsChanged(taskId, null, null, null);
+        else steps.forEach(step -> signals.cardsChanged(taskId, step, null, null));
     }
 
     ObjectNode replay(Map<String, Object> row, String hash, String code) {

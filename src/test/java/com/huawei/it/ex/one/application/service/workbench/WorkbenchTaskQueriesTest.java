@@ -31,6 +31,25 @@ class WorkbenchTaskQueriesTest {
     private final Instant t0 = Instant.parse("2026-11-30T00:00:00Z");
 
     @Test
+    void taskAndGroupsShareElapsedTimeWhileStepsKeepTheirOwnClock() {
+        var task = args("task_id", "T", "creation_date", t0, "title", "Close", "status", "PENDING");
+        when(db.task(anyMap())).thenReturn(task);
+        when(db.list(anyMap())).thenReturn(List.of(task));
+        when(db.groups(anyMap())).thenReturn(List.of(args("group_id", "g", "sort_order", 1)));
+        assertThat(queries.list(u, Map.of(), 10).at("/items/0").has("elapsedSeconds")).isFalse();
+        assertThat(queries.detail(u, "T", null).at("/groups/0").has("elapsedSeconds")).isFalse();
+
+        task.putAll(args("status", "COMPLETED", "started_at", t0, "finished_at", t0.plusSeconds(125)));
+        when(db.steps(anyMap())).thenReturn(List.of(args("group_id", "g", "step_id", "s", "sort_order", 1,
+                "status", "COMPLETED", "started_at", t0.plusSeconds(50), "finished_at", t0.plusSeconds(60))));
+        var detail = queries.detail(u, "T", null);
+        assertThat(queries.list(u, Map.of(), 10).at("/items/0/elapsedSeconds").asLong()).isEqualTo(125);
+        assertThat(detail.required("elapsedSeconds").asLong()).isEqualTo(125);
+        assertThat(detail.at("/groups/0/elapsedSeconds").asLong()).isEqualTo(125);
+        assertThat(detail.at("/steps/0/elapsedSeconds").asLong()).isEqualTo(10);
+    }
+
+    @Test
     void mergesStateAndOutputByFeedNotVersionAndFailsClosedOnAHole() {
         when(db.feedHead(anyMap())).thenReturn(6L);
         when(db.stateRange(anyMap())).thenReturn(List.of(args("feed_seq", 4, "task_version", 2, "source_event_id", "w", "changes_json",

@@ -42,6 +42,12 @@ public class WorkbenchTaskStateChanges {
     private final WorkbenchTaskOutputs outputs;
     private final WorkbenchProperties properties;
 
+    private record CardFields(Object title, Object status, Object startedAt, Object finishedAt) {
+        CardFields(Map<String, Object> task) {
+            this(task.get("title"), task.get("status"), task.get("started_at"), task.get("finished_at"));
+        }
+    }
+
     public WorkbenchTaskStateChanges(WorkbenchTaskRepository store, WorkbenchTaskLedger ledger,
             WorkbenchTaskExtensions extensions, WorkbenchPlanChanges plans, WorkbenchTaskJson json,
             WorkbenchTaskOutputs outputs, WorkbenchProperties properties) {
@@ -83,6 +89,7 @@ public class WorkbenchTaskStateChanges {
         boolean relaxed = properties.isRelaxedWorkflowValidation();
         checkExpectedVersion(body, state.version(), relaxed);
         var batch = new WorkbenchPlanChanges.Batch(task, sender, event, new WorkbenchPlan(), Instant.now(), relaxed);
+        var before = new CardFields(task);
         var changes = applyBatch(batch, body);
         plans.validateFinalPlan(batch);
         if (!state.status().settled()) {
@@ -99,7 +106,7 @@ public class WorkbenchTaskStateChanges {
                 .put("assignmentVersion", task.get("assignment_version").toString())
                 .put("feedSeq", Long.toString(feed));
         ledger.record(task, new WorkbenchTaskLedger.Event(event, hash, changes, ack), sender, "AGENT", "APPLY_CHANGES");
-        ledger.refreshCards(taskId, body.path("changes"), batch.plan().reorderedGroups());
+        ledger.refreshCards(taskId, body.path("changes"), batch.plan().reorderedGroups(), !before.equals(new CardFields(task)));
         return ack;
     }
 

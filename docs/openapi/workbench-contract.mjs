@@ -47,8 +47,10 @@ const receipt = obj({stepId:id, waitEventId:id, cardId:id, receiptId:id, handled
   resultSummary:{...text,pattern:'\\S',maxLength:1000},resultData}, ['stepId','waitEventId','cardId','receiptId']);
 const humanCardData = {...dict, description:'Agent 定义的人工确认卡展示对象，允许 {}。两种模式均支持自定义字段名、嵌套对象、数组和多行 Markdown 等 JSON 内容。'};
 const publicHumanCardData = {...dict, description:'当前用户获准查看的人工卡原始 data。绑定会话的 diyCardScene 是完整待办单项，本字段在 diyCardScene.data。各字符串保留下游发送的换行、标点和 Markdown 文本。'};
-const confirmationBase = {taskId:id, stepId:id, cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
-const confirmationRequired = ['taskId','stepId','cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
+const cardTask = {taskId:id, taskTitle:title, taskStatus, responsibleAgent:display};
+const elapsedSeconds = {...integer, description:'整单从首次启动至结束或当前的累计秒数，含等待和暂停。未启动时省略。'};
+const confirmationBase = {...cardTask, stepId:id, cardId:id, cardUrl, waitEventId:id, title:str, appId:id, cardType:id, createdAt:date};
+const confirmationRequired = [...Object.keys(cardTask),'stepId','cardId','waitEventId','appId','cardType','createdAt','status','canHandle'];
 const pendingConfirmation = obj({...confirmationBase, status:enums('PENDING'), canHandle:{type:'boolean',enum:[true]},
   data:publicHumanCardData}, [...confirmationRequired,'data']);
 const readOnlyCard = {...confirmationBase, canHandle:{type:'boolean',enum:[false]},
@@ -132,13 +134,14 @@ const schema = {
   RelaxedStepOutputBatch: obj({...batch,scope:enums('STEP'),stepId:id,
     frames:{...nonempty({anyOf:[frame,humanFrame(false)]}),maxItems:128}}),
   OutputAck: obj({lastAcceptedFrameNo:positive,lastOutputSeq:seq,lastFeedSeq:seq},['lastAcceptedFrameNo','lastOutputSeq']),
-  TaskSummary:obj(publicTask),
+  TaskSummary:obj({...publicTask,elapsedSeconds},Object.keys(publicTask)),
   Task:obj({...publicTask, locale:str, creator, participants:arr(named), collaboratingAgents:arr(display), executingAgents:arr(display),
     recommendedSkills:arr(display), tags:arr(str), extensions:dict, description:str, statusDescription:str, progressSummary:str,
-    businessCode:str, ...plan, remainingSeconds:integer, startedAt:date, finishedAt:date, elapsedSeconds:integer,
+    businessCode:str, ...plan, remainingSeconds:integer, startedAt:date, finishedAt:date, elapsedSeconds,
     taskVersion:positive, assignmentVersion:positive, feedSeq:positive,lastTaskOutputSeq:seq,
-    groups:arr(obj({groupId:id,title:stepTitle,sortOrder:integer,progress,summary:groupSummary},
-      ['groupId','title','sortOrder'])), steps:arr(ref('Step')),
+    groups:arr(obj({groupId:id,title:stepTitle,sortOrder:integer,progress,summary:groupSummary,...cardTask,
+      stepId:nullable({...id,description:'组内未移除步骤按 sortOrder、stepId 升序取首项，空组为 null。'}),elapsedSeconds},
+      ['groupId','title','sortOrder',...Object.keys(cardTask),'stepId'])), steps:arr(ref('Step')),
     currentStepIds:arr(id), allowedActions:arr(action), taskProcess:ref('TaskProcess')},
     [...Object.keys(publicTask),'taskVersion','assignmentVersion','feedSeq','lastTaskOutputSeq','groups','steps','currentStepIds','allowedActions']),
   Step:obj({stepId:id,groupId:nullable(id),title:stepTitle,description:nullable(str),sortOrder:integer,...wait,lastOutputSeq:seq,summary:nullable(str),

@@ -101,10 +101,17 @@ public class WorkbenchCardAnswers {
         var rows = store.answerCards(delivery);
         if (rows.isEmpty()) return new Snapshot(null, null);
         var row = rows.getFirst();
-        var payload = json.tree(payload(row));
+        var payload = json.tree(payload(row, Instant.now()));
+        String payloadJson = payload.toString();
         var view = json.object().put("title", title(row));
+        // Only the clock boundaries belong in the deduplication key, not a ticking duration.
+        if (row.get("group_id") != null && row.get("started_at") != null) {
+            ((ObjectNode) payload.get(SCENE)).remove("elapsedSeconds");
+            view.put("startedAt", WorkbenchQueryView.instant(row.get("started_at")).toString());
+            if (row.get("finished_at") != null) view.put("finishedAt", WorkbenchQueryView.instant(row.get("finished_at")).toString());
+        }
         view.set("payload", payload);
-        return new Snapshot(json.hash(view), payload.toString());
+        return new Snapshot(json.hash(view), payloadJson);
     }
 
     public List<ChatMessage> enrich(UserContext user, String sessionId, List<ChatMessage> messages) {
@@ -115,11 +122,12 @@ public class WorkbenchCardAnswers {
         for (var row : visible(user, sessionId, ids)) {
             byMessage.put((String) row.get("message_id"), row);
         }
+        var now = Instant.now();
         return messages.stream().map(message -> {
             var row = byMessage.get(message.id());
             if (row == null) return message;
             return message.withParts(message.parts().stream()
-                    .map(part -> isReference(part) && part.id().equals(row.get("part_id")) ? render(part, row) : part)
+                    .map(part -> isReference(part) && part.id().equals(row.get("part_id")) ? render(part, row, now) : part)
                     .toList());
         }).toList();
     }
@@ -145,22 +153,25 @@ public class WorkbenchCardAnswers {
     }
 
     // Rebuild even old Part snapshots from the current authorized workbench view.
-    private ObjectNode scene(Map<String, Object> row) {
+    private ObjectNode scene(Map<String, Object> row, Instant now) {
         if (row.get("group_id") instanceof String groupId) {
-            return json.object().put("type", "GROUP_SUMMARY").put("taskId", (String) row.get("task_id"))
+            var group = json.object().put("type", "GROUP_SUMMARY")
                     .put("stepId", (String) row.get("step_id"))
                     .put("groupId", groupId).put("title", title(row)).put("summary", (String) row.get("summary"));
+            WorkbenchQueryView.cardTask(group, row);
+            WorkbenchQueryView.elapsed(group, row, now);
+            return group;
         }
         return WorkbenchConfirmationHistory.card(json, row);
     }
 
-    private Map<String, Object> payload(Map<String, Object> row) {
+    private Map<String, Object> payload(Map<String, Object> row, Instant now) {
         var payload = new LinkedHashMap<String, Object>();
         payload.put("source", "domain-agent");
         payload.put("sourceType", SCENE);
         payload.put("cardType", SCENE);
         payload.put("cardSources", List.of(SCENE));
-        payload.put(SCENE, scene(row));
+        payload.put(SCENE, scene(row, now));
         var status = row.get("card_status");
         String url = properties.getChatCardUrl();
         if (WorkbenchStepCards.trusted(url)) {
@@ -172,10 +183,10 @@ public class WorkbenchCardAnswers {
         return payload;
     }
 
-    private ChatMessagePart render(ChatMessagePart part, Map<String, Object> row) {
+    private ChatMessagePart render(ChatMessagePart part, Map<String, Object> row, Instant now) {
         return new ChatMessagePart(part.id(), part.tenantId(), part.userId(), part.sessionId(), part.messageId(),
                 null, "CARD", SCENE, null, title(row), "INFO", "answer",
-                "inline", true, payload(row), part.partOrder(), part.createdAt());
+                "inline", true, payload(row, now), part.partOrder(), part.createdAt());
     }
 
     /** Resolve the Redis hint locally for this authenticated socket, not at publication time. */
@@ -199,7 +210,7 @@ public class WorkbenchCardAnswers {
                 .put("displayHint", "inline").put("visible", true)
                 .put("partOrder", ((Number) row.get("part_order")).intValue())
                 .put("createdAt", WorkbenchQueryView.instant(row.get("part_created_at")).toString());
-        part.set("payload", json.tree(payload(row)));
+        part.set("payload", json.tree(payload(row, Instant.now())));
         return new UserNotification(UPDATED, Map.of("sessionId", sessionId, "messageId", messageId, "message", answer));
     }
 }

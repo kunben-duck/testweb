@@ -45,6 +45,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -177,6 +178,58 @@ class WorkbenchCardAnswerDatabaseTest {
     }
 
     @Test
+    void taskUpdatesRefreshExistingSummariesAndConfirmationsWithoutReplacingCardStatus() throws Exception {
+        try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
+            prepare(f);
+            f.jdbc.update("UPDATE fin_ex_wb_task_t SET started_at=now()-interval '1 hour' WHERE task_id=?", task);
+            var batch = waitCard("wait-1", "2", "private");
+            batch.withArray("changes").add(group("tax", "2", "summary").at("/changes/0"));
+            ingress.sync(task, batch);
+            worker.drain();
+            var summary = personalSummary();
+            var human = saved.stream().filter(m -> "workbench.human.reference".equals(m.parts().getFirst().sourceType()))
+                    .findFirst().orElseThrow();
+            var update = f.request("03").put("eventId", "pause").put("expectedTaskVersion", "3");
+            update.putArray("changes").addObject().put("type", "task.updated").putObject("data")
+                    .put("title", "月结复核").put("status", "PAUSED");
+            ingress.sync(task, update);
+            worker.drain();
+            verify(notifications, times(6)).publish(any(), any());
+            var queries = f.app.getBean(WorkbenchTaskQueries.class);
+            var detail = queries.detail(ZHOU, task, null);
+            assertThat(queries.list(ZHOU, Map.of(), 10).at("/items/0/elapsedSeconds").asLong()).isGreaterThanOrEqualTo(3599);
+            assertThat(detail.at("/groups/1/elapsedSeconds")).isEqualTo(detail.required("elapsedSeconds"));
+            assertThat(detail.at("/steps/0/elapsedSeconds").asLong()).isLessThan(3599);
+            var pending = confirmations().at("/pending/0");
+            assertThat(pending.required("status").asText()).isEqualTo("PENDING");
+            assertThat(pending.has("elapsedSeconds")).isFalse();
+            assertThat(((JsonNode) push(human).data().get("message")).at("/parts/0/payload/diyCardScene")).isEqualTo(pending);
+            var scene = ((JsonNode) push(summary).data().get("message")).at("/parts/0/payload/diyCardScene");
+            assertThat(scene.required("elapsedSeconds").asLong()).isGreaterThanOrEqualTo(3599);
+            for (var card : List.of(pending, scene, detail.at("/groups/1"))) {
+                assertThat(card.required("taskTitle").asText()).isEqualTo("月结复核");
+                assertThat(card.required("taskStatus").asText()).isEqualTo("PAUSED");
+                assertThat(card.required("responsibleAgent")).isEqualTo(detail.required("responsibleAgent"));
+            }
+            ingress.sync(task, update.put("eventId", "unchanged").put("expectedTaskVersion", "4"));
+            assertThat(f.app.getBean(WorkbenchCardAnswerStore.class).dueAnswers(Map.of("now", Instant.now()))).isEmpty();
+            update.put("eventId", "assign").put("expectedTaskVersion", "5");
+            update.putArray("changes").addObject().put("type", "task.assigned").putObject("data")
+                    .putObject("responsibleAgent").put("id", "recon-agent").put("name", "对账助手");
+            ingress.sync(task, update);
+            worker.drain();
+            verify(notifications, times(9)).publish(any(), any());
+            assertThat(saved).hasSize(3);
+            var history = cards.enrich(ZHOU, "personal", List.of(summary, human));
+            for (var message : history) {
+                var card = (JsonNode) message.parts().getFirst().payload().get("diyCardScene");
+                assertThat(card.at("/responsibleAgent/name").asText()).isEqualTo("对账助手");
+                assertThat(card.has("elapsedSeconds")).isEqualTo(message.id().equals(summary.id()));
+            }
+        }
+    }
+
+    @Test
     void groupDeliveryWaitsForIdleAndRemovalInvalidatesTheExistingAnswer() throws Exception {
         try (var pg = new WorkbenchMonthlyClosePostgresFixture(); var f = new WorkbenchMonthlyCloseFixture(pg.dataSource)) {
             prepare(f);
@@ -260,14 +313,25 @@ class WorkbenchCardAnswerDatabaseTest {
         assertThat(part.payload()).containsEntry("canHandle", false).doesNotContainKey("workbenchStatus");
         var codec = fixture.app.getBean(WorkbenchTaskJson.class);
         var expected = codec.object().put("type", "GROUP_SUMMARY").put("taskId", task).put("stepId", stepId).put("groupId", "tax")
-                .put("title", title).put("summary", summary);
-        assertThat(part.payload().get("diyCardScene")).isEqualTo(expected);
+                .put("title", title).put("summary", summary).put("taskTitle", fixture.request("01").path("title").asText())
+                .put("taskStatus", "RUNNING");
+        expected.putObject("responsibleAgent").put("name", "月结主责");
+        var detail = fixture.app.getBean(WorkbenchTaskQueries.class).detail(ZHOU, task, null);
+        var group = detail.at("/groups/1");
+        assertThat(group.required("stepId")).isEqualTo(expected.required("stepId"));
+        assertThat(group.required("elapsedSeconds")).isEqualTo(detail.required("elapsedSeconds"));
         var stored = codec.read(fixture.jdbc.queryForObject("SELECT payload_json FROM fin_ex_chat_message_part_t WHERE id=?",
                 String.class, part.id()));
-        assertThat(stored).isEqualTo(codec.tree(part.payload()));
-        assertThat(stored.path("cardUrl").textValue()).isEqualTo(fixture.app.getBean(WorkbenchProperties.class).getChatCardUrl());
         var pushed = (JsonNode) push(answer).data().get("message");
-        assertThat(pushed.at("/parts/0/payload")).isEqualTo(stored);
+        // The running task can cross a second boundary between persistence, history and push.
+        for (var payload : List.of(stored, codec.tree(part.payload()), pushed.at("/parts/0/payload"))) {
+            var scene = (ObjectNode) payload.required("diyCardScene");
+            assertThat(scene.required("elapsedSeconds").asLong(-1)).isNotNegative();
+            scene.remove("elapsedSeconds");
+            assertThat(scene).isEqualTo(expected);
+            assertThat(payload).isEqualTo(stored);
+        }
+        assertThat(stored.path("cardUrl").textValue()).isEqualTo(fixture.app.getBean(WorkbenchProperties.class).getChatCardUrl());
         assertThat(pushed.path("messageId").textValue()).isEqualTo(answer.id());
     }
 
@@ -594,6 +658,10 @@ class WorkbenchCardAnswerDatabaseTest {
         var expected = confirmations().at(pending ? "/pending/0" : "/history/items/0");
         assertThat(expected.required("taskId").textValue()).isEqualTo(task);
         assertThat(expected.required("stepId").textValue()).isEqualTo("s1");
+        assertThat(expected.required("taskTitle")).isEqualTo(fixture.request("01").required("title"));
+        assertThat(expected.required("taskStatus").asText()).isEqualTo("RUNNING");
+        assertThat(expected.required("responsibleAgent")).isEqualTo(codec.object().put("name", "月结主责"));
+        assertThat(expected.has("elapsedSeconds")).isFalse();
         assertThat(expected.required("status").textValue()).isEqualTo(status);
         assertThat(expected.required("canHandle").booleanValue()).isEqualTo(pending);
         String historyField = expected.has("resultData") ? "resultData" : "displayData";

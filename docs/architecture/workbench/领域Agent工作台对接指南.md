@@ -613,6 +613,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
 {
   "pending": [{
     "taskId": "task_0123456789abcdef0123456789abcdef", "stepId": "s-check",
+    "taskTitle": "十二月月结差异复核", "taskStatus": "RUNNING", "responsibleAgent": {"name": "月结主责"},
     "cardId": "transit-review-J17", "waitEventId": "evt-step-wait",
     "appId": "finance", "cardType": "transitReview", "title": "核实在途款登记号",
     "cardUrl": "https://finance.example.invalid/cards/transit-review",
@@ -688,6 +689,7 @@ HTTP 200 回执含 `lastAcceptedFrameNo`、`lastOutputSeq`，`scope=TASK` 另含
   "history": {
     "items": [{
       "taskId": "task_0123456789abcdef0123456789abcdef", "stepId": "s-check",
+      "taskTitle": "十二月月结差异复核", "taskStatus": "RUNNING", "responsibleAgent": {"name": "月结主责"},
       "cardId": "transit-review-J17", "waitEventId": "evt-step-wait",
       "appId": "finance", "cardType": "transitReview", "title": "核实在途款登记号",
       "cardUrl": "https://finance.example.invalid/cards/transit-review",

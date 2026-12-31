@@ -114,6 +114,7 @@ public class WorkbenchTaskQueries {
         var steps = t.putArray("steps");
         var current = t.putArray("currentStepIds");
         var counted = new HashMap<Object, int[]>();
+        var firstSteps = new HashMap<Object, String>();
         var waiting = new HashMap<String, ObjectNode>();
         int done = 0;
         for (var s : db.steps(p)) {
@@ -123,6 +124,8 @@ public class WorkbenchTaskQueries {
             if (Set.of("RUNNING", "WAITING_HUMAN", "FAILED").contains(s.get("status"))) current.add((String)s.get("step_id"));
             int completed = "COMPLETED".equals(s.get("status")) ? 1 : 0;
             done += completed;
+            // The steps query orders each group by sort_order, step_id, just like the chat summary.
+            firstSteps.putIfAbsent(s.get("group_id"), (String) s.get("step_id"));
             int[] progress = counted.computeIfAbsent(s.get("group_id"), ignored -> new int[2]);
             progress[0] += completed;
             progress[1]++;
@@ -132,6 +135,11 @@ public class WorkbenchTaskQueries {
         for (var g : db.groups(p)) {
             var group = groups.addObject().put("sortOrder", ((Number)g.get("sort_order")).intValue());
             text(group, g, "group_id", "groupId", "title", "title", "summary", "summary");
+            group.put("taskId", id).put("stepId", firstSteps.get(g.get("group_id")));
+            group.set("taskTitle", t.get("title"));
+            group.set("taskStatus", t.get("status"));
+            group.set("responsibleAgent", t.get("responsibleAgent"));
+            if (t.has("elapsedSeconds")) group.set("elapsedSeconds", t.get("elapsedSeconds"));
             int[] count = counted.get(g.get("group_id"));
             if (count != null) group.putObject("progress").put("completed", count[0]).put("total", count[1]);
         }

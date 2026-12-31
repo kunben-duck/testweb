@@ -35,7 +35,18 @@ final class WorkbenchQueryView {
         text(item.putObject("owner"), r, "owner_id", "id", "owner_name", "name");
         text(item.putObject("responsibleAgent"), r, "responsible_agent_name", "name");
         item.put("createdAt", instant(r.get("creation_date")).toString());
+        elapsed(item, r, now);
         return item;
+    }
+    static void cardTask(ObjectNode item, Map<String, Object> r) {
+        text(item, r, "task_id", "taskId", "task_title", "taskTitle", "task_status", "taskStatus");
+        text(item.putObject("responsibleAgent"), r, "responsible_agent_name", "name");
+    }
+    static void elapsed(ObjectNode item, Map<String, Object> r, Instant now) {
+        if (r.get("started_at") == null) return;
+        Instant start = instant(r.get("started_at"));
+        Instant end = r.get("finished_at") == null ? now : instant(r.get("finished_at"));
+        item.put("elapsedSeconds", Math.max(0, Duration.between(start, end).toSeconds()));
     }
     ObjectNode detail(Map<String, Object> r) {
         var t = summary(r);
@@ -57,6 +68,7 @@ final class WorkbenchQueryView {
                 "step_version", "stepVersion", "last_output_seq", "lastOutputSeq");
         item.put("sortOrder", ((Number)r.get("sort_order")).intValue());
         names(item, r, "executing_agents_json", "executingAgents");
+        elapsed(item, r, now);
         times(item, r);
         return item;
     }
@@ -66,13 +78,10 @@ final class WorkbenchQueryView {
             var end = instant(r.get("plan_end_at"));
             item.put("plannedEnd", PLAN.format(end)).put("remainingSeconds", Duration.between(now, end).toSeconds());
         }
-        Instant finished = r.get("finished_at") == null ? null : instant(r.get("finished_at"));
-        if (r.get("started_at") != null) {
-            Instant started = instant(r.get("started_at"));
-            item.put("startedAt", started.toString()).put("elapsedSeconds",
-                    Math.max(0, Duration.between(started, finished == null ? now : finished).toSeconds()));
+        if (r.get("started_at") != null) item.put("startedAt", instant(r.get("started_at")).toString());
+        if (r.get("finished_at") != null && "COMPLETED".equals(r.get("status"))) {
+            item.put("completedAt", instant(r.get("finished_at")).toString());
         }
-        if (finished != null && "COMPLETED".equals(r.get("status"))) item.put("completedAt", finished.toString());
     }
     static void text(ObjectNode out, Map<String, Object> r, String... pairs) {
         for (int i = 0; i < pairs.length; i += 2) {

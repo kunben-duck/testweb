@@ -43,7 +43,8 @@
       "responsibleAgent": {
         "name": "月结主责"
       },
-      "createdAt": "2026-11-30T01:01:00Z"
+      "createdAt": "2026-11-30T01:01:00Z",
+      "elapsedSeconds": 240
     }
   ],
   "nextCursor": null
@@ -122,7 +123,15 @@
       "progress": {
         "completed": 0,
         "total": 2
-      }
+      },
+      "taskId": "task_0123456789abcdef0123456789abcdef",
+      "stepId": "s1",
+      "taskTitle": "十一月月结账差复核",
+      "taskStatus": "RUNNING",
+      "responsibleAgent": {
+        "name": "月结主责"
+      },
+      "elapsedSeconds": 240
     }
   ],
   "steps": [
@@ -162,6 +171,8 @@
 }
 ```
 
+- 列表 `items[]` 和任务详情根对象用 `title`、`status`、`responsibleAgent.name` 展示任务名称、执行状态和主责 Agent。
+- `elapsedSeconds` 是整单从首次启动到当前的累计秒数，含等待和暂停，结束后固定。任务尚未启动时列表、详情、分组和分组摘要卡都省略该字段。
 - `groups[].groupId` 与 `steps[].groupId` 关联；同组按 `sortOrder` 展示，`currentStepIds` 可有多个。`progress.completed/total` 是已完成数/当前计划步数，没有计划时不要画 0/0。`plannedStart/plannedEnd` 已是北京时间精确到分钟；带 `Z` 的实际时间戳再按客户端展示时区转换。
 - `allowedActions` 针对当前登录用户，不由前端按状态自行授予。可选的描述、完成时间、进度或扩展字段没有返回就不要编造。列表未返回的详情字段不是空值更新。
 - 需要一致读任务元数据和无步骤过程时用 `GET /v1/chat/tasks/task_0123456789abcdef0123456789abcdef?include=taskProcess`，从 `taskProcess` 读同一快照中的过程。否则独立分页。仅看列表无需给列表中的每个任务订阅。
@@ -390,6 +401,7 @@
     "pending": [{
       "taskId": "task_0123456789abcdef0123456789abcdef",
       "stepId": "s-check",
+      "taskTitle": "十二月月结差异复核", "taskStatus": "RUNNING", "responsibleAgent": {"name": "月结主责"},
       "cardId": "transit-review-J17",
       "waitEventId": "evt-step-wait",
       "appId": "finance",
@@ -453,6 +465,7 @@
       "items": [{
         "taskId": "task_0123456789abcdef0123456789abcdef",
         "stepId": "s-check",
+        "taskTitle": "十二月月结差异复核", "taskStatus": "RUNNING", "responsibleAgent": {"name": "月结主责"},
         "cardId": "transit-review-J17",
         "waitEventId": "evt-step-wait",
         "appId": "finance",
@@ -494,6 +507,7 @@
 | 前端读取路径 | 含义与兼容处理 |
 |---|---|
 | `pending[]`、`history.items[]` 各项的 `taskId` 和 `stepId` | 当前卡片所属任务和步骤，可直接定位到步骤详情 |
+| 两组各项的 `taskTitle`、`taskStatus`、`responsibleAgent.name` | 当前任务的名称、执行状态和主责 Agent。原 `title` 和 `status` 属于卡片。待办和历史均不返回 `elapsedSeconds` |
 | `pending[].data` | 当前卡的业务输入/展示配置，不是用户答案。仅在当前等待轮次匹配且 `canHandle=true` 时启用办理入口 |
 | `history.items[].displayData` | 该轮该卡最后保存的完整发卡 `data`，包括自定义问题、选项数组、嵌套对象和原文。所有历史状态均可只读展示 |
 | `history.items[].resultSummary` | Agent 提供的可选办理摘要。可以只有这一句，也可以没有；不是步骤的 `summary` |
@@ -528,6 +542,11 @@
       {
         "taskId": "task_0123456789abcdef0123456789abcdef",
         "stepId": "s1",
+        "taskTitle": "十一月月结账差复核",
+        "taskStatus": "RUNNING",
+        "responsibleAgent": {
+          "name": "月结主责"
+        },
         "cardId": "card-b",
         "waitEventId": "wait-1",
         "appId": "finance",
@@ -546,6 +565,11 @@
         {
           "taskId": "task_0123456789abcdef0123456789abcdef",
           "stepId": "s1",
+          "taskTitle": "十一月月结账差复核",
+          "taskStatus": "RUNNING",
+          "responsibleAgent": {
+            "name": "月结主责"
+          },
           "cardId": "card-a",
           "waitEventId": "wait-1",
           "appId": "finance",
@@ -587,7 +611,7 @@
 {"id":"watch-cards","type":"subscribe-user-notifications"}
 ```
 
-以下用同一张计税卡片说明一次待办从收到到办理的过程。已绑定且有权限的用户收到独立的 assistant 消息。`content` 为空、`runId` 为 null，仍须展示 `channel=answer` 的可见卡片。下文 `scene` 表示 `parts[].payload.diyCardScene`。实时通知和会话历史都从 `scene.taskId`、`scene.stepId` 读取所属任务和步骤，与 `scene.cardId` 同级。
+以下用同一张计税卡片说明一次待办从收到到办理的过程。已绑定且有权限的用户收到独立的 assistant 消息。`content` 为空、`runId` 为 null，仍须展示 `channel=answer` 的可见卡片。下文 `scene` 表示 `parts[].payload.diyCardScene`。实时通知和会话历史都从 `scene.taskId`、`scene.stepId` 读取所属任务和步骤，与 `scene.cardId` 同级。同级的 `taskTitle`、`taskStatus`、`responsibleAgent.name` 来自当前任务。人工卡所有状态都不附带 `elapsedSeconds`。
 
 **① 首次推送：待处理。** 读取 `notification.data.message`。`scene` 是工作台 `humanConfirmations.pending[]` 的完整单项，业务字段在 `scene.data`，不再平铺。
 
@@ -637,6 +661,7 @@
               "diyCardScene": {
                 "taskId": "task_0123456789abcdef0123456789abcdef",
                 "stepId": "s-tax-001",
+                "taskTitle": "深圳分公司十二月计税", "taskStatus": "RUNNING", "responsibleAgent": {"name": "计税助手"},
                 "cardId": "card_001",
                 "waitEventId": "evt_wait_001",
                 "appId": "tax",
@@ -709,6 +734,7 @@
             "diyCardScene": {
               "taskId": "task_0123456789abcdef0123456789abcdef",
               "stepId": "s-tax-001",
+              "taskTitle": "深圳分公司十二月计税", "taskStatus": "RUNNING", "responsibleAgent": {"name": "计税助手"},
               "cardId": "card_001",
               "waitEventId": "evt_wait_001",
               "appId": "tax",
@@ -799,6 +825,7 @@
               "diyCardScene": {
                 "taskId": "task_0123456789abcdef0123456789abcdef",
                 "stepId": "s-tax-001",
+                "taskTitle": "深圳分公司十二月计税", "taskStatus": "RUNNING", "responsibleAgent": {"name": "计税助手"},
                 "cardId": "card_001",
                 "waitEventId": "evt_wait_001",
                 "appId": "tax",
@@ -884,6 +911,7 @@
             "diyCardScene": {
               "taskId": "task_0123456789abcdef0123456789abcdef",
               "stepId": "s-tax-001",
+              "taskTitle": "深圳分公司十二月计税", "taskStatus": "RUNNING", "responsibleAgent": {"name": "计税助手"},
               "cardId": "card_001",
               "waitEventId": "evt_wait_001",
               "appId": "tax",
@@ -950,7 +978,7 @@
 从 `GET /v1/chat/tasks/{taskId}` 的 `groups[].summary` 读取主责 Agent 上报的摘要。它与 `steps[].summary`、任务的 `progressSummary` 相互独立，不参与进度计算。举例，正常计税分组的详情对象为：
 
 ```json
-{"groupId":"tax-normal","title":"正常计税","sortOrder":3,"progress":{"completed":6,"total":6},"summary":"正常计税完成：6 个作业全部成功"}
+{"taskId":"task_0123456789abcdef0123456789abcdef","stepId":"s-tax-001","taskTitle":"深圳分公司十二月计税","taskStatus":"RUNNING","responsibleAgent":{"name":"计税助手"},"elapsedSeconds":2100,"groupId":"tax-normal","title":"正常计税","sortOrder":3,"progress":{"completed":6,"total":6},"summary":"正常计税完成：6 个作业全部成功"}
 ```
 
 只订阅任务 topic 就能收到分组变化。仅更新摘要时，任务事件示例：
@@ -987,6 +1015,7 @@
             "cardUrl": "https://finance.example.invalid/cards/workbench.js",
             "diyCardScene": {
               "type": "GROUP_SUMMARY", "taskId": "task_0123456789abcdef0123456789abcdef",
+              "taskTitle": "深圳分公司十二月计税", "taskStatus": "RUNNING", "responsibleAgent": {"name": "计税助手"}, "elapsedSeconds": 2100,
               "stepId": "s-tax-001", "groupId": "tax-normal", "title": "正常计税", "summary": "正常计税完成：6 个作业全部成功"
             }
           }
@@ -997,9 +1026,9 @@
 }
 ```
 
-按 `payload.diyCardScene.type=GROUP_SUMMARY` 识别，展示分组标题和摘要。`taskId` 指向所属任务，`stepId` 指向该组当前未移除的第一个步骤，按 `sortOrder` 升序排列，同序时按 `stepId` 升序。空组仍展示摘要，`stepId` 为 `null` 时不提供步骤跳转。它不是人工待办，不返回 `workbenchStatus`，不显示办理按钮。可选的 `payload.cardUrl` 来自服务端统一配置。只有上报摘要时已绑定且当前有权限的私聊才会收到；没有会话不会自动新建。
+按 `payload.diyCardScene.type=GROUP_SUMMARY` 识别，展示分组标题和摘要。与任务详情的 `groups[]` 一样，使用 `taskTitle`、`taskStatus`、`responsibleAgent.name` 和可选的 `elapsedSeconds` 展示整单信息。`taskId` 指向所属任务，`stepId` 指向该组当前未移除的第一个步骤，按 `sortOrder` 升序排列，同序时按 `stepId` 升序。空组仍展示摘要，`stepId` 为 `null` 时不提供步骤跳转。它不是人工待办，不返回 `workbenchStatus`，不显示办理按钮。可选的 `payload.cardUrl` 来自服务端统一配置。只有上报摘要时已绑定且当前有权限的私聊才会收到；没有会话不会自动新建。
 
-同一会话同一分组只保留一条消息。以 `sessionId + messageId` 插入或替换，改名或修订不改变消息位置。清空摘要、移除分组或失权时收到 `unavailable=true` 则移除展示。只有 ID 或重连时使用会话历史补读，未返回可见 Part 则清除旧卡，不用 Run Resume。
+同一会话同一分组只保留一条消息。任务标题、状态或主责变更时，已有分组摘要与人工卡会刷新。会话历史按当前任务信息展示。仅累计时间增长不触发推送。以 `sessionId + messageId` 插入或替换，改名或修订不改变消息位置。清空摘要、移除分组或失权时收到 `unavailable=true` 则移除展示。只有 ID 或重连时使用会话历史补读，未返回可见 Part 则清除旧卡，不用 Run Resume。
 
 ## 4. 在线看变化，断线后接着看
 
